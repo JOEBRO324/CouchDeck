@@ -108,6 +108,10 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.2.8
+
+- No app changes: the first release built from the cleaned-up repository.
+
 ## What's new in 0.2.7
 
 - Updates come only from GitHub releases or a newer zip in Downloads (the Google Drive folder check is gone).
