@@ -1,0 +1,926 @@
+// CouchDeck main process: owns the fullscreen window, the embedded browser tabs, the game library and settings.
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, session } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { exec, execFile } = require('child_process');
+const library = require('./library');
+const winhelper = require('./winhelper');
+const updater = require('./updater');
+const adblock = require('./adblock');
+const artwork = require('./artwork');
+
+const args = process.argv.slice(1);
+const WINDOWED = args.includes('--windowed');
+// Test hooks (screenshots, simulated controller) only work when running from source, never in the packaged app.
+const DEV = !app.isPackaged;
+const SCREENSHOT = DEV ? (args.find((a) => a.startsWith('--screenshot=')) || '').split('=')[1] : '';
+const FAKEPAD = DEV && !!process.env.COUCHDECK_FAKEPAD;
+
+// Keep Chromium lean on low-end hardware without giving up GPU compositing.
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService');
+
+// Only one copy of the launcher at a time; a second start just brings the first forward.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+
+let win = null;
+let games = [];
+const USER_DATA = () => app.getPath('userData');
+
+// ---------- settings ----------
+const DEFAULT_SETTINGS = {
+  searchEngine: 'google',
+  performanceMode: false,
+  sounds: true,
+  showDemoGames: true,
+  adBlock: true, // ads, trackers and ad pop-ups in the built-in browser
+  startWithWindows: false,
+  introAnimation: true,
+  minimizeOnLaunch: true, // lets Steam/Epic pop-ups (updates, sign-in, cloud sync) show instead of hiding behind the launcher
+  homePage: 'https://www.google.com',
+  webShortcuts: [
+    { name: 'YouTube', url: 'https://www.youtube.com/tv', color: '#ff3d3d' },
+    { name: 'Twitch', url: 'https://www.twitch.tv', color: '#9147ff' },
+    { name: 'Reddit', url: 'https://www.reddit.com', color: '#ff5700' },
+  ],
+  recent: {}, // gameId -> timestamp of last launch from CouchDeck
+  playtime: {}, // gameId -> seconds played, counted by CouchDeck
+  favorites: [], // gameIds
+};
+let settings = { ...DEFAULT_SETTINGS };
+const settingsPath = () => path.join(USER_DATA(), 'settings.json');
+function loadSettings() {
+  try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) }; } catch { /* first run */ }
+  // DRM video sites can't play in stock Electron (no Widevine), so drop tiles saved by older versions.
+  const DRM = /^https?:\/\/(www\.)?(netflix|disneyplus|primevideo|max|hulu)\.com/i;
+  if (Array.isArray(settings.webShortcuts)) settings.webShortcuts = settings.webShortcuts.filter((w) => !DRM.test(w.url || ''));
+  // 0.1.5: Wikipedia is no longer a default Home tile. Only removes the untouched default.
+  if (!settings.tilesV2) {
+    settings.webShortcuts = cleanShortcuts(settings.webShortcuts).filter((w) => w.url !== 'https://www.wikipedia.org');
+    settings.tilesV2 = true;
+  }
+  if (DEV && process.env.COUCHDECK_HOME) settings.homePage = process.env.COUCHDECK_HOME; // test hook
+}
+// Home web tiles come from the renderer: keep only plain web links with short names.
+function cleanShortcuts(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((w) => w && typeof w.url === 'string' && /^https?:\/\/[^\s]+$/i.test(w.url) && w.url.length < 2048)
+    .slice(0, 60)
+    .map((w) => ({
+      name: String(w.name || '').trim().slice(0, 40) || w.url.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0],
+      url: w.url,
+      color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '#5b8cff',
+    }));
+}
+function saveSettings() {
+  try { fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2)); } catch (e) { console.error(e); }
+}
+
+const SEARCH = {
+  google: 'https://www.google.com/search?q=',
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  bing: 'https://www.bing.com/search?q=',
+};
+// Tabs only ever load web pages. Anything else (file://, chrome://, app links) is turned into a search,
+// so a website can't open local files or other apps through window.open.
+const WEB_URL = /^(https?:\/\/|about:blank$)/i;
+function toUrl(input) {
+  const s = String(input || '').trim();
+  if (!s) return settings.homePage;
+  if (WEB_URL.test(s)) return s;
+  if (/^[a-z][\w+.-]*:/i.test(s) && !/^(localhost|[\w-]+(\.[\w-]+)+):\d+/i.test(s)) return (SEARCH[settings.searchEngine] || SEARCH.google) + encodeURIComponent(s);
+  if (/^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(\/\S*)?$/i.test(s) && !/\s/.test(s)) return 'https://' + s;
+  return (SEARCH[settings.searchEngine] || SEARCH.google) + encodeURIComponent(s);
+}
+
+// ---------- embedded browser ----------
+const tabs = []; // { id, view }
+let activeTab = null;
+let nextTabId = 1;
+let browserVisible = false;
+let browserBounds = { x: 0, y: 0, width: 800, height: 600 };
+let htmlFullscreen = false;
+const MAX_TABS = 8; // keeps memory in check
+
+function tabState() {
+  return {
+    tabs: tabs.map((t) => {
+      const wc = t.view.webContents;
+      return {
+        id: t.id,
+        title: wc.getTitle() || 'New tab',
+        url: wc.getURL(),
+        loading: wc.isLoading(),
+        favicon: t.favicon || null,
+      };
+    }),
+    active: activeTab ? activeTab.id : null,
+    canGoBack: activeTab ? activeTab.view.webContents.navigationHistory.canGoBack() : false,
+    canGoForward: activeTab ? activeTab.view.webContents.navigationHistory.canGoForward() : false,
+    zoom: activeTab ? activeTab.view.webContents.getZoomFactor() : 1,
+    fullscreen: htmlFullscreen,
+    ctlMode: (activeTab && activeTab.ctlMode) || 'cursor',
+  };
+}
+let stateTimer = null;
+function pushTabState() {
+  clearTimeout(stateTimer);
+  stateTimer = setTimeout(() => win && !win.isDestroyed() && win.webContents.send('browser:state', tabState()), 30);
+}
+
+function createTab(url) {
+  if (tabs.length >= MAX_TABS) closeTab(tabs[0].id);
+  const view = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'browser', 'tab-preload.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      partition: 'persist:web',
+      backgroundThrottling: true,
+      additionalArguments: [...(FAKEPAD ? ['--couchdeck-fakepad'] : []), ...(settings.adBlock ? ['--couchdeck-adblock'] : []), ...(DEV && process.env.COUCHDECK_YT_TEST ? ['--couchdeck-yt-test'] : [])],
+    },
+  });
+  view.setBackgroundColor('#ffffff');
+  const tab = { id: nextTabId++, view };
+  const wc = view.webContents;
+  // A desktop Chrome user agent so sites don't serve "unsupported browser" pages.
+  wc.setUserAgent(wc.getUserAgent().replace(/ (CouchDeck|Electron)\/[\d.]+/g, ''));
+  // New windows become tabs. Blank or ad pop-ups are dropped, and a pop-up never closes one of your tabs to make room.
+  wc.setWindowOpenHandler(({ url: u }) => {
+    if (!/^https?:\/\//i.test(u)) return { action: 'deny' };
+    if (adblock.isBlockedPopup(u, wc.getURL())) { sendUi('toast', 'Blocked an ad pop-up'); return { action: 'deny' }; }
+    if (tabs.length >= MAX_TABS) { sendUi('toast', `Pop-up blocked: ${MAX_TABS} tabs are already open`); return { action: 'deny' }; }
+    openInTab(u, true);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, u) => { if (!WEB_URL.test(u)) e.preventDefault(); });
+  for (const ev of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, pushTabState);
+  wc.on('did-navigate', () => { const t = tabs.find((x) => x.view.webContents === wc); if (t) t.pointerCss = null; });
+  // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
+  wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
+  wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
+  wc.on('enter-html-full-screen', () => { htmlFullscreen = true; layoutBrowser(); pushTabState(); });
+  wc.on('leave-html-full-screen', () => { htmlFullscreen = false; layoutBrowser(); pushTabState(); });
+  // A crashed page can't forward the controller, so recover instead of leaving the user stuck.
+  wc.on('render-process-gone', (_e, details) => {
+    if (details.reason === 'clean-exit') return;
+    const now = Date.now();
+    if (now - (tab.lastCrash || 0) > 15000) {
+      tab.lastCrash = now;
+      sendUi('toast', 'That page crashed. Reloading…');
+      wc.reload();
+    } else {
+      sendUi('toast', 'That page keeps crashing, so it was closed.');
+      closeTab(tab.id);
+      if (!tabs.length) sendUi('browser:empty');
+    }
+    pushTabState();
+  });
+  wc.on('unresponsive', () => sendUi('toast', 'This page is not responding. Press Start for the browser menu.'));
+  tabs.push(tab);
+  wc.loadURL(toUrl(url));
+  activate(tab.id);
+  return tab;
+}
+
+// Mini player: a video playing in a tab you leave (another tab, or another launcher section) pops out into a
+// small always-on-top picture-in-picture window, and pops back in when you return to that tab.
+const POP_OUT = `(() => {
+  if (document.pictureInPictureElement) return 'already';
+  const v = [...document.querySelectorAll('video')].find((x) => !x.paused && !x.ended && x.readyState > 2 && x.offsetWidth > 120);
+  if (!v || v.disablePictureInPicture) return 'none';
+  return v.requestPictureInPicture().then(() => 'ok', (e) => 'failed: ' + e.message);
+})()`;
+const POP_IN = `(() => { if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); })()`;
+function popOut(tab) {
+  if (!tab || gameMode) return Promise.resolve();
+  return tab.view.webContents.executeJavaScript(POP_OUT, true).then((r) => { if (DEV) console.log('POPOUT', r); if (r === 'ok') tab.poppedOut = true; }).catch((e) => { if (DEV) console.log('POPOUT error', e.message); });
+}
+function popIn(tab) {
+  if (!tab || !tab.poppedOut) return;
+  tab.poppedOut = false;
+  tab.view.webContents.executeJavaScript(POP_IN, true).catch(() => {});
+}
+function activate(id) {
+  const tab = tabs.find((t) => t.id === id);
+  if (!tab || !win) return;
+  if (activeTab && activeTab !== tab) {
+    win.contentView.removeChildView(activeTab.view);
+    popOut(activeTab);
+  }
+  popIn(tab);
+  activeTab = tab;
+  layoutBrowser();
+  pushTabState();
+}
+
+function closeTab(id) {
+  const i = tabs.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  const [tab] = tabs.splice(i, 1);
+  if (win) win.contentView.removeChildView(tab.view);
+  tab.view.webContents.close();
+  if (activeTab === tab) {
+    activeTab = null;
+    if (tabs.length) activate(tabs[Math.min(i, tabs.length - 1)].id);
+  }
+  pushTabState();
+}
+
+function openInTab(url, newTab) {
+  if (newTab || !activeTab) createTab(url);
+  else activeTab.view.webContents.loadURL(toUrl(url));
+}
+
+function layoutBrowser() {
+  if (!win || !activeTab) return;
+  const show = browserVisible;
+  const children = win.contentView.children;
+  if (show && !children.includes(activeTab.view)) win.contentView.addChildView(activeTab.view);
+  if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
+  if (show) {
+    const [w, h] = win.getContentSize();
+    activeTab.view.setBounds(htmlFullscreen ? { x: 0, y: 0, width: w, height: h } : browserBounds);
+  }
+}
+
+// ---------- window ----------
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1600,
+    height: 900,
+    fullscreen: !WINDOWED,
+    backgroundColor: '#0b0d12',
+    show: false,
+    autoHideMenuBar: true,
+    title: 'CouchDeck',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  win.setMenu(null);
+  // The launcher page never navigates (e.g. a file dragged onto the window) and never opens windows.
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  win.on('resize', () => win.webContents.send('window:resized'));
+  win.on('focus', () => {
+    exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
+    // Coming back from a game: refocus whichever surface owns input.
+    if (browserVisible && activeTab) activeTab.view.webContents.focus();
+    else win.webContents.focus();
+    win.webContents.send('window:focus', true);
+  });
+  win.on('blur', () => {
+    win.webContents.send('window:focus', false);
+    // A game was started from CouchDeck and has taken over the screen: go quiet until we're back in front.
+    if (gameSession && (gameSession.seenRunning || Date.now() - gameSession.started < 120000)) enterGameMode();
+  });
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
+    if (DEV && input.type === 'keyDown' && input.key === 'F12' && input.control) win.webContents.openDevTools({ mode: 'detach' });
+  });
+
+  if (SCREENSHOT) {
+    // Test hook: run SHOT_KEYS after the UI settles, capture the screen, then quit.
+    // Keys: a key name ("Right", "Return"), "wait", "type:text", "pad:<button>" (tap), "hold:<button>:ms",
+    // "axis:<index>:<value>:ms" (tilt a stick for ms), "shot:<file.png>" (extra capture mid-run).
+    const PAD = ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'ls', 'rs', 'up', 'down', 'left', 'right', 'guide'];
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const capture = async (file) => {
+      const shot = await win.webContents.capturePage();
+      let png = shot;
+      if (browserVisible && activeTab && win.contentView.children.includes(activeTab.view)) {
+        const { nativeImage } = require('electron');
+        const page = await activeTab.view.webContents.capturePage();
+        const base = shot.toBitmap(), over = page.toBitmap();
+        const bw = shot.getSize().width, pw = page.getSize().width, ph = page.getSize().height;
+        const sf = bw / win.getContentSize()[0];
+        const b = activeTab.view.getBounds();
+        const ox = Math.round(b.x * sf), oy = Math.round(b.y * sf);
+        for (let y = 0; y < ph; y++) over.copy(base, ((oy + y) * bw + ox) * 4, y * pw * 4, (y + 1) * pw * 4);
+        png = nativeImage.createFromBitmap(base, shot.getSize());
+      }
+      fs.writeFileSync(file, png.toPNG());
+    };
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      for (const k of (process.env.SHOT_KEYS || '').split(',').filter(Boolean)) {
+        if (k === 'wait') { await sleep(1500); continue; }
+        if (k.startsWith('qshot:')) { if (quickWin) fs.writeFileSync(path.join(path.dirname(SCREENSHOT), k.slice(6)), (await quickWin.webContents.capturePage()).toPNG()); continue; }
+        if (k.startsWith('xpad:')) { const bit = { up: 1, down: 2, left: 4, right: 8, a: 0x1000, b: 0x2000 }[k.slice(5)] || 0; if (quickPrevBits < 0) quickButtons(0); quickButtons(bit); await sleep(120); quickButtons(0); await sleep(400); continue; }
+        if (k === 'guide') { lastGuide = Date.now(); await openQuickMenu(); await sleep(900); continue; }
+        if (k.startsWith('shot:')) { await capture(path.join(path.dirname(SCREENSHOT), k.slice(5))); continue; }
+        const target = browserVisible && activeTab && process.env.SHOT_TARGET === 'page' ? activeTab.view.webContents : win.webContents;
+        const [kind, a1, a2, a3] = k.split(':');
+        if (kind === 'wheel') { // wheel:x:y:delta (negative delta = scroll down, as Chromium reports it)
+          win.webContents.sendInputEvent({ type: 'mouseWheel', x: Number(a1), y: Number(a2), deltaX: 0, deltaY: Number(a3), canScroll: true });
+          await sleep(350);
+          continue;
+        }
+        if (kind === 'mouse' && activeTab) { activeTab.view.webContents.sendInputEvent({ type: 'mouseMove', x: Number(a1), y: Number(a2) }); await sleep(40); continue; } // a real-looking mouse move into the page
+        if (k === 'blur' || k === 'focus') { win.emit(k); await sleep(600); continue; } // pretend a game took / gave back the screen
+        if (k === 'gamestate') { console.log('GAMESTATE', JSON.stringify({ gameMode, tabs: tabs.length, poppedOut: tabs.map((t) => !!t.poppedOut), suspended: suspendedTabs && suspendedTabs.list.length })); continue; }
+        if (k === 'crash') { if (activeTab) activeTab.view.webContents.forcefullyCrashRenderer(); await sleep(1500); continue; }
+        if (FAKEPAD && kind === 'dbl') { // two quick presses
+          const i = PAD.indexOf(a1);
+          for (let n = 0; n < 2; n++) { fakePad.buttons[i] = 1; pushFakePad(); await sleep(70); fakePad.buttons[i] = 0; pushFakePad(); await sleep(110); }
+          await sleep(400);
+          continue;
+        }
+        if (FAKEPAD && (kind === 'pad' || kind === 'hold')) {
+          const idx = a1.split('+').map((n) => PAD.indexOf(n)); // hold:select+start:1200 holds both
+          for (const i of idx) fakePad.buttons[i] = 1;
+          pushFakePad();
+          await sleep(kind === 'hold' ? Number(a2 || 300) : 120);
+          for (const i of idx) fakePad.buttons[i] = 0;
+          pushFakePad();
+          await sleep(450);
+          continue;
+        }
+        if (FAKEPAD && kind === 'axis') {
+          fakePad.axes[Number(a1)] = Number(a2); pushFakePad();
+          await sleep(Number(a3 || 400));
+          fakePad.axes[Number(a1)] = 0; pushFakePad();
+          await sleep(300);
+          continue;
+        }
+        if (kind === 'pad') { if (activeTab) activeTab.view.webContents.send('pad:sim', a1); await sleep(450); continue; }
+        if (k.startsWith('type:')) { for (const ch of k.slice(5)) { target.sendInputEvent({ type: 'keyDown', keyCode: ch }); target.sendInputEvent({ type: 'char', keyCode: ch }); target.sendInputEvent({ type: 'keyUp', keyCode: ch }); } }
+        else { target.sendInputEvent({ type: 'keyDown', keyCode: k }); target.sendInputEvent({ type: 'keyUp', keyCode: k }); }
+        await sleep(450);
+      }
+      await sleep(900);
+      await capture(SCREENSHOT);
+      app.quit();
+    }, Number(process.env.SHOT_DELAY || 4000)));
+  }
+}
+
+// ---------- IPC ----------
+function sendUi(ch, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(ch, payload);
+  if ((ch === 'quick:audio' || ch === 'quick:battery') && quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(ch, payload);
+}
+function tabFromSender(sender) { return tabs.find((t) => t.view.webContents === sender); }
+
+// "Start with Windows": registers CouchDeck in the user's Windows startup list (the same list Task Manager's
+// Startup tab shows). Only for the installed/unzipped app, never when running from source.
+function applyStartup(on) {
+  if (process.platform !== 'win32' || DEV) return;
+  app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: [] });
+}
+function readStartup() {
+  if (process.platform !== 'win32' || DEV) return !!settings.startWithWindows;
+  return app.getLoginItemSettings({ path: process.execPath, args: [] }).openAtLogin;
+}
+ipcMain.handle('app:init', () => {
+  settings.startWithWindows = readStartup(); // reflect changes made in Task Manager too
+  return { settings, platform: process.platform, version: app.getVersion() };
+});
+ipcMain.handle('lib:scan', async () => {
+  games = await library.scanAll(USER_DATA(), { includeDemo: settings.showDemoGames });
+  for (const g of games) {
+    if (settings.recent[g.id]) g.lastPlayed = Math.max(g.lastPlayed || 0, settings.recent[g.id]);
+    g.playtime = Math.max(g.storePlaytime || 0, (settings.playtime || {})[g.id] || 0); // seconds
+    g.favorite = (settings.favorites || []).includes(g.id);
+  }
+  // Test hook (running from source only): extra fake games, e.g. to try Battle.net art lookups on Linux.
+  if (DEV && process.env.COUCHDECK_FAKE_GAMES) { try { games.push(...JSON.parse(fs.readFileSync(process.env.COUCHDECK_FAKE_GAMES, 'utf8'))); } catch (e) { console.error(e); } }
+  artwork.apply(games, USER_DATA(), (found) => sendUi('lib:art', found)); // Battle.net / Epic covers
+  return games;
+});
+ipcMain.handle('lib:pickProgram', async () => {
+  const { dialog } = require('electron');
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose a game or emulator',
+    properties: ['openFile'],
+    filters: [{ name: 'Programs and shortcuts', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }, { name: 'All files', extensions: ['*'] }],
+  });
+  win.focus();
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
+ipcMain.handle('lib:addManual', (_e, entry) => {
+  if (!entry || typeof entry.path !== 'string' || !entry.path) throw new Error('No program chosen');
+  return library.addManual(USER_DATA(), entry);
+});
+ipcMain.handle('lib:removeManual', (_e, id) => library.removeManual(USER_DATA(), String(id)));
+ipcMain.handle('lib:favorite', (_e, id, on) => {
+  const f = new Set(settings.favorites || []);
+  if (on) f.add(String(id)); else f.delete(String(id));
+  settings.favorites = [...f];
+  saveSettings();
+  const g = games.find((x) => x.id === id);
+  if (g) g.favorite = !!on;
+  return settings.favorites;
+});
+let pendingUpdate = null;
+ipcMain.handle('update:check', async () => { pendingUpdate = await updater.check(settings.updateFolder); return pendingUpdate ? pendingUpdate.label : null; });
+ipcMain.handle('update:install', async () => {
+  if (!pendingUpdate) pendingUpdate = await updater.check(settings.updateFolder);
+  if (!pendingUpdate) throw new Error('No newer CouchDeck found');
+  await updater.install(pendingUpdate, (msg) => sendUi('toast', msg));
+  return true;
+});
+ipcMain.handle('lib:scanLog', () => [...library.scanLog]);
+ipcMain.handle('lib:launch', async (_e, id) => {
+  const g = games.find((x) => x.id === id);
+  if (!g) throw new Error('Game not found');
+  const child = await library.launch(g); // rejects with a readable message if the game can't start
+  settings.recent[id] = Date.now();
+  saveSettings();
+  watchGame(g, child);
+  if (settings.minimizeOnLaunch && win) setTimeout(() => { if (gameSession) win.minimize(); }, 1500);
+  return true;
+});
+
+// ---------- coming back from a game ----------
+// Windows often hands focus to Steam or the desktop when a game closes, and the controller only reaches the
+// launcher while it has focus. So we watch the game and pull the launcher back to the front when it ends.
+let gameSession = null;
+const pollEvery = () => (settings.performanceMode ? 5000 : 3000);
+function watchGame(game, child) {
+  const s = { game, started: Date.now(), seenRunning: false };
+  gameSession = s;
+  if (child) { s.seenRunning = true; s.runningSince = Date.now(); child.once('exit', () => { if (gameSession === s) returnToLauncher(); }); return; }
+  // Games started through a launcher (Battle.net): watch for the game's own process instead.
+  if (game.watchExe && game.watchExe.length && process.platform === 'win32') {
+    const names = game.watchExe.map((n) => n.toLowerCase());
+    const pollExe = () => {
+      if (gameSession !== s) return;
+      execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+        if (gameSession !== s) return;
+        const running = !err && String(out).toLowerCase().split(/\r?\n/).some((l) => names.includes((l.match(/^"([^"]+)"/) || [])[1]));
+        if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
+        if (s.seenRunning && !running) return returnToLauncher();
+        if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; return; }
+        setTimeout(pollExe, pollEvery());
+      });
+    };
+    setTimeout(pollExe, pollEvery());
+    return;
+  }
+  const steamId = game.id.startsWith('steam:') ? game.id.slice(6) : null;
+  if (!steamId || process.platform !== 'win32') return; // Epic/links: we can't tell when they end; window focus still works
+  // Steam sets HKCU\Software\Valve\Steam\RunningAppID while a game runs.
+  const poll = () => {
+    if (gameSession !== s) return;
+    execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'RunningAppID'], { windowsHide: true }, (err, out) => {
+      if (gameSession !== s) return;
+      const m = !err && String(out).match(/RunningAppID\s+REG_DWORD\s+0x([0-9a-f]+)/i);
+      const running = m ? parseInt(m[1], 16) : 0;
+      if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
+      if (s.seenRunning && !running) return returnToLauncher();
+      // Gave up waiting for the game to start (cancelled, failed update...): stop watching after 10 minutes.
+      if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; return; }
+      setTimeout(poll, pollEvery());
+    });
+  };
+  setTimeout(poll, pollEvery());
+}
+// While a game runs, performance mode makes CouchDeck nearly idle: web tabs are unloaded (they reopen the next
+// time the browser is shown), the launcher page stops reading the controller and pauses its animations, and
+// only the small "has the game closed?" check keeps running.
+let gameMode = null; // { at, lite }
+let suspendedTabs = null; // [{ url, ctlMode }] while unloaded
+function enterGameMode() {
+  if (gameMode) return;
+  const lite = !!settings.performanceMode;
+  gameMode = { at: Date.now(), lite };
+  for (const t of tabs) popIn(t); // no mini player on top of the game
+  if (win && !win.isDestroyed()) win.webContents.send('game:state', { running: true, lite });
+  if (!lite) return;
+  if (tabs.length) {
+    suspendedTabs = { list: tabs.map((t) => ({ url: t.view.webContents.getURL(), ctlMode: t.ctlMode })), active: tabs.indexOf(activeTab) };
+    for (const t of [...tabs]) {
+      if (win) win.contentView.removeChildView(t.view);
+      t.view.webContents.close();
+    }
+    tabs.length = 0;
+    activeTab = null;
+    pushTabState();
+  }
+  if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
+}
+function exitGameMode() {
+  if (!gameMode) return;
+  gameMode = null;
+  if (win && !win.isDestroyed()) {
+    win.webContents.setBackgroundThrottling(false);
+    win.webContents.send('game:state', { running: false });
+  }
+}
+function restoreTabs() {
+  if (!suspendedTabs) return false;
+  const { list, active } = suspendedTabs;
+  suspendedTabs = null;
+  for (const t of list) {
+    if (!/^https?:/i.test(t.url || '')) continue;
+    createTab(t.url);
+    if (t.ctlMode) activeTab.ctlMode = t.ctlMode;
+  }
+  if (tabs[active]) activate(tabs[active].id);
+  return tabs.length > 0;
+}
+// Time played is counted from when we saw the game running until it closed (only for games we can watch).
+function recordPlaytime(s) {
+  if (!s || !s.runningSince) return;
+  const secs = Math.round((Date.now() - s.runningSince) / 1000);
+  if (secs < 20 || secs > 86400) return;
+  settings.playtime = settings.playtime || {};
+  settings.playtime[s.game.id] = (settings.playtime[s.game.id] || 0) + secs;
+  saveSettings();
+  const g = games.find((x) => x.id === s.game.id);
+  if (g) g.playtime = Math.max(g.storePlaytime || 0, settings.playtime[s.game.id]);
+  sendUi('lib:playtime', { id: s.game.id, playtime: g ? g.playtime : settings.playtime[s.game.id] });
+}
+// ---------- Guide button quick menu ----------
+// The Guide button comes from the Windows helper (Chromium doesn't report it), so it also works while a game is
+// in front: CouchDeck comes forward with the quick menu open, and "Resume game" hands the screen back.
+let lastGuide = 0;
+function startHelper() {
+  winhelper.on((msg) => {
+    if (msg.type === 'guide') {
+      if (Date.now() - lastGuide < 600) return;
+      lastGuide = Date.now();
+      openQuickMenu();
+    } else if (msg.type === 'chord') {
+      // View + Menu held: only while a game (or anything else) is in front; inside CouchDeck the Menu button has it.
+      if (win && !win.isDestroyed() && !win.isFocused()) openQuickMenu();
+    } else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
+    else if (msg.type === 'audio') sendUi('quick:audio', msg);
+    else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
+    else if (msg.type === 'error' && DEV) console.warn('helper:', msg.message);
+  });
+  if (DEV && process.env.COUCHDECK_FAKE_HELPER) winhelper.startFake(); else winhelper.start(USER_DATA());
+}
+// The quick menu is its own small see-through window that floats over the game (or CouchDeck), so opening it
+// no longer pulls the whole launcher to the front.
+let quickWin = null;
+function createQuickWin() {
+  const { screen } = require('electron');
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(520, Math.round(area.width * 0.34));
+  quickWin = new BrowserWindow({
+    x: area.x + area.width - width, y: area.y, width, height: Math.min(area.height, 640),
+    frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, skipTaskbar: true, show: false, hasShadow: false, title: 'CouchDeck quick menu',
+    backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  quickWin.setMenu(null);
+  quickWin.setAlwaysOnTop(true, 'screen-saver');
+  quickWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  quickWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  quickWin.loadFile(path.join(__dirname, '..', 'renderer', 'quick.html'));
+  if (FAKEPAD) setupFakePad(quickWin);
+  quickWin.on('blur', () => { if (quickVisible() && !DEV_KEEP_QUICK) { quickWin.webContents.send('quick:hide'); quickWin.hide(); } }); // clicked away / alt-tabbed
+  quickWin.on('closed', () => { quickWin = null; });
+  quickWin.on('hide', () => winhelper.send({ cmd: 'stream', value: false }));
+  return new Promise((r) => quickWin.webContents.once('did-finish-load', r));
+}
+const DEV_KEEP_QUICK = !!SCREENSHOT; // tests have no real focus to lose
+function quickVisible() { return !!(quickWin && !quickWin.isDestroyed() && quickWin.isVisible()); }
+async function openQuickMenu() {
+  if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
+  if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
+  quickWin.setAlwaysOnTop(true, 'screen-saver');
+  quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
+  quickWin.webContents.send('quick:open', { inGame: !!gameSession });
+  quickPrevBits = -1;
+  winhelper.send({ cmd: 'stream', value: true });
+}
+// XInput button bits from the helper -> quick menu presses (Guide is handled separately).
+const XBITS = [[0x1, 'up'], [0x2, 'down'], [0x4, 'left'], [0x8, 'right'], [0x10, 'start'], [0x20, 'select'], [0x1000, 'a'], [0x2000, 'b'], [0x4000, 'x'], [0x8000, 'y']];
+let quickPrevBits = -1;
+function quickButtons(bits) {
+  if (!quickVisible()) return;
+  if (quickPrevBits < 0) { quickPrevBits = bits; return; } // buttons already down when the menu opened don't count
+  for (const [bit, name] of XBITS) {
+    const now = !!(bits & bit), was = !!(quickPrevBits & bit);
+    if (now !== was) quickWin.webContents.send('quick:pad', { name, down: now });
+  }
+  quickPrevBits = bits;
+}
+function hideQuickMenu() {
+  if (!quickVisible()) return;
+  quickWin.hide();
+  // Not in a game: hand the controller back to CouchDeck. In a game, Windows gives focus back to the game.
+  if (!gameSession && win && !win.isDestroyed() && !win.isMinimized()) { win.focus(); win.webContents.focus(); }
+}
+function bringLauncherForward() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.show(); win.moveTop(); win.focus(); win.webContents.focus();
+  setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
+}
+ipcMain.on('quick:close', () => hideQuickMenu());
+ipcMain.on('quick:goto', (_e, view) => {
+  if (quickVisible()) quickWin.hide();
+  bringLauncherForward();
+  sendUi('quick:goto', view === 'power' ? 'power' : 'home');
+});
+ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
+ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
+ipcMain.handle('quick:helperLog', () => {
+  const f = winhelper.logPath();
+  try { return f ? require('fs').readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean) : []; } catch { return []; }
+});
+ipcMain.on('quick:audio', () => winhelper.send({ cmd: 'audio' }));
+ipcMain.on('quick:battery', () => winhelper.send({ cmd: 'battery' }));
+ipcMain.on('quick:volume', (_e, v) => winhelper.send({ cmd: 'volume', value: Math.max(0, Math.min(1, Number(v) || 0)) }));
+ipcMain.on('quick:mute', (_e, v) => winhelper.send({ cmd: 'mute', value: !!v }));
+ipcMain.on('quick:output', (_e, id) => winhelper.send({ cmd: 'output', value: String(id) }));
+// Back to the game: step aside so Windows gives the game the screen again.
+ipcMain.on('quick:resume', () => hideQuickMenu());
+
+function returnToLauncher() {
+  recordPlaytime(gameSession);
+  gameSession = null;
+  exitGameMode();
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
+  // Briefly going always-on-top is the reliable way past Windows' focus-stealing protection.
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.show();
+  win.moveTop();
+  win.focus();
+  win.webContents.focus();
+  setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
+}
+ipcMain.handle('lib:openConfig', () => shell.openPath(library.manualGamesPath(USER_DATA())));
+ipcMain.handle('settings:set', (_e, patch) => {
+  settings = { ...settings, ...patch };
+  if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
+  saveSettings();
+  if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
+  if ('startWithWindows' in patch) applyStartup(settings.startWithWindows);
+  return settings;
+});
+
+let showSeq = 0;
+ipcMain.on('browser:show', async (_e, visible, leaving) => {
+  const seq = ++showSeq;
+  // Pop the video out while the page is still on screen: a hidden page may pause its video first.
+  if (!visible && leaving && activeTab && !gameMode && browserVisible) {
+    await Promise.race([popOut(activeTab), new Promise((r) => setTimeout(r, 400))]);
+    if (seq !== showSeq) return; // shown again in the meantime
+  }
+  if (visible && activeTab) popIn(activeTab);
+  browserVisible = !!visible;
+  if (browserVisible && !tabs.length && !restoreTabs()) createTab(settings.homePage);
+  layoutBrowser();
+  if (browserVisible && activeTab) activeTab.view.webContents.focus();
+  else if (win) win.webContents.focus();
+  pushTabState();
+});
+ipcMain.on('browser:bounds', (_e, b) => {
+  browserBounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(1, Math.round(b.width)), height: Math.max(1, Math.round(b.height)) };
+  layoutBrowser();
+});
+ipcMain.on('browser:open', (_e, { url, newTab }) => { openInTab(url, newTab); });
+ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
+  const wc = activeTab && activeTab.view.webContents;
+  switch (cmd) {
+    case 'back': if (wc && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break;
+    case 'forward': if (wc && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break;
+    case 'reload': if (wc) wc.reload(); break;
+    case 'stop': if (wc) wc.stop(); break;
+    case 'home': if (wc) wc.loadURL(settings.homePage); break;
+    case 'newTab': createTab(value || settings.homePage); break;
+    case 'closeTab': closeTab(id || (activeTab && activeTab.id)); if (!tabs.length) sendUi('browser:empty'); break;
+    case 'switchTab': activate(id); if (browserVisible && activeTab) activeTab.view.webContents.focus(); break;
+    case 'cycleTab': {
+      if (!tabs.length) break;
+      const i = tabs.indexOf(activeTab);
+      activate(tabs[(i + value + tabs.length) % tabs.length].id);
+      if (browserVisible && activeTab) activeTab.view.webContents.focus();
+      break;
+    }
+    case 'zoom': if (wc) wc.setZoomFactor(Math.min(3, Math.max(0.5, Math.round((wc.getZoomFactor() + value) * 10) / 10))); break;
+    case 'exitFullscreen': if (wc && htmlFullscreen) wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {}); break;
+    case 'padMode': if (wc) wc.send('pad:mode', value); break;
+    case 'ctlMode': if (wc) { activeTab.ctlMode = value; wc.send('pad:ctlmode', value); } break;
+    case 'focusPage': if (wc) wc.focus(); break;
+    case 'cursorAt': if (wc) { wc.send('pad:cursor-at', { x: Number(value.x) || 0, y: Number(value.y) || 0 }); wc.focus(); } break;
+    case 'focusUi': if (win) win.webContents.focus(); break;
+  }
+  pushTabState();
+});
+
+// From the tab preload: controller input it doesn't handle itself goes to the launcher UI.
+ipcMain.on('pad:forward', (e, ev) => { if (activeTab && e.sender === activeTab.view.webContents) sendUi('pad:event', ev); });
+// A text field in a web page was activated: open the on-screen keyboard in the UI.
+ipcMain.on('page:field', (e, info) => { if (tabFromSender(e.sender) === activeTab) sendUi('page:field', info); });
+// UI finished typing: give the text to the page.
+ipcMain.on('page:commit', (_e, payload) => {
+  const wc = activeTab && activeTab.view.webContents;
+  if (!wc) return;
+  const frame = pendingFrame;
+  pendingFrame = null;
+  if (frame && !frame.isDestroyed()) {
+    // The field is inside an embedded frame from another site: type into it from here.
+    frame.executeJavaScript(`(${frameCommit})(${JSON.stringify(String(payload.text || ''))})`, true)
+      .then(() => { if (payload.submit) pressReturn(wc); })
+      .catch(() => {});
+    return;
+  }
+  wc.send('osk:commit', payload);
+});
+function pressReturn(wc) {
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+}
+
+// Frames from other sites (video embeds, embedded logins, chat boxes, captchas) are out of the page preload's
+// reach, and injected clicks don't reliably land inside them. So the main process clicks inside the frame
+// itself and, if that was a text field, opens the on-screen keyboard for it.
+let pendingFrame = null;
+function frameClick(x, y) {
+  let el = document.elementFromPoint(x, y);
+  while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+  if (!el) return null;
+  const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window, button: 0 };
+  el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerType: 'mouse', isPrimary: true }));
+  el.dispatchEvent(new MouseEvent('mousedown', opts));
+  if (typeof el.focus === 'function') el.focus();
+  el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerType: 'mouse', isPrimary: true }));
+  el.dispatchEvent(new MouseEvent('mouseup', opts));
+  el.click();
+  el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el) return null;
+  const types = ['text', 'search', 'email', 'url', 'password', 'tel', 'number'];
+  const input = el.tagName === 'INPUT' && types.includes((el.type || 'text').toLowerCase());
+  const ok = (input || el.tagName === 'TEXTAREA') ? !el.readOnly && !el.disabled : el.isContentEditable;
+  if (!ok) return null;
+  const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+  return {
+    value: isInput ? el.value : el.innerText,
+    inputType: isInput ? (el.type || 'text') : 'text',
+    multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
+    placeholder: el.getAttribute('placeholder') || el.getAttribute('aria-label') || '',
+  };
+}
+function frameCommit(text) {
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el) return;
+  if (el.isContentEditable) { document.execCommand('selectAll'); document.execCommand('insertText', false, text); return; }
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+ipcMain.on('page:frame-click', async (e, { x, y, src, index }) => {
+  const tab = tabFromSender(e.sender);
+  if (!tab || tab !== activeTab) return;
+  const children = tab.view.webContents.mainFrame.frames;
+  const frame = children.find((f) => f.url === src) || children[index];
+  if (!frame) return;
+  try {
+    const info = await frame.executeJavaScript(`(${frameClick})(${Number(x)}, ${Number(y)})`, true);
+    if (info) { pendingFrame = frame; sendUi('page:field', info); }
+  } catch { /* frame went away */ }
+});
+// Right stick over a frame from another site (Google's apps menu, embedded panels): scroll inside that frame.
+function frameScrollAt(x, y, dx, dy) {
+  let el = document.elementFromPoint(x, y);
+  while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+  while (el && el !== document.documentElement) {
+    const cs = getComputedStyle(el);
+    const canY = dy && /(auto|scroll|overlay)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+    const canX = dx && /(auto|scroll|overlay)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    if (canY || canX) {
+      const before = el.scrollTop + el.scrollLeft;
+      el.scrollBy(dx, dy);
+      if (el.scrollTop + el.scrollLeft !== before) return true;
+    }
+    el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+  }
+  window.scrollBy(dx, dy);
+  return true;
+}
+ipcMain.on('page:frame-scroll', async (e, { x, y, dx, dy, src, index }) => {
+  const tab = tabFromSender(e.sender);
+  if (!tab || tab !== activeTab) return;
+  const children = tab.view.webContents.mainFrame.frames;
+  const frame = children.find((f) => f.url === src) || children[index];
+  if (!frame) return;
+  try { await frame.executeJavaScript(`(${frameScrollAt})(${Number(x)}, ${Number(y)}, ${Number(dx) || 0}, ${Number(dy) || 0})`, true); } catch { /* frame went away */ }
+});
+// Hide the Windows mouse pointer over a page while the controller is in use (the controller cursor shows instead).
+const HIDE_POINTER_CSS = '*, *::before, *::after { cursor: none !important; }';
+ipcMain.on('page:hide-pointer', async (e, hide) => {
+  const tab = tabFromSender(e.sender);
+  if (!tab) return;
+  const wc = tab.view.webContents;
+  if (hide && !tab.pointerCss) {
+    tab.pointerCss = 'pending';
+    try { tab.pointerCss = await wc.insertCSS(HIDE_POINTER_CSS, { cssOrigin: 'user' }); } catch { tab.pointerCss = null; }
+  } else if (!hide && tab.pointerCss && tab.pointerCss !== 'pending') {
+    const key = tab.pointerCss;
+    tab.pointerCss = null;
+    try { await wc.removeInsertedCSS(key); } catch { /* page changed */ }
+  }
+});
+// A drop-down (<select>) in a page: show its options as a launcher menu instead of the native pop-up.
+ipcMain.on('page:cursor-exit', (e, { x }) => { if (tabFromSender(e.sender) === activeTab && browserVisible) sendUi('browser:cursor-exit', { x: browserBounds.x + Number(x || 0) }); });
+ipcMain.on('page:select', (e, info) => { if (tabFromSender(e.sender) === activeTab) sendUi('page:select', info); });
+ipcMain.on('page:pick', (_e, index) => { if (activeTab) activeTab.view.webContents.send('select:pick', index); });
+// The page preload heard from the controller: lets the launcher know it doesn't need to step in.
+ipcMain.on('pad:alive', (e) => { if (activeTab && e.sender === activeTab.view.webContents) sendUi('pad:alive'); });
+// Trusted mouse/keyboard events into the page, so clicks work everywhere (including sites that ignore synthetic clicks).
+ipcMain.on('page:input', (e, ev) => {
+  const tab = tabFromSender(e.sender);
+  if (!tab) return;
+  const wc = tab.view.webContents;
+  const x = Math.round(ev.x), y = Math.round(ev.y);
+  if (ev.kind === 'move') wc.sendInputEvent({ type: 'mouseMove', x, y });
+  else if (ev.kind === 'click') {
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+    const clickCount = ev.clickCount === 2 ? 2 : 1;
+    wc.sendInputEvent({ type: 'mouseDown', x, y, button: ev.button || 'left', clickCount });
+    wc.sendInputEvent({ type: 'mouseUp', x, y, button: ev.button || 'left', clickCount });
+  } else if (ev.kind === 'key') {
+    wc.sendInputEvent({ type: 'keyDown', keyCode: ev.key });
+    if (ev.key === 'Return') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: ev.key });
+  }
+});
+
+ipcMain.handle('sys:power', (_e, action) => {
+  if (process.platform !== 'win32') return false;
+  const cmds = {
+    shutdown: 'shutdown /s /t 0',
+    restart: 'shutdown /r /t 0',
+    // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
+    sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
+  };
+  if (cmds[action]) exec(cmds[action], { windowsHide: true });
+  return true;
+});
+ipcMain.on('app:quit', () => app.quit());
+ipcMain.on('app:minimize', () => win && win.minimize());
+
+app.on('will-quit', () => winhelper.stop());
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.whenReady().then(() => {
+  if (!gotLock) return;
+  loadSettings();
+  // Block obvious permission prompts we can't answer with a controller; allow fullscreen (video playback needs no permission).
+  session.fromPartition('persist:web').setPermissionRequestHandler((_wc, perm, cb) => {
+    cb(['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm));
+  });
+  adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
+    enabled: settings.adBlock,
+    testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
+  });
+  // Downloads go straight to the Downloads folder: the Windows "Save as" box can't be used with a controller.
+  session.fromPartition('persist:web').on('will-download', (_e, item) => {
+    const dir = app.getPath('downloads');
+    const ext = path.extname(item.getFilename());
+    const base = path.basename(item.getFilename(), ext) || 'download';
+    let target = path.join(dir, base + ext);
+    for (let i = 1; fs.existsSync(target); i++) target = path.join(dir, `${base} (${i})${ext}`);
+    item.setSavePath(target);
+    sendUi('toast', `Downloading ${path.basename(target)}…`);
+    item.once('done', (_ev, state) => sendUi('toast', state === 'completed' ? `Saved to Downloads: ${path.basename(target)}` : `Download ${state}: ${path.basename(target)}`));
+  });
+  createWindow();
+  startHelper();
+  // Look for a newer build a little after start, when nothing else is loading.
+  setTimeout(async () => { try { const u = await updater.check(settings.updateFolder); if (u) { pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ } }, 15000);
+  if (FAKEPAD) setupFakePad();
+});
+
+// ---------- simulated controller (tests only) ----------
+// Replaces navigator.getGamepads in the launcher and in web pages with a virtual standard-mapping pad whose
+// buttons and sticks are driven from SHOT_KEYS (pad:a, hold:a:300, axis:0:0.8:400 ...). Everything after
+// getGamepads() is the real input code.
+const fakePad = { buttons: new Array(17).fill(0), axes: [0, 0, 0, 0] };
+function pushFakePad() {
+  const state = JSON.stringify(fakePad);
+  for (const w of [win, quickWin]) if (w && !w.isDestroyed()) w.webContents.executeJavaScript(`window.__fakePad && window.__fakePad(${state})`).catch(() => {});
+  for (const t of tabs) t.view.webContents.send('fakepad:state', fakePad);
+}
+function setupFakePad(w = win) {
+  w.webContents.on('dom-ready', () => w.webContents.executeJavaScript(`(() => {
+    let st = { buttons: [], axes: [0,0,0,0] };
+    window.__fakePad = (s) => { st = s; };
+    navigator.getGamepads = () => [{ id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', connected: true, mapping: 'standard', index: 0,
+      buttons: st.buttons.map((v) => ({ pressed: v > 0.5, value: v })), axes: st.axes.slice() }];
+  })()`));
+}
+
+app.on('window-all-closed', () => app.quit());

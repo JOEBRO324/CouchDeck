@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: https: data:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>CouchDeck</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="intro.css">
+</head>
+<body>
+  <div id="intro"></div>
+  <!-- Backdrop: two layers so game art can crossfade -->
+  <div id="backdrop"><div class="bg-layer"></div><div class="bg-layer"></div><div class="bg-shade"></div></div>
+
+  <header id="topbar">
+    <div class="brand"><span class="brand-mark"></span>CouchDeck</div>
+    <nav id="nav">
+      <span class="hint-glyph" data-glyph="lb"></span>
+      <button class="nav-item" data-view="home">Home</button>
+      <button class="nav-item" data-view="library">Library</button>
+      <button class="nav-item" data-view="browser">Browser</button>
+      <button class="nav-item" data-view="settings">Settings</button>
+      <button class="nav-item nav-power" data-view="power" title="Power"><span class="power-glyph">⏻</span> Power</button>
+      <span class="hint-glyph" data-glyph="rb"></span>
+      <span class="nav-indicator"></span>
+    </nav>
+    <div class="status"><span id="pad-status" class="pad-off" title="Controller"></span><span id="clock"></span></div>
+  </header>
+
+  <main id="views">
+    <!-- HOME -->
+    <section class="view" id="view-home">
+      <div class="home-search focusable" id="home-search" data-row="search" data-action="search">
+        <span class="search-icon"></span><span class="placeholder">Search your games or the web</span>
+        <span class="hint-glyph small" data-glyph="y"></span>
+      </div>
+      <div class="hero-info">
+        <div class="hero-source" id="hero-source"></div>
+        <h1 id="hero-title"></h1>
+        <div class="hero-meta" id="hero-meta"></div>
+      </div>
+      <div class="row-label">Recently played</div>
+      <div class="carousel" data-row="recent"><div class="track" id="recent-track"></div></div>
+      <div class="row-label" id="fav-label" hidden>Favorites</div>
+      <div class="carousel small" id="fav-row" data-row="fav" hidden><div class="track" id="fav-track"></div></div>
+      <div class="row-label" id="web-label">Web</div>
+      <div class="shortcuts" id="shortcuts" data-row="web"></div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section class="view" id="view-library">
+      <div class="lib-head">
+        <h2>Library <span id="lib-count"></span></h2>
+        <div class="lib-filters" id="lib-filters"></div>
+      </div>
+      <div class="lib-scroll"><div class="grid" id="grid" data-row="grid"></div></div>
+      <div class="empty" id="lib-empty" hidden>No games found. Install games with Steam or Epic, or add your own in Settings.</div>
+    </section>
+
+    <!-- BROWSER -->
+    <section class="view" id="view-browser">
+      <div class="browser-bar">
+        <div class="tabs" id="tabs"></div>
+        <div class="address-row" data-row="bbar">
+          <button class="icon-btn focusable" data-action="bback" title="Back">&#x2039;</button>
+          <button class="icon-btn focusable" data-action="bforward" title="Forward">&#x203A;</button>
+          <button class="icon-btn focusable" data-action="breload" title="Reload">&#x21BB;</button>
+          <div class="address focusable" id="address" data-action="address">
+            <span class="lock"></span><span id="address-text"></span><span class="hint-glyph small" data-glyph="y"></span>
+          </div>
+          <button class="icon-btn focusable save-btn" data-action="bsave" title="Save this site to Home">&#x2606;</button>
+          <button class="icon-btn focusable" data-action="bnewtab" title="New tab">+</button>
+          <button class="icon-btn focusable" data-action="bpage" title="Back to page">&#x2193;</button>
+        </div>
+        <div class="loading-bar" id="loading-bar"></div>
+      </div>
+      <div id="browser-viewport"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <h2>Settings</h2>
+      <div class="settings-list" id="settings-list"></div>
+    </section>
+
+    <!-- POWER: exit, sleep, restart, shut down. One press of RB from Settings, or LB from Home. -->
+    <section class="view" id="view-power">
+      <h2>Power</h2>
+      <div class="power-grid" data-row="power">
+        <button class="power-tile focusable" data-action="power" data-value="exit"><span class="p-icon">⇱</span><span class="p-name">Exit to desktop</span><span class="p-desc">Close CouchDeck</span></button>
+        <button class="power-tile focusable" data-action="power" data-value="sleep"><span class="p-icon">☾</span><span class="p-name">Sleep</span><span class="p-desc">Low power, wakes quickly</span></button>
+        <button class="power-tile focusable" data-action="power" data-value="restart"><span class="p-icon">⟳</span><span class="p-name">Restart</span><span class="p-desc">Restart the PC</span></button>
+        <button class="power-tile focusable danger" data-action="power" data-value="shutdown"><span class="p-icon">⏻</span><span class="p-name">Shut down</span><span class="p-desc">Turn the PC off</span></button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Game details overlay -->
+  <div class="overlay" id="details" hidden>
+    <div class="details-art"></div>
+    <div class="details-body">
+      <div class="hero-source" id="d-source"></div>
+      <h1 id="d-title"></h1>
+      <div class="hero-meta" id="d-meta"></div>
+      <div class="details-actions" id="d-actions"></div>
+    </div>
+  </div>
+
+  <!-- Search results overlay -->
+  <div class="overlay" id="search" hidden>
+    <div class="search-panel">
+      <div class="search-query" id="search-query"></div>
+      <div class="search-results" id="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Guide button quick menu -->
+  <div class="overlay" id="quick" hidden>
+    <div class="quick-panel">
+      <div class="quick-head"><div class="quick-clock" id="quick-clock"></div><div class="quick-battery" id="quick-battery"></div></div>
+      <div class="quick-game" id="quick-game"></div>
+      <div id="quick-items"></div>
+    </div>
+  </div>
+
+  <!-- Generic menu (browser menu, confirmations) -->
+  <div class="overlay" id="menu" hidden><div class="menu-panel"><div class="menu-title" id="menu-title"></div><div id="menu-items"></div></div></div>
+
+  <!-- On-screen keyboard -->
+  <div id="osk" hidden>
+    <div class="osk-panel">
+      <div class="osk-label" id="osk-label"></div>
+      <div class="osk-field"><span id="osk-text"></span><span class="osk-caret"></span><span class="osk-ph" id="osk-ph"></span></div>
+      <div class="osk-keys" id="osk-keys"></div>
+      <div class="osk-hints" id="osk-hints"></div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <footer id="hints"></footer>
+
+  <script src="intro.js"></script>
+  <script src="sound.js"></script>
+  <script src="input.js"></script>
+  <script src="osk.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

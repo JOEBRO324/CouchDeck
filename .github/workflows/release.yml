@@ -1,0 +1,40 @@
+# Builds the Windows app and publishes it as a GitHub release whenever the version in package.json changes on
+# main (and there's no release for it yet). CouchDeck's built-in updater downloads CouchDeck-x.y.z-win.zip from
+# the newest release. Can also be started by hand from the Actions tab.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [package.json, .github/workflows/release.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Is this version already released?
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.ver.outputs.new == 'true'
+        run: npm ci
+      - if: steps.ver.outputs.new == 'true'
+        run: npx electron-builder --win zip --x64 --publish never
+      - name: Publish release
+        if: steps.ver.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${{ steps.ver.outputs.ver }}"
+          NOTES=$(awk -v h="## What's new in ${VER}" '$0==h{f=1;next} /^## /{f=0} f' README.md)
+          gh release create "v${VER}" --target "$GITHUB_SHA" "dist/CouchDeck-${VER}-win.zip" --title "CouchDeck ${VER}" --notes "${NOTES:-CouchDeck ${VER}}"

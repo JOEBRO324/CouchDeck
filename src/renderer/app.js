@@ -1,0 +1,1290 @@
+// CouchDeck launcher UI: views, focus handling, game details, search, browser chrome and settings.
+(function () {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const deck = window.deck;
+  const VIEWS = ['home', 'library', 'browser', 'settings', 'power'];
+
+  const state = {
+    view: 'home',
+    games: [],
+    settings: {},
+    focus: {},           // view -> focused element
+    overlay: null,        // 'details' | 'search' | 'menu' | null
+    overlayFocus: null,
+    browser: { tabs: [], active: null, canGoBack: false, fullscreen: false },
+    browserFocus: 'page', // 'page' (cursor in the web page) | 'toolbar'
+    libFilter: 'All',
+    libSort: 'name',
+    detailsGame: null,
+    tileMove: null,       // index of the Home web tile being moved with the controller
+    oskTarget: null,      // 'page' | 'address' | 'search' while the keyboard is open
+  };
+
+  // ---------- controller glyphs ----------
+  const GLYPHS = {
+    xbox: { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', lt: 'LT', rt: 'RT', select: '⧉', start: '≡', ls: 'LS', rs: 'RS', dpad: '✥', guide: '⊛' },
+    playstation: { a: '✕', b: '○', x: '□', y: '△', lb: 'L1', rb: 'R1', lt: 'L2', rt: 'R2', select: '⧉', start: '≡', ls: 'L3', rs: 'R3', dpad: '✥', guide: 'PS' },
+    keyboard: { a: 'Enter', b: 'Esc', x: 'F1', y: 'F2', lb: 'PgUp', rb: 'PgDn', lt: 'LT', rt: 'RT', select: 'F3', start: 'F4', ls: 'LS', rs: 'RS', dpad: 'Arrows', guide: 'Home' },
+  };
+  let glyphSet = 'xbox';
+  const glyph = (g) => `<span class="glyph g-${g} ${glyphSet}">${(GLYPHS[glyphSet] || GLYPHS.xbox)[g] || g}</span>`;
+  function paintGlyphs() {
+    $$('[data-glyph]').forEach((el) => { el.innerHTML = glyph(el.dataset.glyph); });
+    updateHints();
+  }
+
+  function setHints(list) {
+    $('#hints').innerHTML = list.map(([g, t]) => `<span class="hint">${glyph(g)}${t}</span>`).join('');
+  }
+
+  function updateHints() {
+    if (window.OSK.isOpen) { window.OSK.renderHints(glyph); setHints([]); return; }
+    if (state.overlay === 'details') return setHints([['a', 'Select'], ['b', 'Back']]);
+    if (state.overlay === 'search') return setHints([['a', 'Open'], ['y', 'Edit search'], ['b', 'Close']]);
+    if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', 'Close']]);
+    if (state.overlay === 'quick') return setHints([['a', 'Select'], ['dpad', 'Volume'], ['b', 'Close']]);
+    switch (state.view) {
+      case 'home': {
+        if (state.tileMove !== null) return setHints([['dpad', 'Move tile left / right'], ['a', 'Done']]);
+        const f = state.focus.home;
+        if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
+        return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
+      }
+      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', state.libSort === 'name' ? 'Sort: A–Z' : 'Sort: Recent'], ['rb', 'Switch section']]);
+      case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['rb', 'Switch section']]);
+      case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
+      case 'browser':
+        if (state.browser.fullscreen) return setHints([['b', 'Exit fullscreen']]);
+        if (state.browserFocus === 'cursor') return setHints([['ls', 'Cursor'], ['a', 'Click'], ['b', 'Back to page']]);
+        if (state.browserFocus === 'page') return setHints([['ls', 'Cursor'], ['rs', 'Scroll'], ['a', 'Click'], ['b', 'Back'], ['y', 'Address'], ['lb', ''], ['rb', 'Switch section'], ['lt', ''], ['rt', 'Tabs'], ['start', 'Menu'], ['select', 'Home']]);
+        return setHints([['a', 'Select'], ['b', 'Back to page'], ['start', 'Menu'], ['select', 'Home']]);
+    }
+  }
+
+  // ---------- focus ----------
+  function scopeEl() {
+    if (state.overlay) return $('#' + state.overlay);
+    return $('#view-' + state.view);
+  }
+  function currentFocus() {
+    return state.overlay ? state.overlayFocus : state.focus[state.view];
+  }
+  function setFocus(el, { silent } = {}) {
+    if (!el) return;
+    const prev = currentFocus();
+    if (prev && prev !== el) prev.classList.remove('focused');
+    el.classList.add('focused');
+    window.Input.remember(el);
+    if (state.overlay) state.overlayFocus = el; else state.focus[state.view] = el;
+    if (!silent && prev !== el) window.Sound.play('move');
+    onFocusChanged(el);
+  }
+  function move(dir) {
+    const cur = currentFocus();
+    const wrapVertical = !!state.overlay || state.view === 'settings';
+    const next = window.Input.navigate(cur && cur.isConnected ? cur : null, dir, scopeEl(), { wrapVertical });
+    if (next) setFocus(next);
+    else if (dir === 'up' && !state.overlay && state.view !== 'browser') { /* top of the view: nothing above */ }
+  }
+
+  function onFocusChanged(el) {
+    if (el.closest('#recent-track, #fav-track')) {
+      followCarousel(el);
+      if (el.dataset.game) setHero(gameById(el.dataset.game));
+    }
+    if (el.closest('#view-home')) followHome(el);
+    if (el.closest('#grid')) { followGrid(el); setHero(gameById(el.dataset.game)); }
+    if (el.closest('#settings-list')) followList(el, $('#settings-list'));
+    if (el.closest('#search-results')) followList(el, $('#search-results'));
+    if (state.view === 'home' && !state.overlay) updateHints();
+  }
+
+  // Home is taller than the screen once Favorites shows: slide it up so the focused row stays in view.
+  let homeShift = 0;
+  function followHome(el) {
+    const view = $('#view-home');
+    if (el.id === 'home-search') homeShift = 0;
+    else {
+      const r = (el.closest('.carousel, .shortcuts') || el).getBoundingClientRect();
+      const top = r.top + homeShift, bottom = r.bottom + homeShift + 20; // positions without the current shift
+      const limit = window.innerHeight - 70; // keep clear of the button hints
+      if (bottom - homeShift > limit) homeShift = bottom - limit;
+      if (top - homeShift < 90) homeShift = Math.max(0, top - 90);
+    }
+    view.style.translate = homeShift ? `0 ${-homeShift}px` : '';
+  }
+  function followCarousel(card) {
+    const track = card.closest('.track');
+    const lead = track.parentElement.clientWidth * 0.06;
+    const max = Math.max(0, track.scrollWidth - track.parentElement.clientWidth + lead);
+    const tx = Math.min(max, Math.max(0, card.offsetLeft - lead));
+    track.style.transform = `translate3d(${-tx}px,0,0)`;
+  }
+  function followGrid(card) {
+    const grid = $('#grid');
+    const box = grid.parentElement;
+    const max = Math.max(0, grid.scrollHeight - box.clientHeight + 40);
+    const ty = Math.min(max, Math.max(0, card.offsetTop - box.clientHeight * 0.22));
+    grid.style.transform = `translate3d(0,${-ty}px,0)`;
+  }
+  function followList(item, list) {
+    const box = list.parentElement;
+    const max = Math.max(0, list.scrollHeight - box.clientHeight + 20);
+    const ty = Math.min(max, Math.max(0, item.offsetTop - box.clientHeight * 0.35));
+    list.style.transform = `translate3d(0,${-ty}px,0)`;
+  }
+
+  // ---------- views ----------
+  let browserShowTimer = null;
+  function showView(name, { silent } = {}) {
+    if (!VIEWS.includes(name)) return;
+    const from = VIEWS.indexOf(state.view), to = VIEWS.indexOf(name);
+    state.view = name;
+    $$('.view').forEach((v) => {
+      const i = VIEWS.indexOf(v.id.replace('view-', ''));
+      v.classList.toggle('active', i === to);
+      v.classList.toggle('left', i < to);
+      v.classList.toggle('right', i > to);
+    });
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+    moveNavIndicator();
+    document.body.dataset.view = name;
+    if (!silent && from !== to) window.Sound.play('tab');
+
+    clearTimeout(browserShowTimer); // switching on quickly must not let a late "show" put the page over another section
+    if (name === 'browser') {
+      state.browserFocus = 'page';
+      browserShowTimer = setTimeout(() => { if (state.view !== 'browser') return; sendBrowserBounds(); deck.browser.show(true); }, 180);
+    } else {
+      deck.browser.show(false, from === VIEWS.indexOf('browser')); // leaving the browser: a playing video pops out
+    }
+    if (name === 'library' && !state.focus.library) setFocus($('#grid .card') || $('#lib-filters .chip'), { silent: true });
+    if (name === 'settings' && !state.focus.settings) setFocus($('#settings-list .setting'), { silent: true });
+    if (name === 'power' && !state.focus.power) setFocus($('#view-power .power-tile'), { silent: true });
+    if (name === 'home' && !state.focus.home) setFocus($('#recent-track .card') || $('#home-search'), { silent: true });
+    const f = state.focus[name];
+    if (f) onFocusChanged(f);
+    updateHints();
+  }
+  function cycleView(d) {
+    const i = VIEWS.indexOf(state.view);
+    showView(VIEWS[(i + d + VIEWS.length) % VIEWS.length]);
+  }
+  function moveNavIndicator() {
+    const a = $('.nav-item.active');
+    const ind = $('.nav-indicator');
+    if (!a) return;
+    ind.style.transform = `translateX(${a.offsetLeft}px)`;
+    ind.style.width = a.offsetWidth + 'px';
+  }
+
+  // ---------- backdrop ----------
+  let heroTimer = null, heroLayer = 0, heroUrl = null;
+  function setHero(g) {
+    if (!g) return;
+    if (state.view === 'home') {
+      $('#hero-title').textContent = g.name;
+      $('#hero-source').textContent = g.source;
+      $('#hero-meta').textContent = metaLine(g);
+    }
+    clearTimeout(heroTimer);
+    heroTimer = setTimeout(() => setBackdrop(g.hero || g.cover), 160); // wait until the user stops scrolling
+  }
+  function setBackdrop(url) {
+    if (!url || url === heroUrl) return;
+    heroUrl = url;
+    const img = new Image();
+    img.onload = () => {
+      if (heroUrl !== url) return;
+      const layers = $$('#backdrop .bg-layer');
+      heroLayer ^= 1;
+      layers[heroLayer].style.backgroundImage = `url("${url}")`;
+      layers[heroLayer].classList.add('show');
+      layers[heroLayer ^ 1].classList.remove('show');
+    };
+    img.onerror = () => { if (url.includes('library_hero')) setBackdrop(url.replace('library_hero.jpg', 'header.jpg')); };
+    img.src = url;
+  }
+  function metaLine(g) {
+    const parts = [];
+    if (g.playtime >= 60) parts.push(playtimeText(g.playtime) + ' played');
+    if (g.lastPlayed) parts.push('Last played ' + relTime(g.lastPlayed));
+    if (g.sizeBytes) parts.push((g.sizeBytes / 1073741824).toFixed(1) + ' GB');
+    return parts.join('  ·  ');
+  }
+  function playtimeText(sec) {
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+    return h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
+  }
+  function relTime(t) {
+    const d = (Date.now() - t) / 86400000;
+    if (d < 1) return 'today';
+    if (d < 2) return 'yesterday';
+    if (d < 30) return Math.floor(d) + ' days ago';
+    return new Date(t).toLocaleDateString();
+  }
+
+  // ---------- game cards ----------
+  const gameById = (id) => state.games.find((g) => g.id === id);
+  function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+  function card(g) {
+    const c = document.createElement('div');
+    c.className = 'card focusable';
+    c.dataset.game = g.id;
+    const h = hue(g.name);
+    c.style.setProperty('--h', h);
+    c.innerHTML = `<div class="cover"><div class="noart"><span></span></div></div><div class="card-title"></div>`;
+    c.querySelector('.noart span').textContent = g.name;
+    c.querySelector('.card-title').textContent = g.name;
+    const f = artFound[g.id];
+    if (f) Object.assign(g, { cover: g.cover || f.cover, hero: g.hero || f.hero, icon: g.icon || f.icon });
+    setCardArt(c, g);
+    markFavorite(c, g);
+    c.addEventListener('click', () => { setFocus(c); openDetails(g); });
+    return c;
+  }
+
+  function setCardArt(c, g) {
+    const cover = c.querySelector('.cover');
+    if (g.cover && !cover.querySelector('img.art')) {
+      const img = document.createElement('img');
+      img.className = 'art';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = '';
+      img.onload = () => c.classList.add('has-art');
+      img.onerror = () => { img.remove(); if (g.icon) setCardArt(c, { icon: g.icon }); };
+      img.src = g.cover;
+      cover.appendChild(img);
+    } else if (!g.cover && g.icon && !cover.querySelector('.noart-icon')) {
+      // No cover anywhere: at least show the game's own icon on its card.
+      const icon = document.createElement('img');
+      icon.className = 'noart-icon';
+      icon.alt = '';
+      icon.src = g.icon;
+      cover.querySelector('.noart').appendChild(icon);
+    }
+  }
+  // Cover art found in the background (Battle.net / Epic): drop it into the cards already on screen.
+  const artFound = {}; // may arrive before the cards are drawn
+  deck.onArt((found) => {
+    artFound[found.id] = found;
+    const g = gameById(found.id);
+    if (!g) return;
+    Object.assign(g, { cover: found.cover || g.cover, hero: found.hero || g.hero, icon: found.icon || g.icon });
+    $$('.card').filter((c) => c.dataset.game === g.id).forEach((c) => setCardArt(c, g));
+  });
+
+  function markFavorite(cardEl, g) {
+    let star = cardEl.querySelector('.fav-star');
+    if (g.favorite && !star) { star = document.createElement('span'); star.className = 'fav-star'; star.textContent = '★'; cardEl.querySelector('.cover').appendChild(star); }
+    if (!g.favorite && star) star.remove();
+  }
+  function renderHome() {
+    const track = $('#recent-track');
+    track.innerHTML = '';
+    const recent = [...state.games].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 14);
+    recent.forEach((g) => track.appendChild(card(g)));
+    const more = document.createElement('div');
+    more.className = 'card more focusable';
+    more.innerHTML = `<div class="cover"><div class="more-inner"><b>${state.games.length}</b><span>All games</span></div></div><div class="card-title">Library</div>`;
+    more.dataset.action = 'library';
+    track.appendChild(more);
+
+    const favs = state.games.filter((g) => g.favorite).sort((a, b) => a.name.localeCompare(b.name));
+    const ft = $('#fav-track');
+    ft.innerHTML = '';
+    ft.style.transform = '';
+    favs.forEach((g) => ft.appendChild(card(g)));
+    $('#fav-label').hidden = $('#fav-row').hidden = favs.length === 0;
+    $('#view-home').classList.toggle('with-favs', favs.length > 0);
+
+    renderTiles();
+    state.focus.home = null;
+    if (state.view === 'home') setFocus(track.firstElementChild, { silent: true });
+  }
+
+  // Only the web tiles row: reordering or renaming a tile must not rebuild (and flicker) the game rows.
+  function renderTiles() {
+    const sc = $('#shortcuts');
+    sc.innerHTML = '';
+    const tiles = [...(state.settings.webShortcuts || [])]; // 0.2.5: no more "Browser" tile; the Browser section is in the top bar
+    tiles.forEach((t, i) => {
+      const b = document.createElement('div');
+      b.className = 'tile focusable';
+      b.style.setProperty('--c', t.color || '#5b8cff');
+      b.innerHTML = `<span class="tile-icon"></span><span class="tile-name"></span>`;
+      b.querySelector('.tile-icon').textContent = t.icon || t.name[0];
+      b.querySelector('.tile-name').textContent = t.name;
+      b.dataset.action = 'web';
+      if (t.url) {
+        b.dataset.url = t.url;
+        b.dataset.tile = String(i); // index in settings.webShortcuts
+        b.draggable = true;
+        b.addEventListener('dragstart', (e) => { dragTile = i; b.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.dataset.url); });
+        b.addEventListener('dragend', () => { dragTile = null; b.classList.remove('dragging'); $$('.tile.drop-before, .tile.drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after')); });
+        b.addEventListener('dragover', (e) => {
+          if (dragTile === null) return;
+          e.preventDefault();
+          const r = b.getBoundingClientRect();
+          const after = e.clientX > r.left + r.width / 2;
+          b.classList.toggle('drop-after', after);
+          b.classList.toggle('drop-before', !after);
+        });
+        b.addEventListener('dragleave', () => b.classList.remove('drop-before', 'drop-after'));
+        b.addEventListener('drop', (e) => {
+          e.preventDefault();
+          if (dragTile === null) return;
+          const r = b.getBoundingClientRect();
+          let to = i + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+          if (dragTile < to) to -= 1;
+          moveTile(dragTile, to);
+        });
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); setFocus(b, { silent: true }); tileOptions(b); });
+      }
+      b.addEventListener('click', () => { if (state.tileMove === null) activate(b); });
+      sc.appendChild(b);
+    });
+    $('#shortcuts').hidden = $('#web-label').hidden = tiles.length === 0;
+  }
+
+  // ---------- Home web tiles: save, rename, remove, reorder ----------
+  let dragTile = null;
+  const TILE_COLORS = ['#ff3d3d', '#9147ff', '#ff5700', '#1db954', '#00a8e1', '#f5b400', '#e91e63', '#26c6da', '#7cb342', '#8d6e63'];
+  function shortcuts() { return [...(state.settings.webShortcuts || [])]; }
+  async function saveShortcuts(list, focusIdx) {
+    state.settings = await deck.setSettings({ webShortcuts: list });
+    renderTiles();
+    if (focusIdx !== undefined && state.view === 'home') {
+      const t = $$('#shortcuts .tile').find((x) => x.dataset.tile === String(focusIdx));
+      if (t) setFocus(t, { silent: true });
+    }
+  }
+  async function moveTile(from, to) {
+    const list = shortcuts();
+    if (from < 0 || from >= list.length) return;
+    to = Math.max(0, Math.min(list.length - 1, to));
+    if (from === to) return;
+    const [t] = list.splice(from, 1);
+    list.splice(to, 0, t);
+    await saveShortcuts(list, to);
+    if (state.tileMove !== null) { state.tileMove = to; markMoving(); }
+    window.Sound.play('move');
+  }
+  function markMoving() {
+    $$('#shortcuts .tile').forEach((x) => x.classList.toggle('moving', state.tileMove !== null && x.dataset.tile === String(state.tileMove)));
+    updateHints();
+  }
+  function startTileMove(el) {
+    state.tileMove = Number(el.dataset.tile);
+    setFocus(el, { silent: true });
+    markMoving();
+    toast('Move with left / right, press A when done');
+  }
+  function endTileMove() {
+    state.tileMove = null;
+    markMoving();
+    window.Sound.play('select');
+  }
+  function tileOptions(el) {
+    const idx = Number(el.dataset.tile);
+    const t = shortcuts()[idx];
+    if (!t) return;
+    openMenu(t.name, [
+      { label: 'Open', run: () => openWeb(t.url, true) },
+      { label: 'Move (change position)', run: () => startTileMove(el) },
+      { label: 'Rename', run: () => renameTile(idx) },
+      { label: 'Remove from Home', danger: true, run: () => confirm(`Remove ${t.name} from Home?`, 'Remove', () => { const l = shortcuts(); l.splice(idx, 1); saveShortcuts(l, Math.max(0, idx - 1)); }) },
+    ]);
+  }
+  function renameTile(idx) {
+    const t = shortcuts()[idx];
+    window.OSK.open({
+      label: 'Name for this Home tile',
+      value: t.name,
+      selectAll: true,
+      onDone: (v) => { const l = shortcuts(); if (v.trim() && l[idx]) { l[idx] = { ...l[idx], name: v.trim().slice(0, 40) }; saveShortcuts(l, idx); } updateHints(); },
+      onCancel: () => updateHints(),
+    });
+    updateHints();
+  }
+  function siteName(tab) {
+    const host = (tab.url.match(/^https?:\/\/(?:www\.)?([^/:?#]+)/i) || [])[1] || tab.url;
+    const fromTitle = (tab.title || '').split(/\s[-|–—·:]\s/)[0].trim();
+    const name = fromTitle && fromTitle !== 'New tab' && fromTitle.length <= 28 ? fromTitle : host.replace(/\.(com|org|net|tv|io|to|co)$/i, '');
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  // Browser: add the page in front as a tile on Home's web row.
+  function saveSite() {
+    const tab = state.browser.tabs.find((t) => t.id === state.browser.active);
+    if (!tab || !/^https?:\/\//i.test(tab.url || '')) { toast('Open a website first, then save it'); return; }
+    const list = shortcuts();
+    if (list.some((w) => w.url === tab.url)) { toast('This page is already on Home'); return; }
+    const color = TILE_COLORS[list.length % TILE_COLORS.length];
+    state.oskTarget = 'save';
+    deck.browser.show(false);
+    window.OSK.open({
+      label: 'Save to Home: name for the tile',
+      value: siteName(tab),
+      selectAll: true,
+      onDone: async (v) => {
+        state.oskTarget = null;
+        const l = shortcuts();
+        l.push({ name: (v.trim() || siteName(tab)).slice(0, 40), url: tab.url, color });
+        state.settings = await deck.setSettings({ webShortcuts: l });
+        renderHome();
+        toast('Saved to Home. Press X on the tile there to move it');
+        backToPage();
+      },
+      onCancel: () => { state.oskTarget = null; backToPage(); },
+    });
+    updateHints();
+  }
+
+  function renderLibrary() {
+    const sources = ['All', ...new Set(state.games.map((g) => g.source))];
+    const f = $('#lib-filters');
+    f.innerHTML = '';
+    f.dataset.row = 'filters';
+    sources.forEach((s) => {
+      const b = document.createElement('button');
+      b.className = 'chip focusable' + (s === state.libFilter ? ' on' : '');
+      b.textContent = s;
+      b.dataset.action = 'filter';
+      b.dataset.value = s;
+      f.appendChild(b);
+    });
+    const list = state.games
+      .filter((g) => state.libFilter === 'All' || g.source === state.libFilter)
+      .sort((a, b) => (state.libSort === 'name' ? a.name.localeCompare(b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
+    const grid = $('#grid');
+    grid.innerHTML = '';
+    grid.style.transform = '';
+    list.forEach((g) => grid.appendChild(card(g)));
+    $('#lib-count').textContent = list.length;
+    $('#lib-empty').hidden = list.length > 0;
+    state.focus.library = null;
+    if (state.view === 'library') setFocus(grid.firstElementChild || f.firstElementChild, { silent: true });
+  }
+
+  // ---------- details ----------
+  function openDetails(g) {
+    state.detailsGame = g;
+    $('#d-title').textContent = g.name;
+    $('#d-source').textContent = g.source;
+    $('#d-meta').textContent = metaLine(g);
+    const h = hue(g.name);
+    const fallback = `radial-gradient(90% 120% at 85% 10%, hsl(${h} 60% 34%), hsl(${h + 40} 50% 10%) 70%)`;
+    const art = g.hero || g.cover;
+    $('#details .details-art').style.backgroundImage = art ? `url("${art}"), ${fallback}` : fallback;
+    const acts = $('#d-actions');
+    acts.innerHTML = '';
+    acts.dataset.row = 'actions';
+    const items = [
+      ['play', '▶  Play'],
+      ['fav', g.favorite ? '★  Remove from favorites' : '☆  Add to favorites'],
+      ['guides', 'Search the web for guides'],
+      ...(g.source === 'Custom' ? [['remove', 'Remove from CouchDeck']] : [['store', 'Open store page']]),
+      ['close', 'Back'],
+    ];
+    items.forEach(([a, t]) => {
+      const b = document.createElement('button');
+      b.className = 'btn focusable' + (a === 'play' ? ' primary' : '');
+      b.dataset.action = 'd-' + a;
+      b.textContent = t;
+      acts.appendChild(b);
+    });
+    openOverlay('details', acts.firstElementChild);
+  }
+
+  async function launchGame(g) {
+    if (!g) return;
+    window.Sound.play('launch');
+    toast(`Launching ${g.name}…`, 3500, true);
+    try {
+      await deck.launch(g.id);
+      g.lastPlayed = Date.now();
+      setTimeout(() => { renderHome(); }, 1200);
+    } catch (e) {
+      window.Sound.play('error');
+      const why = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      toast(`Couldn't launch ${g.name}: ${why}`, 5000);
+    }
+  }
+
+  // ---------- overlays ----------
+  function openOverlay(id, focusEl) {
+    if (state.view === 'browser') deck.browser.show(false);
+    state.overlay = id;
+    const el = $('#' + id);
+    el.hidden = false;
+    requestAnimationFrame(() => el.classList.add('open'));
+    state.overlayFocus = null;
+    setFocus(focusEl || el.querySelector('.focusable'), { silent: true });
+    window.Sound.play('select');
+    updateHints();
+  }
+  function closeOverlay({ silent } = {}) {
+    const id = state.overlay;
+    if (!id) return;
+    const el = $('#' + id);
+    el.classList.remove('open');
+    setTimeout(() => { if (state.overlay !== id) el.hidden = true; }, 200);
+    if (state.overlayFocus) state.overlayFocus.classList.remove('focused');
+    state.overlay = null;
+    state.overlayFocus = null;
+    if (!silent) window.Sound.play('back');
+    if (state.view === 'browser') { deck.browser.show(true); state.browserFocus = 'page'; }
+    updateHints();
+  }
+
+  // ---------- Guide button quick menu ----------
+  const quick = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false };
+  async function openQuick() {
+    Object.assign(quick, await deck.quick.state());
+    if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
+    if (state.overlay && state.overlay !== 'quick') closeOverlay({ silent: true });
+    renderQuick();
+    openOverlay('quick', $('#quick-items .quick-item'));
+  }
+  function renderQuick() {
+    const now = new Date();
+    $('#quick-clock').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    renderBattery();
+    $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}` : '';
+    const box = $('#quick-items');
+    const focusedKey = state.overlayFocus && state.overlayFocus.dataset.q;
+    box.innerHTML = '';
+    box.dataset.row = 'quick';
+    const add = (key, label, value, run, extra = '') => {
+      const b = document.createElement('button');
+      b.className = 'quick-item focusable ' + extra;
+      b.dataset.q = key;
+      const l = document.createElement('span'); l.className = 'q-label'; l.textContent = label; b.appendChild(l);
+      if (value instanceof Node) b.appendChild(value);
+      else if (value) { const v = document.createElement('span'); v.className = 'q-value'; v.textContent = value; b.appendChild(v); }
+      b.__run = run;
+      b.addEventListener('click', () => { if (state.overlayFocus !== b) setFocus(b); activate(b); });
+      box.appendChild(b);
+      return b;
+    };
+    if (quick.inGame) add('resume', '▶  Resume game', '', () => { closeOverlay({ silent: true }); deck.quick.resume(); }, 'primary');
+    if (quick.helper) {
+      const sl = document.createElement('span'); sl.className = 'q-slider';
+      const bar = document.createElement('b'); bar.style.width = `${Math.round((quick.volume ?? 0) * 100)}%`; sl.appendChild(bar);
+      const vol = add('volume', `Volume ${quick.volume === null ? '' : Math.round(quick.volume * 100) + '%'}`, sl, () => changeVolume(0), quick.mute ? 'muted' : '');
+      vol.__run = () => { deck.quick.mute(!quick.mute); };
+      add('mute', quick.mute ? 'Sound is muted' : 'Mute', quick.mute ? 'Unmute' : '', () => deck.quick.mute(!quick.mute));
+      const cur = quick.outputs.find((o) => o.isDefault);
+      add('output', 'Sound output', cur ? cur.name : '…', () => openMenu('Play sound on', quick.outputs.map((o) => ({
+        label: (o.isDefault ? '✓  ' : '      ') + o.name,
+        run: () => { deck.quick.output(o.id); toast(`Sound now plays on ${o.name}`); },
+      }))));
+    }
+    add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
+    add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
+    const again = focusedKey && box.querySelector(`[data-q="${focusedKey}"]`);
+    if (again && state.overlay === 'quick') setFocus(again, { silent: true });
+  }
+  function renderBattery() {
+    const el = $('#quick-battery');
+    el.innerHTML = '';
+    el.classList.remove('low');
+    const [type, level] = String(quick.battery || '').split(':').map(Number);
+    if (!quick.battery || type === 0) { el.textContent = ''; return; }
+    if (type === 1) { el.textContent = 'Controller: wired'; return; }
+    const cell = document.createElement('span'); cell.className = 'cell';
+    for (let i = 0; i < 3; i++) { const bar = document.createElement('i'); if (i < level) bar.className = 'on'; cell.appendChild(bar); }
+    const t = document.createElement('span'); t.textContent = ['Empty', 'Low', 'Medium', 'Full'][level] || '';
+    el.append('Controller', cell, t);
+    if (level <= 1) el.classList.add('low');
+  }
+  let volTimer = null;
+  function changeVolume(delta) {
+    if (quick.volume === null) return;
+    quick.volume = Math.max(0, Math.min(1, Math.round((quick.volume + delta) * 20) / 20));
+    const row = $('#quick-items [data-q="volume"]');
+    if (row) { row.querySelector('.q-label').textContent = `Volume ${Math.round(quick.volume * 100)}%`; row.querySelector('.q-slider b').style.width = `${Math.round(quick.volume * 100)}%`; }
+    window.Sound.play('move');
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => deck.quick.volume(quick.volume), 60);
+  }
+  // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
+  deck.quick.onGoto((view) => { if (state.overlay) closeOverlay({ silent: true }); showView(view); });
+  deck.quick.onAudio((a) => {
+    if (typeof a.volume === 'number' && a.volume >= 0) quick.volume = a.volume;
+    if (typeof a.mute === 'boolean') quick.mute = a.mute;
+    if (a.outputs) quick.outputs = [].concat(a.outputs);
+    if (state.overlay === 'quick') renderQuick();
+  });
+  deck.quick.onBattery((b) => { quick.battery = b; if (state.overlay === 'quick') renderBattery(); });
+
+  // Generic menu: items = [{ label, run }]
+  function openMenu(title, items) {
+    $('#menu-title').textContent = title;
+    const box = $('#menu-items');
+    box.innerHTML = '';
+    box.dataset.row = 'menu';
+    items.forEach((it) => {
+      const b = document.createElement('button');
+      b.className = 'menu-item focusable' + (it.danger ? ' danger' : '');
+      b.textContent = it.label;
+      b.__run = it.run;
+      b.addEventListener('click', () => { closeOverlay({ silent: true }); it.run(); });
+      box.appendChild(b);
+    });
+    openOverlay('menu', box.firstElementChild);
+  }
+  function confirm(title, label, run) {
+    openMenu(title, [{ label, run, danger: true }, { label: 'Cancel', run: () => {} }]);
+  }
+
+  // ---------- search ----------
+  function openSearch(initial = '') {
+    const prevOverlay = state.overlay;
+    if (prevOverlay !== 'search') openOverlay('search', null);
+    renderSearch(initial);
+    state.oskTarget = 'search';
+    window.OSK.open({
+      label: 'Search games or the web',
+      placeholder: 'Type a game, a question or a website',
+      value: initial,
+      mode: 'search',
+      doneLabel: 'Search',
+      compact: true,
+      onChange: (t) => renderSearch(t),
+      onDone: (t) => {
+        state.oskTarget = null;
+        const q = t.trim();
+        if (!q) return closeOverlay();
+        const hits = renderSearch(q);
+        if (!hits) return openWeb(q, true);
+        setFocus($('#search-results .result'), { silent: true });
+        updateHints();
+      },
+      onCancel: () => { state.oskTarget = null; closeOverlay(); },
+    });
+    updateHints();
+  }
+  function renderSearch(q) {
+    $('#search-query').textContent = q ? `Results for “${q}”` : 'Start typing…';
+    const box = $('#search-results');
+    box.innerHTML = '';
+    box.style.transform = '';
+    box.dataset.row = 'results';
+    if (!q.trim()) return 0;
+    const needle = q.toLowerCase();
+    const hits = state.games.filter((g) => g.name.toLowerCase().includes(needle)).slice(0, 8);
+    const isUrl = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(q.trim()) || /^https?:\/\//.test(q.trim());
+    const add = (cls, html, data) => {
+      const r = document.createElement('div');
+      r.className = 'result focusable ' + cls;
+      r.innerHTML = html;
+      Object.assign(r.dataset, data);
+      box.appendChild(r);
+      return r;
+    };
+    const web = () => add('web', `<span class="r-icon">⌕</span><span>Search the web for <b></b></span>`, { action: 'r-web', q });
+    if (isUrl) add('web', `<span class="r-icon">↗</span><span>Go to <b></b></span>`, { action: 'r-web', q }).querySelector('b').textContent = q;
+    if (!hits.length) web().querySelector('b').textContent = q;
+    hits.forEach((g) => {
+      const r = add('game', `<span class="r-art"></span><span class="r-name"></span><span class="r-src"></span>`, { action: 'r-game', game: g.id });
+      r.querySelector('.r-name').textContent = g.name;
+      r.querySelector('.r-src').textContent = g.source;
+      if (g.cover) r.querySelector('.r-art').style.backgroundImage = `url("${g.cover}")`;
+    });
+    if (hits.length) web().querySelector('b').textContent = q;
+    return hits.length;
+  }
+
+  // ---------- browser ----------
+  function openWeb(urlOrQuery, newTab) {
+    if (state.overlay) closeOverlay({ silent: true });
+    if (urlOrQuery) deck.browser.open(urlOrQuery, newTab && state.browser.tabs.length > 0);
+    showView('browser');
+  }
+  // Layout position ignoring CSS transforms, so the page lands in its final spot even while the view slides in.
+  function layoutRect(el) {
+    let x = 0, y = 0, n = el;
+    while (n) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
+    return { left: x, top: y, width: el.offsetWidth, height: el.offsetHeight };
+  }
+  function sendBrowserBounds() {
+    const r = layoutRect($('#browser-viewport'));
+    let h = r.height;
+    if (window.OSK.isOpen && state.oskTarget === 'page') {
+      const panel = layoutRect($('#osk .osk-panel'));
+      h = Math.max(120, Math.min(r.height, panel.top - r.top - 8));
+    }
+    deck.browser.bounds({ x: r.left, y: r.top, width: r.width, height: h });
+  }
+  function renderTabs(s) {
+    state.browser = s;
+    const box = $('#tabs');
+    box.innerHTML = '';
+    s.tabs.forEach((t) => {
+      const el = document.createElement('div');
+      el.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '');
+      el.innerHTML = `<span class="fav"></span><span class="t"></span>`;
+      if (t.favicon) el.querySelector('.fav').style.backgroundImage = `url("${t.favicon}")`;
+      el.querySelector('.t').textContent = t.title || t.url;
+      box.appendChild(el);
+    });
+    const a = s.tabs.find((t) => t.id === s.active);
+    $('#address-text').textContent = a ? prettyUrl(a.url) : '';
+    $('#address').classList.toggle('secure', !!(a && a.url.startsWith('https://')));
+    $('#loading-bar').classList.toggle('on', !!(a && a.loading));
+    document.body.classList.toggle('web-fullscreen', !!s.fullscreen);
+    updateHints();
+  }
+  function prettyUrl(u) { return (u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''); }
+
+  function editAddress() {
+    const a = state.browser.tabs.find((t) => t.id === state.browser.active);
+    state.oskTarget = 'address';
+    deck.browser.show(false);
+    window.OSK.open({
+      label: 'Search or enter a web address',
+      value: a ? a.url : '',
+      selectAll: true,
+      mode: 'url',
+      onDone: (t) => { state.oskTarget = null; if (t.trim()) deck.browser.open(t.trim(), false); backToPage(); },
+      onCancel: () => { state.oskTarget = null; backToPage(); },
+    });
+    updateHints();
+  }
+  function backToPage() {
+    if (state.focus.browser) state.focus.browser.classList.remove('focused');
+    state.browserFocus = 'page';
+    if (state.view === 'browser' && !state.overlay) deck.browser.show(true);
+    updateHints();
+  }
+  function browserToolbar() {
+    state.browserFocus = 'toolbar';
+    deck.browser.cmd('focusUi');
+    setFocus(state.focus.browser && state.focus.browser.isConnected ? state.focus.browser : $('#address'), { silent: true });
+    updateHints();
+  }
+  // ---------- controller cursor over the browser toolbar ----------
+  // Pushing the page cursor past the top of the page hands it to this cursor, so back/forward, the address bar,
+  // the ☆ button, tabs and the top bar can be pointed at like with a mouse. Moving back down returns to the page.
+  const tc = { x: 0, y: 0, el: null, last: 0, hover: null };
+  function toolbarCursorEl() {
+    if (!tc.el) {
+      tc.el = document.createElement('div');
+      tc.el.id = 'ui-cursor';
+      document.body.appendChild(tc.el);
+    }
+    return tc.el;
+  }
+  function enterToolbarCursor(x) {
+    if (state.view !== 'browser' || state.overlay || window.OSK.isOpen) return;
+    const vp = $('#browser-viewport').getBoundingClientRect();
+    tc.x = Math.min(innerWidth - 4, Math.max(4, x));
+    tc.y = vp.top - 22;
+    state.browserFocus = 'cursor';
+    window.Input.stickFree = true;
+    deck.browser.cmd('focusUi');
+    toolbarCursorEl().style.display = 'block';
+    tc.last = performance.now();
+    updateHints();
+    requestAnimationFrame(toolbarCursorLoop);
+  }
+  function leaveToolbarCursor() {
+    window.Input.stickFree = false;
+    if (tc.el) tc.el.style.display = 'none';
+    if (tc.hover) tc.hover.classList.remove('focused');
+    tc.hover = null;
+  }
+  function toolbarCursorLoop(t) {
+    if (state.browserFocus !== 'cursor' || state.view !== 'browser' || state.overlay) { if (state.browserFocus === 'cursor') state.browserFocus = 'page'; leaveToolbarCursor(); return; }
+    const dt = Math.min(50, t - tc.last) / 1000;
+    tc.last = t;
+    const DEAD = 0.18;
+    const ax = (v) => (Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD));
+    const lx = ax(window.Input.stick.x), ly = ax(window.Input.stick.y);
+    const vp = $('#browser-viewport').getBoundingClientRect();
+    if (lx || ly) {
+      const mag = Math.min(1, Math.hypot(lx, ly));
+      const speed = 220 + 1500 * mag * mag; // same feel as the page cursor
+      tc.x = Math.min(innerWidth - 2, Math.max(2, tc.x + (lx / (mag || 1)) * mag * speed * dt));
+      tc.y = Math.max(2, tc.y + (ly / (mag || 1)) * mag * speed * dt);
+    }
+    if (tc.y > vp.top + 2) { // back down into the page, at the same spot
+      deck.browser.cmd('cursorAt', { value: { x: tc.x - vp.left, y: 4 } });
+      state.browserFocus = 'page';
+      leaveToolbarCursor();
+      updateHints();
+      return;
+    }
+    tc.el.style.transform = `translate(${tc.x}px, ${tc.y}px)`;
+    const under = document.elementFromPoint(tc.x, tc.y);
+    const target = under && (under.closest('.focusable') || under.closest('.nav-item'));
+    if (target !== tc.hover) {
+      if (tc.hover) tc.hover.classList.remove('focused');
+      tc.hover = target;
+      if (target) { target.classList.add('focused'); window.Sound.play('move'); }
+    }
+    requestAnimationFrame(toolbarCursorLoop);
+  }
+  function toolbarCursorPress() {
+    const el = tc.hover;
+    if (!el) return;
+    tc.el.classList.add('press');
+    setTimeout(() => tc.el && tc.el.classList.remove('press'), 140);
+    if (el.classList.contains('nav-item')) { state.browserFocus = 'page'; leaveToolbarCursor(); showView(el.dataset.view); return; }
+    if (el.dataset.action === 'bpage') { deck.browser.cmd('cursorAt', { value: { x: tc.x - $('#browser-viewport').getBoundingClientRect().left, y: 4 } }); state.browserFocus = 'page'; leaveToolbarCursor(); backToPage(); return; }
+    const keep = el.dataset.action !== 'address' && !el.closest('#tabs');
+    window.Sound.play('select');
+    if (!keep) leaveToolbarCursor(); // the address keyboard / tab switch take over from here
+    activate(el);
+    if (!keep && state.browserFocus === 'cursor') state.browserFocus = 'page';
+  }
+  deck.browser.onCursorExit(({ x }) => enterToolbarCursor(x));
+
+  const CTL = { cursor: 'Cursor', keys: 'Arrow keys', pass: 'Page' };
+  function browserMenu() {
+    const z = Math.round((state.browser.zoom || 1) * 100);
+    openMenu('Browser', [
+      { label: 'Save this site to Home', run: () => saveSite() },
+      { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
+      { label: 'New tab', run: () => { deck.browser.cmd('newTab'); editAddressSoon(); } },
+      { label: 'Close this tab', run: () => deck.browser.cmd('closeTab') },
+      { label: 'Reload', run: () => deck.browser.cmd('reload') },
+      { label: `Zoom in (now ${z}%)`, run: () => deck.browser.cmd('zoom', { value: 0.1 }) },
+      { label: 'Zoom out', run: () => deck.browser.cmd('zoom', { value: -0.1 }) },
+      { label: 'Browser home page', run: () => deck.browser.cmd('home') },
+      { label: `Controller on this tab: ${CTL[state.browser.ctlMode || 'cursor']}`, run: () => openMenu('Controller on this tab', [
+        { label: 'Cursor (normal browsing)', run: () => deck.browser.cmd('ctlMode', { value: 'cursor' }) },
+        { label: 'Arrow keys (TV-style sites)', run: () => deck.browser.cmd('ctlMode', { value: 'keys' }) },
+        { label: 'Give the controller to the page (cloud gaming, web games)', run: () => { deck.browser.cmd('ctlMode', { value: 'pass' }); toast('Hold View + Menu for 1 second to get the cursor back', 5000); } },
+      ]) },
+      ...state.browser.tabs.map((t, i) => ({ label: `Tab ${i + 1}: ${(t.title || t.url).slice(0, 60)}`, run: () => deck.browser.cmd('switchTab', { id: t.id }) })),
+      { label: 'Back to launcher', run: () => showView('home') },
+    ]);
+  }
+  function editAddressSoon() { setTimeout(() => { if (state.view === 'browser') editAddress(); }, 250); }
+
+  // A text field in a web page was clicked: type into it with the on-screen keyboard.
+  deck.browser.onField((info) => {
+    if (state.view !== 'browser' || window.OSK.isOpen) return;
+    state.oskTarget = 'page';
+    deck.browser.cmd('padMode', { value: 'forward' });
+    const pw = /password/i.test(info.inputType);
+    window.OSK.open({
+      label: info.placeholder || 'Enter text',
+      placeholder: info.placeholder,
+      value: info.value || '',
+      mode: pw ? 'password' : info.inputType === 'url' ? 'url' : 'text',
+      doneLabel: 'Enter',
+      compact: true,
+      onDone: (t, submit) => { finishPageTyping(); deck.browser.commit({ text: t, submit: !info.multiline && submit }); },
+      onCancel: () => finishPageTyping(),
+    });
+    requestAnimationFrame(() => setTimeout(sendBrowserBounds, 30));
+    updateHints();
+  });
+  function finishPageTyping() {
+    state.oskTarget = null;
+    deck.browser.cmd('padMode', { value: 'page' });
+    setTimeout(sendBrowserBounds, 10);
+    updateHints();
+  }
+
+  // ---------- settings ----------
+  const ENGINES = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing' };
+  function settingsItems() {
+    const s = state.settings;
+    return [
+      { label: 'Web search engine', value: ENGINES[s.searchEngine] || 'Google', run: () => cycleSetting('searchEngine', Object.keys(ENGINES)) },
+      { label: 'Interface sounds', value: s.sounds ? 'On' : 'Off', run: () => toggleSetting('sounds') },
+      { label: 'Performance mode', desc: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle', value: s.performanceMode ? 'On' : 'Off', run: () => toggleSetting('performanceMode') },
+      { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
+      { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
+      { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
+      { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
+      { label: 'Show demo games if none are installed', value: s.showDemoGames ? 'On' : 'Off', run: async () => { await toggleSetting('showDemoGames'); rescan(); } },
+      { label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
+      { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
+      { label: 'Rescan installed games', desc: 'Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net and your own games', value: '', run: () => rescan(true) },
+      { label: 'Show scan details', desc: 'What the last scan found in each store folder (also saved as scan-log.txt)', value: '›', run: async () => {
+        const lines = await deck.scanLog();
+        openMenu('Last scan', (lines.length ? lines : ['Nothing logged yet. Rescan first.']).slice(0, 60).map((l) => ({ label: l, run: () => {} })));
+      } },
+      { label: 'Show controller helper details', desc: 'Whether the Xbox button reader started (also saved as helper-log.txt)', value: '›', run: async () => {
+        const lines = await deck.helperLog();
+        openMenu('Controller helper', (lines.length ? lines : ['No helper log. It only runs in the Windows app.']).slice(-60).map((l) => ({ label: l, run: () => {} })));
+      } },
+      { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
+      { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
+    ];
+  }
+  function renderSettings() {
+    const list = $('#settings-list');
+    const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
+    list.innerHTML = '';
+    list.dataset.row = 'settings';
+    settingsItems().forEach((it) => {
+      const r = document.createElement('div');
+      r.className = 'setting focusable';
+      r.innerHTML = `<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>`;
+      r.querySelector('.s-label').textContent = it.label;
+      r.querySelector('.s-desc').textContent = it.desc || '';
+      r.querySelector('.s-value').textContent = it.value;
+      r.classList.toggle('on', it.value === 'On');
+      r.__run = it.run;
+      r.addEventListener('click', () => { setFocus(r); it.run(); });
+      list.appendChild(r);
+    });
+    state.focus.settings = null;
+    if (state.view === 'settings') setFocus($$('.setting', list)[Math.max(0, idx)], { silent: true });
+  }
+  async function toggleSetting(k) { await saveSetting({ [k]: !state.settings[k] }); }
+  async function cycleSetting(k, opts) { const i = opts.indexOf(state.settings[k]); await saveSetting({ [k]: opts[(i + 1) % opts.length] }); }
+  async function saveSetting(patch) {
+    state.settings = await deck.setSettings(patch);
+    applySettings();
+    renderSettings();
+  }
+  function applySettings() {
+    window.Sound.enabled = !!state.settings.sounds;
+    document.body.classList.toggle('perf', !!state.settings.performanceMode);
+  }
+  // Add any program: pick it with the Windows file box (mouse), then name it and add launch options with the keyboard.
+  async function addGameFlow() {
+    toast('Choose the game or emulator in the window that opens');
+    const file = await deck.pickProgram();
+    if (!file) return;
+    const base = file.split(/[\\/]/).pop().replace(/\.(exe|lnk|url|bat|cmd)$/i, '');
+    window.OSK.open({
+      label: 'Name in CouchDeck',
+      value: base.replace(/([a-z])([A-Z])/g, '$1 $2'),
+      selectAll: true,
+      onDone: (name) => {
+        window.OSK.open({
+          label: 'Launch options (optional, e.g. "D:\\ROMs\\game.iso" for an emulator)',
+          value: '',
+          onDone: async (args) => {
+            try {
+              await deck.addManual({ name: name.trim(), path: file, args });
+              await rescan();
+              toast(`${name.trim()} added to your library`);
+            } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 4000); }
+            updateHints();
+          },
+          onCancel: () => updateHints(),
+        });
+        updateHints();
+      },
+      onCancel: () => updateHints(),
+    });
+    updateHints();
+  }
+  async function checkUpdate(manual) {
+    const label = await deck.update.check();
+    if (!label) { if (manual) toast(`You're on the newest version${state.version ? ` (${state.version})` : ''}`, 3500); return; }
+    offerUpdate(label);
+  }
+  function offerUpdate(label) {
+    openMenu(`CouchDeck ${label} is ready to install`, [
+      { label: 'Install now (CouchDeck restarts)', run: async () => {
+        toast(`Getting CouchDeck ${label} ready…`, 3000);
+        try { await deck.update.install(); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 5000); }
+      } },
+      { label: 'Later', run: () => {} },
+    ]);
+  }
+  deck.update.onAvailable((label) => { if (!state.overlay && !window.OSK.isOpen) offerUpdate(label); else toast(`CouchDeck ${label} is ready: Settings > Check for updates`, 5000); });
+  async function rescan(announce) {
+    state.games = await deck.scan();
+    renderHome();
+    renderLibrary();
+    if (announce) {
+      const by = {};
+      state.games.forEach((g) => { by[g.source] = (by[g.source] || 0) + 1; });
+      const parts = Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ');
+      toast(`Found ${state.games.length} games${parts ? ` (${parts})` : ''}`, 4000);
+    }
+  }
+
+  // ---------- actions ----------
+  const POWER = {
+    exit: ['Exit CouchDeck?', 'Exit to desktop', () => deck.quit()],
+    sleep: ['Put the PC to sleep?', 'Sleep', () => deck.power('sleep')],
+    restart: ['Restart the PC?', 'Restart', () => deck.power('restart')],
+    shutdown: ['Shut down the PC?', 'Shut down', () => deck.power('shutdown')],
+  };
+  function powerAction(kind) { const p = POWER[kind]; if (p) confirm(...p); }
+
+  // Mouse wheel: the launcher's lists move with focus (no native scrollbars), so the wheel moves focus.
+  // Over a sideways row (game carousel, web tiles) it moves left/right, anywhere else up/down.
+  let wheelAcc = 0, wheelAt = 0;
+  window.addEventListener('wheel', (e) => {
+    if (window.OSK.isOpen || (state.view === 'browser' && !state.overlay)) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - wheelAt > 250) wheelAcc = 0;
+    wheelAt = now;
+    const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+    wheelAcc += sideways ? (e.deltaX || e.deltaY) : e.deltaY;
+    const STEP = e.deltaMode === 1 ? 3 : 100; // lines vs pixels
+    while (Math.abs(wheelAcc) >= STEP) {
+      const fwd = wheelAcc > 0;
+      wheelAcc -= fwd ? STEP : -STEP;
+      const row = e.target.closest && e.target.closest('.carousel, .shortcuts, .power-grid, #lib-filters');
+      const dir = (sideways || row) ? (fwd ? 'right' : 'left') : (fwd ? 'down' : 'up');
+      move(dir);
+    }
+  }, { passive: false });
+
+  function activate(el) {
+    if (!el) return;
+    const a = el.dataset.action;
+    if (el.dataset.game && !a) { openDetails(gameById(el.dataset.game)); return; }
+    if (el.__run) { if (state.overlay === 'menu') closeOverlay({ silent: true }); el.__run(); window.Sound.play('select'); return; }
+    switch (a) {
+      case 'search': openSearch(); break;
+      case 'library': showView('library'); break;
+      case 'web': openWeb(el.dataset.url || null, true); break;
+      case 'power': powerAction(el.dataset.value); break;
+      case 'filter': state.libFilter = el.dataset.value; renderLibrary(); window.Sound.play('select'); break;
+      case 'd-play': { const g = state.detailsGame; closeOverlay({ silent: true }); launchGame(g); break; }
+      case 'd-guides': openWeb(`${state.detailsGame.name} guide`, true); break;
+      case 'd-store': {
+        const m = state.detailsGame.id.match(/^(?:steam|demo):(\d+)/);
+        openWeb(m ? `https://store.steampowered.com/app/${m[1]}` : `${state.detailsGame.name} store page`, true);
+        break;
+      }
+      case 'd-close': closeOverlay(); break;
+      case 'd-fav': {
+        const g = state.detailsGame;
+        g.favorite = !g.favorite;
+        deck.favorite(g.id, g.favorite);
+        el.textContent = g.favorite ? '★  Remove from favorites' : '☆  Add to favorites';
+        renderHome();
+        $$('.card').filter((c) => c.dataset.game === g.id).forEach((c) => markFavorite(c, g));
+        toast(g.favorite ? `${g.name} added to favorites` : `${g.name} removed from favorites`);
+        break;
+      }
+      case 'd-remove': {
+        const g = state.detailsGame;
+        confirm(`Remove ${g.name} from CouchDeck?`, 'Remove (the game files stay on your PC)', async () => {
+          await deck.removeManual(g.id);
+          await rescan();
+          toast(`${g.name} removed`);
+        });
+        break;
+      }
+      case 'r-web': openWeb(el.dataset.q, true); break;
+      case 'r-game': { const g = gameById(el.dataset.game); closeOverlay({ silent: true }); openDetails(g); break; }
+      case 'address': editAddress(); break;
+      case 'bback': deck.browser.cmd('back'); break;
+      case 'bforward': deck.browser.cmd('forward'); break;
+      case 'breload': deck.browser.cmd('reload'); break;
+      case 'bnewtab': deck.browser.cmd('newTab'); backToPage(); editAddressSoon(); break;
+      case 'bpage': backToPage(); break;
+      case 'bsave': saveSite(); break;
+    }
+  }
+
+  // ---------- input routing ----------
+  // Hide the Windows mouse pointer while the controller is used; any real mouse movement brings it back.
+  let lastPointer = null; // same idea as the page cursor: only a run of real moves shows the pointer again
+  window.addEventListener('mousemove', (e) => {
+    if (!e.isTrusted) return;
+    const now = performance.now();
+    const p = lastPointer;
+    const d = p ? Math.hypot(e.clientX - p.x, e.clientY - p.y) : Infinity;
+    const run = p && now - p.t < 150 && d > 0 && d < 150 ? p.run + 1 : 0;
+    lastPointer = { t: now, x: e.clientX, y: e.clientY, run };
+    if (run >= 2) document.body.classList.remove('padmode');
+  }, true);
+  function onButton(ev) {
+    const n = ev.name;
+    document.body.classList.add('padmode');
+    if (window.Intro && window.Intro.active) { window.Intro.skip(); return; } // any button skips the intro
+    if (n === 'scroll') return; // lists follow focus already
+    if (n === 'ctlmode-cursor') { deck.browser.cmd('ctlMode', { value: 'cursor' }); toast('Controller is back to the cursor'); return; }
+    if (window.OSK.isOpen) { window.OSK.handle(ev); return; }
+    if (n === 'guide') { deck.quick.guide(); return; } // goes through the main process, which also hears the Guide button from Windows
+    if (state.overlay === 'quick' && (n === 'left' || n === 'right') && state.overlayFocus && state.overlayFocus.dataset.q === 'volume') {
+      return changeVolume(n === 'right' ? 0.05 : -0.05);
+    }
+
+    if (state.overlay) {
+      if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
+      if (n === 'a') return activate(state.overlayFocus);
+      if (n === 'b') return closeOverlay();
+      if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
+      if (n === 'x' && state.overlay === 'details') { const g = state.detailsGame; closeOverlay({ silent: true }); return launchGame(g); }
+      return;
+    }
+
+    if (state.view === 'browser') return browserButton(ev);
+
+    if (state.tileMove !== null) {
+      if (state.view !== 'home') { state.tileMove = null; markMoving(); }
+      else {
+        if (n === 'left') return moveTile(state.tileMove, state.tileMove - 1);
+        if (n === 'right') return moveTile(state.tileMove, state.tileMove + 1);
+        if (['a', 'b', 'x'].includes(n)) return endTileMove();
+        return;
+      }
+    }
+    if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
+    const f = currentFocus();
+    switch (n) {
+      case 'a': return activate(f);
+      case 'x':
+        if (f && f.dataset.game) launchGame(gameById(f.dataset.game));
+        else if (f && f.dataset.tile !== undefined) tileOptions(f);
+        return;
+      case 'y': return openSearch();
+      case 'lb': return cycleView(-1);
+      case 'rb': return cycleView(1);
+      case 'b': if (state.view !== 'home') showView('home'); return;
+      case 'select':
+        if (state.view === 'library') { state.libSort = state.libSort === 'name' ? 'recent' : 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
+        return;
+      case 'start': return openMenu('CouchDeck', [
+        { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
+        { label: 'Search', run: () => openSearch() },
+        { label: 'Open browser', run: () => openWeb(null) },
+        { label: 'Settings', run: () => showView('settings') },
+        { label: 'Power options (exit, sleep, restart, shut down)', run: () => showView('power') },
+      ]);
+    }
+  }
+
+  function browserButton(ev) {
+    const n = ev.name;
+    if (state.browser.fullscreen) {
+      if (n === 'b' || n === 'select') deck.browser.cmd('exitFullscreen');
+      return;
+    }
+    if (state.browserFocus === 'cursor') {
+      if (n === 'a') return toolbarCursorPress();
+      if (n === 'b') { state.browserFocus = 'page'; leaveToolbarCursor(); return backToPage(); }
+      if (['up', 'down', 'left', 'right'].includes(n)) { // D-pad: switch to normal button-by-button focus
+        const from = tc.hover;
+        leaveToolbarCursor();
+        state.browserFocus = 'toolbar';
+        setFocus(from && from.matches('.address-row .focusable') ? from : $('#address'), { silent: true });
+        updateHints();
+        return;
+      }
+      if (!['lb', 'rb', 'lt', 'rt', 'start', 'select', 'y'].includes(n)) return;
+      leaveToolbarCursor(); state.browserFocus = 'page';
+    }
+    if (state.browserFocus === 'toolbar') {
+      if (['up', 'down', 'left', 'right'].includes(n)) {
+        if (n === 'down') return backToPage();
+        return move(n);
+      }
+      if (n === 'a') return activate(currentFocus());
+      if (n === 'b') return backToPage();
+    }
+    switch (n) {
+      case 'b':
+        if (state.browser.canGoBack) deck.browser.cmd('back');
+        else showView('home');
+        return;
+      case 'y': return editAddress();
+      case 'x': return browserToolbar();
+      // Shoulder buttons switch launcher sections everywhere, browser included. Triggers switch browser tabs.
+      case 'lb': return cycleView(-1);
+      case 'rb': return cycleView(1);
+      case 'lt': return deck.browser.cmd('cycleTab', { value: -1 });
+      case 'rt': return deck.browser.cmd('cycleTab', { value: 1 });
+      case 'start': return browserMenu();
+      case 'select': return showView('home');
+      case 'up': if (state.browserFocus === 'page') return browserToolbar(); return;
+    }
+  }
+
+  window.Input.onButton(onButton);
+  deck.onPad(onButton); // input forwarded from inside web pages
+  // If the page in front stops passing the controller on, read it here so the user is never stuck.
+  let padAliveAt = 0;
+  deck.browser.onPadAlive(() => { padAliveAt = performance.now(); });
+  window.Input.fallback = (pressedAt) => state.view === 'browser' && !state.overlay && !window.OSK.isOpen &&
+    performance.now() - padAliveAt > 1200 && (pressedAt === undefined || padAliveAt < pressedAt - 400);
+  deck.onToast((msg) => toast(msg, 3200));
+  deck.onPlaytime(({ id, playtime }) => {
+    const g = gameById(id);
+    if (!g) return;
+    g.playtime = playtime;
+    g.lastPlayed = Date.now();
+    renderHome();
+  });
+  deck.onGameState(({ running, lite }) => {
+    const idle = !!(running && lite);
+    window.Input.paused = idle;
+    document.body.classList.toggle('ingame', idle);
+  });
+  // Drop-downs inside web pages open as a launcher menu.
+  deck.browser.onSelect((info) => {
+    if (state.view !== 'browser' || window.OSK.isOpen) return;
+    const items = info.options.map((o, i) => ({ o, i })).filter(({ o }) => !o.disabled)
+      .map(({ o, i }) => ({ label: (i === info.selected ? '✓  ' : '') + o.label, run: () => deck.browser.pickOption(i) }));
+    if (!items.length) return;
+    openMenu(info.title.slice(0, 60), items);
+    const cur = $$('#menu-items .menu-item').find((b) => b.textContent.startsWith('✓'));
+    if (cur) setFocus(cur, { silent: true });
+  });
+  window.Input.onPadType((t) => {
+    glyphSet = t === 'playstation' ? 'playstation' : t ? 'xbox' : 'xbox';
+    $('#pad-status').className = t ? 'pad-on' : 'pad-off';
+    $('#pad-status').title = t ? 'Controller connected' : 'No controller';
+    paintGlyphs();
+  });
+
+  // ---------- misc ----------
+  let toastTimer = null;
+  function toast(msg, ms = 2600, pulse) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    t.classList.toggle('pulse', !!pulse);
+    requestAnimationFrame(() => t.classList.add('show'));
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => (t.hidden = true), 300); }, ms);
+  }
+  function tick() {
+    $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+
+  // Mouse users: clicking nav items works too.
+  $$('.nav-item').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+  document.addEventListener('click', (e) => {
+    const f = e.target.closest('.focusable');
+    if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile')) { setFocus(f); activate(f); }
+  });
+
+  deck.browser.onState(renderTabs);
+  deck.browser.onEmpty(() => showView('home'));
+  deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
+  new ResizeObserver(() => { if (state.view === 'browser') sendBrowserBounds(); }).observe($('#browser-viewport'));
+  deck.onFocus((focused) => {
+    document.body.classList.toggle('inactive', !focused);
+    if (focused) deck.scan().then((g) => { state.games = g; renderHome(); });
+  });
+
+  (async function boot() {
+    const info = await deck.init();
+    state.settings = info.settings;
+    state.version = info.version;
+    if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false, state.settings.sounds !== false);
+    applySettings();
+    state.games = await deck.scan();
+    renderHome();
+    renderLibrary();
+    renderSettings();
+    showView('home', { silent: true });
+    paintGlyphs();
+    tick();
+    setInterval(tick, 10000);
+    requestAnimationFrame(() => document.body.classList.add('ready'));
+  })();
+})();

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>CouchDeck quick menu</title>
+  <link rel="stylesheet" href="quick.css">
+</head>
+<body>
+  <!-- The Guide button quick menu, in its own small see-through window on top of whatever is in front. -->
+  <div class="panel" id="panel">
+    <div class="head"><div class="clock" id="clock"></div><div class="battery" id="battery"></div></div>
+    <div class="game" id="game"></div>
+    <div class="title" id="title"></div>
+    <div class="items" id="items"></div>
+    <div class="hints" id="hints"></div>
+  </div>
+  <script src="input.js"></script>
+  <script src="quick.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+{
+  "name": "couchdeck",
+  "version": "0.2.7",
+  "description": "Fullscreen, controller-first game launcher with a built-in web browser",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "windowed": "electron . --windowed",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.couchdeck.app",
+    "productName": "CouchDeck",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JOEBRO324/CouchDeck.git"
+  }
+}

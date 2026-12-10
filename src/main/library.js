@@ -1,0 +1,648 @@
+// Game library: scans Steam and Epic installs, merges manual entries, and launches games.
+// Everything here is plain file reading, no native modules, so it stays light and portable.
+const fs = require('fs');
+const path = require('path');
+const { shell } = require('electron');
+const { spawn } = require('child_process');
+
+// ---- tiny VDF (Valve KeyValues) parser, enough for libraryfolders.vdf and appmanifest_*.acf
+function parseVdf(text) {
+  const tokens = [];
+  const re = /"((?:\\.|[^"\\])*)"|([{}])/g;
+  let m;
+  while ((m = re.exec(text))) tokens.push(m[1] !== undefined ? { s: m[1].replace(/\\\\/g, '\\') } : { b: m[2] });
+  let i = 0;
+  function obj() {
+    const out = {};
+    while (i < tokens.length) {
+      const t = tokens[i++];
+      if (t.b === '}') return out;
+      const key = t.s;
+      const next = tokens[i++];
+      if (!next) break;
+      out[key] = next.b === '{' ? obj() : next.s;
+    }
+    return out;
+  }
+  return obj();
+}
+
+function readSafe(p) {
+  try { return fs.readFileSync(p, 'utf8'); } catch { return null; }
+}
+
+// GUESS: default Steam location. We also check a few common alternates and the registry via `reg query`.
+function steamRoots() {
+  const candidates = [
+    'C:\\Program Files (x86)\\Steam',
+    'C:\\Program Files\\Steam',
+    path.join(process.env.HOME || '', '.steam/steam'),
+    path.join(process.env.HOME || '', '.local/share/Steam'),
+  ];
+  if (process.platform === 'win32') {
+    try {
+      const out = require('child_process').execSync('reg query "HKCU\\Software\\Valve\\Steam" /v SteamPath', { encoding: 'utf8', windowsHide: true });
+      const m = out.match(/SteamPath\s+REG_SZ\s+(.+)/);
+      if (m) candidates.unshift(m[1].trim().replace(/\//g, '\\'));
+    } catch { /* Steam not installed */ }
+  }
+  return [...new Set(candidates)].filter((p) => fs.existsSync(path.join(p, 'steamapps')));
+}
+
+// Tools/runtimes that show up as "apps" but aren't games.
+const STEAM_SKIP = /^(Steamworks Common Redistributables|Steam Linux Runtime|Proton|SteamVR|Steam Controller Configs)/i;
+
+// Steam keeps minutes played per game in each account's localconfig.vdf.
+function steamPlaytime(root) {
+  const out = {};
+  let users = [];
+  try { users = fs.readdirSync(path.join(root, 'userdata')); } catch { return out; }
+  const pick = (o, k) => o && Object.keys(o).find((x) => x.toLowerCase() === k) && o[Object.keys(o).find((x) => x.toLowerCase() === k)];
+  for (const u of users) {
+    const txt = readSafe(path.join(root, 'userdata', u, 'config', 'localconfig.vdf'));
+    if (!txt) continue;
+    try {
+      const apps = pick(pick(pick(pick(pick(parseVdf(txt), 'userlocalconfigstore'), 'software'), 'valve'), 'steam'), 'apps') || {};
+      for (const [id, a] of Object.entries(apps)) {
+        const min = Number(pick(a, 'playtime') || 0);
+        if (min) out[id] = Math.max(out[id] || 0, min * 60);
+      }
+    } catch { /* odd file */ }
+  }
+  return out;
+}
+function scanSteam() {
+  const games = [];
+  for (const root of steamRoots()) {
+    const played = steamPlaytime(root);
+    const libs = new Set([root]);
+    const lf = readSafe(path.join(root, 'steamapps', 'libraryfolders.vdf'));
+    if (lf) {
+      const data = parseVdf(lf).libraryfolders || {};
+      for (const k of Object.keys(data)) if (data[k] && data[k].path) libs.add(data[k].path);
+    }
+    for (const lib of libs) {
+      const dir = path.join(lib, 'steamapps');
+      let files = [];
+      try { files = fs.readdirSync(dir).filter((f) => /^appmanifest_\d+\.acf$/.test(f)); } catch { continue; }
+      for (const f of files) {
+        const st = parseVdf(readSafe(path.join(dir, f)) || '').AppState;
+        if (!st || !st.appid || !st.name || STEAM_SKIP.test(st.name)) continue;
+        const id = st.appid;
+        const cache = path.join(root, 'appcache', 'librarycache', id);
+        games.push({
+          id: `steam:${id}`,
+          name: st.name,
+          source: 'Steam',
+          lastPlayed: Number(st.LastPlayed || 0) * 1000, // 0 = never played (LastUpdated is the patch date, not play time)
+          sizeBytes: Number(st.SizeOnDisk || 0),
+          storePlaytime: played[id] || 0, // seconds, from Steam
+          // Local cache first (works offline), Steam CDN as fallback.
+          cover: firstExisting([path.join(cache, 'library_600x900.jpg'), ...findInDir(cache, /library_600x900/)]) ||
+            `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`,
+          hero: firstExisting([path.join(cache, 'library_hero.jpg'), ...findInDir(cache, /library_hero\./)]) ||
+            `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
+          logo: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/logo.png`,
+          launch: { type: 'url', url: `steam://rungameid/${id}` },
+        });
+      }
+    }
+  }
+  return games;
+}
+
+function findInDir(dir, re) {
+  try {
+    const out = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...findInDir(p, re));
+      else if (re.test(e.name)) out.push(p);
+    }
+    return out;
+  } catch { return []; }
+}
+
+function firstExisting(list) {
+  for (const p of list) if (p && fs.existsSync(p)) return fileUrl(p);
+  return null;
+}
+
+function fileUrl(p) {
+  return 'file:///' + p.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:');
+}
+
+// GUESS: Epic stores one JSON .item per installed game here.
+// Epic keeps one .item manifest per installed game. The folder is normally under ProgramData, but the launcher
+// records its real location in the registry (AppDataPath), and ProgramData itself can be on another drive.
+// LauncherInstalled.dat is a second list of installs, used for anything the manifests miss.
+function epicDataDirs() {
+  const dirs = [];
+  const jsonl = [];
+  const addJsonl = (f) => { if (!jsonl.some((x) => x.toLowerCase() === f.toLowerCase())) jsonl.push(f); };
+  // Epic Games Launcher v2 (per-user, 2025+): no manifests, one installations.jsonl in Local AppData.
+  if (process.env.LOCALAPPDATA) addJsonl(path.join(process.env.LOCALAPPDATA, 'com.epicgames.eglv2', 'installations.jsonl'));
+  if (process.env.COUCHDECK_EPIC_JSONL) addJsonl(process.env.COUCHDECK_EPIC_JSONL); // test hook
+  const add = (d) => { if (d && !dirs.some((x) => x.toLowerCase() === d.toLowerCase())) dirs.push(d); };
+  if (process.platform === 'win32') {
+    const { execFileSync } = require('child_process');
+    for (const key of ['HKLM\\SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher', 'HKLM\\SOFTWARE\\Epic Games\\EpicGamesLauncher', 'HKCU\\SOFTWARE\\Epic Games\\EpicGamesLauncher']) {
+      try {
+        const out = execFileSync('reg', ['query', key, '/v', 'AppDataPath'], { encoding: 'utf8', windowsHide: true });
+        const m = out.match(/AppDataPath\s+REG_\w+\s+(.+)/i);
+        if (m) { add(path.join(m[1].trim(), 'Manifests')); addJsonl(path.join(m[1].trim(), 'installations.jsonl')); }
+      } catch { /* key missing */ }
+    }
+  }
+  const pd = process.env.ProgramData || process.env.ALLUSERSPROFILE || 'C:\\ProgramData';
+  add(path.join(pd, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests'));
+  add('C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests');
+  if (process.env.COUCHDECK_EPIC_DIR) add(process.env.COUCHDECK_EPIC_DIR); // test hook
+  return { manifests: dirs, jsonl, installedDat: path.join(pd, 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat') };
+}
+function parseJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return null; }
+}
+function epicGame({ appName, name, namespace, itemId, installLocation, exe, size }) {
+  const id = namespace && itemId ? `${namespace}:${itemId}:${appName}` : appName;
+  return {
+    id: `epic:${appName}`,
+    name,
+    source: 'Epic',
+    lastPlayed: 0,
+    sizeBytes: Number(size || 0),
+    cover: null,
+    hero: null,
+    iconPath: installLocation && exe ? path.join(installLocation, exe) : '',
+    watchExe: exe ? [path.basename(exe)] : undefined, // lets CouchDeck come back to the front when the game closes
+    launch: { type: 'url', url: `com.epicgames.launcher://apps/${encodeURIComponent(id)}?action=launch&silent=true` },
+  };
+}
+const scanLog = [];
+function log(line) { scanLog.push(line); }
+function scanEpic() {
+  const games = [];
+  const seen = new Set();
+  const { manifests, jsonl, installedDat } = epicDataDirs();
+  const uninstall = process.platform === 'win32' ? uninstallEntries().filter((e) => /\\EpicGames-[^\\]+$/i.test(e.key)) : [];
+  const uninstallName = (artifactId) => {
+    const e = uninstall.find((x) => x.key.toLowerCase().endsWith(`\\epicgames-${String(artifactId).toLowerCase()}`));
+    return e && e.DisplayName;
+  };
+  for (const dir of manifests) {
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.item')); } catch (e) { log(`Epic: can't read ${dir} (${e.code || e.message})`); continue; }
+    log(`Epic: ${dir}: ${files.length} manifest(s)`);
+    for (const f of files) {
+      const raw = readSafe(path.join(dir, f));
+      const j = parseJson(raw);
+      if (!j) { log(`  ${f}: ${raw === null ? "can't read" : 'not valid JSON'}`); continue; }
+      if (!j.AppName || seen.has(j.AppName)) continue;
+      const label = `${f} (${j.DisplayName || j.AppName})`;
+      if ((j.AppCategories || []).includes('plugins') || (j.AppCategories || []).includes('engines')) { log(`  ${label}: skipped, plugin/engine`); continue; }
+      // DLC and add-ons have their own manifest pointing at the main game; only list the game itself.
+      if (j.MainGameAppName && j.MainGameAppName !== j.AppName) { log(`  ${label}: skipped, DLC of ${j.MainGameAppName}`); continue; }
+      if (j.bIsIncompleteInstall) { log(`  ${label}: skipped, install not finished`); continue; }
+      log(`  ${label}: added`);
+      seen.add(j.AppName);
+      games.push(epicGame({
+        appName: j.AppName, name: j.DisplayName || j.AppName, namespace: j.CatalogNamespace || j.MainGameCatalogNamespace,
+        itemId: j.CatalogItemId || j.MainGameCatalogItemId, installLocation: j.InstallLocation, exe: j.LaunchExecutable, size: j.InstallSize,
+      }));
+    }
+  }
+  // Epic Games Launcher v2: installations.jsonl = a header line, then one JSON record per line, appended over
+  // time; the last record for an installationId wins. No display name in it: that comes from Windows' list of
+  // installed programs (EpicGames-<artifactId>), or the folder name.
+  for (const file of jsonl) {
+    const raw = readSafe(file);
+    if (raw === null) { log(`Epic v2: ${file}: not found`); continue; }
+    const latest = new Map();
+    for (const line of raw.split(/\r?\n/)) {
+      const j = parseJson(line.trim());
+      if (j && j.installationId) latest.set(j.installationId, j);
+    }
+    log(`Epic v2: ${file}: ${latest.size} install(s)`);
+    for (const j of latest.values()) {
+      const app = j.artifactId || j.appName;
+      if (!app || seen.has(app)) continue;
+      const name = uninstallName(app) || (j.dir ? prettyFolder(path.basename(j.dir)) : app);
+      if (j.complete === false) { log(`  ${name}: skipped, install not finished`); continue; }
+      if (!j.dir || !fs.existsSync(j.dir)) { log(`  ${name}: skipped, folder missing (${j.dir || 'none'})`); continue; }
+      if (j.platform && !/win/i.test(j.platform)) { log(`  ${name}: skipped, platform ${j.platform}`); continue; }
+      seen.add(app);
+      log(`  ${name}: added`);
+      games.push(epicGame({ appName: app, name, namespace: j.namespace, itemId: j.itemId, installLocation: j.dir, exe: j.launchExecutable, size: 0 }));
+    }
+  }
+
+  // Fallback 1: installs listed by the launcher that had no readable manifest.
+  const dat = parseJson(readSafe(installedDat));
+  log(`Epic: ${installedDat}: ${dat ? ((dat.InstallationList || []).length + ' install(s)') : 'missing or unreadable'}`);
+  const folders = [];
+  for (const it of (dat && dat.InstallationList) || []) {
+    if (it.InstallLocation) folders.push(it.InstallLocation);
+    if (!it.AppName || seen.has(it.AppName) || /^UE_/i.test(it.AppName)) continue;
+    if (it.InstallLocation && !fs.existsSync(it.InstallLocation)) continue;
+    seen.add(it.AppName);
+    log(`  ${it.AppName}: added from LauncherInstalled.dat`);
+    games.push(epicGame({
+      appName: it.AppName, name: it.InstallLocation ? prettyFolder(path.basename(it.InstallLocation)) : it.AppName,
+      namespace: it.NamespaceId, itemId: it.ItemId, installLocation: it.InstallLocation, exe: '', size: 0,
+    }));
+  }
+  // Fallback 2: Epic registers each game with Windows as EpicGames-<AppName>.
+  for (const e of uninstall) {
+    const app = e.key.split('\\').pop().replace(/^EpicGames-/i, '');
+    if (!app || seen.has(app) || !e.DisplayName) continue;
+    if (e.InstallLocation && !fs.existsSync(e.InstallLocation)) { log(`  ${e.DisplayName}: in Windows' program list but folder missing`); continue; }
+    seen.add(app);
+    log(`  ${e.DisplayName}: added from Windows' program list`);
+    games.push(epicGame({ appName: app, name: e.DisplayName, installLocation: e.InstallLocation, exe: '', size: 0 }));
+  }
+  if (process.platform === 'win32') log(`Epic: ${uninstall.length} entr${uninstall.length === 1 ? 'y' : 'ies'} in Windows' program list`);
+
+  // Fallback 3: every Epic game folder has a .egstore folder with a small .mancpn file naming the game.
+  // Look in the usual "Epic Games" folders on every drive.
+  if (process.platform === 'win32' || process.env.COUCHDECK_EPIC_GAMES_DIR) {
+    const roots = [];
+    if (process.env.COUCHDECK_EPIC_GAMES_DIR) roots.push(process.env.COUCHDECK_EPIC_GAMES_DIR); // test hook
+    if (process.env.USERPROFILE) roots.push(path.join(process.env.USERPROFILE, 'Epic Games')); // launcher v2 default
+    for (const pf of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]) if (pf) roots.push(path.join(pf, 'Epic Games'));
+    for (const d of 'CDEFGHIJ') { roots.push(`${d}:\\Epic Games`, `${d}:\\Games\\Epic Games`, `${d}:\\Program Files\\Epic Games`); }
+    for (const root of [...new Set(roots)]) {
+      let subs = [];
+      try { subs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(root, e.name)); } catch { continue; }
+      log(`Epic: ${root}: ${subs.length} folder(s)`);
+      folders.push(...subs);
+    }
+    for (const folder of [...new Set(folders)]) {
+      let mancpn = [];
+      try { mancpn = fs.readdirSync(path.join(folder, '.egstore')).filter((f) => f.toLowerCase().endsWith('.mancpn')); } catch { continue; }
+      if (!mancpn.length) log(`  ${path.basename(folder)}: Epic game folder, but no .mancpn file (found through the lists above if listed)`);
+      for (const f of mancpn) {
+        const j = parseJson(readSafe(path.join(folder, '.egstore', f)));
+        if (!j || !j.AppName || seen.has(j.AppName)) continue;
+        seen.add(j.AppName);
+        log(`  ${path.basename(folder)}: added from ${path.join('.egstore', f)}`);
+        games.push(epicGame({
+          appName: j.AppName, name: prettyFolder(path.basename(folder)),
+          namespace: j.CatalogNamespace, itemId: j.CatalogItemId, installLocation: folder, exe: '', size: 0,
+        }));
+      }
+    }
+  }
+  log(`Epic: ${games.length} game(s) found`);
+  return games;
+}
+// "FallGuys" -> "Fall Guys", "rocketleague" stays as is
+function prettyFolder(n) { return n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim(); }
+
+// ---- Battle.net
+// Battle.net games register a normal Windows uninstall entry whose uninstaller is Blizzard's, with --uid=<product>.
+// Launch codes and game executables come from bnetlauncher's game list (github.com/dafzor/bnetlauncher).
+const BNET = [
+  // [uid prefix, name pattern, launch code, game executables (to tell when the game closes)]
+  ['wow_classic', /world of warcraft classic/i, null, ['WowClassic.exe']], // no reliable launch code: opens its page
+  ['wow', /world of warcraft/i, 'WoW', ['Wow.exe']],
+  ['d3', /diablo iii|diablo 3/i, 'D3', ['Diablo III64.exe', 'Diablo III.exe']],
+  ['fenris', /diablo iv|diablo 4/i, 'Fen', ['Diablo IV.exe']],
+  ['osi', /diablo ii|diablo 2/i, 'OSI', ['D2R.exe']],
+  ['anbs', /diablo immortal/i, 'ANBS', ['DiabloImmortal.exe']],
+  ['s2', /starcraft ii|starcraft 2/i, 'S2', ['SC2_x64.exe', 'SC2.exe']],
+  ['s1', /starcraft/i, 'S1', ['StarCraft.exe']],
+  ['hs', /hearthstone/i, 'WTCG', ['Hearthstone.exe']],
+  ['heroes', /heroes of the storm/i, 'Hero', ['HeroesOfTheStorm_x64.exe', 'HeroesOfTheStorm.exe']],
+  ['prometheus', /overwatch/i, 'Pro', ['Overwatch.exe']],
+  ['w3', /warcraft iii|warcraft 3/i, 'W3', ['Warcraft III.exe']],
+  ['viper', /black ops 4/i, 'VIPR', ['BlackOps4.exe']],
+  ['zeus', /cold war/i, 'ZEUS', ['BlackOpsColdWar.exe']],
+  ['odin', /modern warfare$/i, 'ODIN', ['ModernWarfare.exe']],
+  ['lazarus', /campaign remastered/i, 'LAZR', ['MW2CR.exe']],
+  ['fore', /vanguard/i, 'FORE', ['Vanguard.exe']],
+  ['auks', /call of duty/i, 'AUKS', ['cod.exe', 'cod22-cod.exe', 'cod23-cod.exe', 'cod24-cod.exe']],
+  ['wlby', /crash bandicoot/i, 'WLBY', ['CrashBandicoot4.exe']],
+];
+
+// Reads every value under the uninstall keys in one go per hive (reg query /s), so no native modules are needed.
+// Every value under a registry key and its subkeys, one object per subkey: { key, Value: data, ... }.
+function regTree(key, { wow = false } = {}) {
+  if (process.platform !== 'win32') return [];
+  const { execFileSync } = require('child_process');
+  let out = '';
+  try { out = execFileSync('reg', ['query', key, '/s', ...(wow ? ['/reg:32'] : [])], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }); } catch { return []; }
+  const entries = [];
+  let cur = null;
+  for (const line of out.split(/\r?\n/)) {
+    if (/^HKEY_/i.test(line)) { cur = { key: line.trim() }; entries.push(cur); continue; }
+    const m = cur && line.match(/^\s{4}(\S.*?)\s{4}REG_\w+\s{4}(.*)$/);
+    if (m) cur[m[1]] = m[2].trim();
+  }
+  return entries;
+}
+
+let uninstallCache = null;
+function uninstallEntries() { if (!uninstallCache) uninstallCache = readUninstallEntries(); return uninstallCache; }
+function readUninstallEntries() {
+  const { execFileSync } = require('child_process');
+  const keys = [
+    'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  ];
+  const entries = [];
+  for (const key of keys) {
+    let out = '';
+    try { out = execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }); } catch { continue; }
+    let cur = null;
+    for (const line of out.split(/\r?\n/)) {
+      if (/^HKEY_/i.test(line)) { cur = { key: line.trim() }; entries.push(cur); continue; }
+      const m = cur && line.match(/^\s{4}(\S.*?)\s{4}REG_\w+\s{4}(.*)$/);
+      if (m) cur[m[1]] = m[2].trim();
+    }
+  }
+  return entries;
+}
+
+function scanBattleNet() {
+  if (process.platform !== 'win32') return [];
+  const entries = uninstallEntries();
+  const client = entries.find((e) => e.DisplayName === 'Battle.net' && e.InstallLocation);
+  const clientExe = [
+    client && path.join(client.InstallLocation, 'Battle.net.exe'),
+    'C:\\Program Files (x86)\\Battle.net\\Battle.net.exe',
+    'C:\\Program Files\\Battle.net\\Battle.net.exe',
+  ].find((p) => p && fs.existsSync(p));
+  if (!clientExe) return [];
+  const games = [];
+  for (const e of entries) {
+    const uninst = e.UninstallString || '';
+    if (!/Battle\.net|Blizzard Uninstaller/i.test(uninst) || !e.DisplayName || e.DisplayName === 'Battle.net') continue;
+    const uid = ((uninst.match(/--uid=([^\s"]+)/i) || [])[1] || '').toLowerCase();
+    const known = BNET.find(([prefix]) => uid && uid.startsWith(prefix)) || BNET.find(([, re]) => re.test(e.DisplayName));
+    games.push({
+      id: `bnet:${uid || e.DisplayName}`,
+      name: e.DisplayName,
+      source: 'Battle.net',
+      lastPlayed: 0,
+      cover: null,
+      hero: null,
+      // Known games start straight away; unknown ones open on their page in Battle.net, ready to press Play.
+      launch: { type: 'exe', path: clientExe, args: [known && known[2] ? `--exec=launch ${known[2]}` : `--game=${uid}`], viaLauncher: true },
+      watchExe: known ? known[3] : [],
+      artKey: known ? known[0] : '', // used to find cover art (see artwork.js)
+      iconPath: (e.DisplayIcon || '').replace(/^"|"?,-?\d+$|"$/g, ''),
+    });
+  }
+  return games;
+}
+
+// Manual entries live in <userData>/games.json so any .exe or emulator can be added.
+// ---- GOG Galaxy: HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id> has gameName, exe, workingDir.
+function scanGog() {
+  const games = [];
+  const seen = new Set();
+  for (const key of ['HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', 'HKLM\\SOFTWARE\\GOG.com\\Games']) {
+    for (const e of regTree(key)) {
+      const id = e.gameID || e.key.split('\\').pop();
+      if (!e.gameName || !e.exe || seen.has(id) || !/^\d+$/.test(id)) continue;
+      if (e.dependsOn && e.dependsOn.trim()) continue; // DLC
+      if (!fs.existsSync(e.exe)) { log(`GOG: ${e.gameName}: game file missing (${e.exe})`); continue; }
+      seen.add(id);
+      log(`GOG: ${e.gameName}: added`);
+      games.push({
+        id: `gog:${id}`, name: e.gameName, source: 'GOG', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
+        iconPath: e.exe,
+        launch: { type: 'exe', path: e.exe, args: (e.launchParam || '').trim() ? splitArgs(e.launchParam) : [], cwd: e.workingDir || undefined },
+      });
+    }
+  }
+  if (process.platform === 'win32') log(`GOG: ${games.length} game(s) found`);
+  return games;
+}
+
+// ---- Ubisoft Connect: HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>\InstallDir; the name is in
+// Windows' program list as "Uplay Install <id>".
+function scanUbisoft() {
+  const games = [];
+  const names = {};
+  for (const e of uninstallEntries()) { const m = e.key.match(/Uplay Install (\d+)$/i); if (m && e.DisplayName) names[m[1]] = e.DisplayName; }
+  for (const e of regTree('HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs')) {
+    const id = e.key.split('\\').pop();
+    if (!/^\d+$/.test(id) || !e.InstallDir) continue;
+    const dir = e.InstallDir.replace(/\//g, '\\');
+    if (!fs.existsSync(dir)) { log(`Ubisoft: ${id}: folder missing (${dir})`); continue; }
+    const name = names[id] || prettyFolder(path.basename(dir.replace(/\\+$/, '')));
+    log(`Ubisoft: ${name}: added`);
+    games.push({ id: `ubisoft:${id}`, name, source: 'Ubisoft', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null, launch: { type: 'url', url: `uplay://launch/${id}/0` } });
+  }
+  if (process.platform === 'win32') log(`Ubisoft: ${games.length} game(s) found`);
+  return games;
+}
+
+// ---- EA app: games are in Windows' program list with an EA uninstaller; each game folder has
+// __Installer\installerdata.xml listing its offer IDs, which the EA app launches with origin2://.
+function scanEA() {
+  const games = [];
+  for (const e of uninstallEntries()) {
+    const u = `${e.UninstallString || ''} ${e.Publisher || ''}`;
+    if (!e.DisplayName || !e.InstallLocation || !/Electronic Arts|EAInstaller|__Installer/i.test(u)) continue;
+    if (/^(EA app|EA Desktop|Origin)$/i.test(e.DisplayName)) continue;
+    const xml = readSafe(path.join(e.InstallLocation, '__Installer', 'installerdata.xml'));
+    const ids = xml ? [...xml.matchAll(/<contentID>\s*([^<\s]+)\s*<\/contentID>/gi)].map((m) => m[1]) : [];
+    if (!ids.length) { log(`EA: ${e.DisplayName}: no installerdata.xml with offer IDs`); continue; }
+    log(`EA: ${e.DisplayName}: added`);
+    games.push({
+      id: `ea:${ids[0]}`, name: e.DisplayName, source: 'EA', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
+      iconPath: (e.DisplayIcon || '').replace(/^"|"?,\s*-?\d+$|"$/g, ''),
+      launch: { type: 'url', url: `origin2://game/launch?offerIds=${encodeURIComponent(ids.join(','))}&autoDownload=1` },
+    });
+  }
+  if (process.platform === 'win32') log(`EA: ${games.length} game(s) found`);
+  return games;
+}
+
+// ---- Xbox app / Game Pass: Store packages that are games carry a MicrosoftGame.config. Read with PowerShell
+// (one call, in the background), started through the Start menu entry (shell:AppsFolder).
+const XBOX_PS = `
+$ErrorActionPreference = 'SilentlyContinue'
+$out = @()
+foreach ($p in Get-AppxPackage) {
+  if ($p.IsFramework -or -not $p.InstallLocation) { continue }
+  $cfgPath = Join-Path $p.InstallLocation 'MicrosoftGame.config'
+  if (-not (Test-Path -LiteralPath $cfgPath)) { continue }
+  $cfg = [xml](Get-Content -LiteralPath $cfgPath -Raw)
+  $man = [xml](Get-Content -LiteralPath (Join-Path $p.InstallLocation 'AppxManifest.xml') -Raw)
+  $app = @($man.Package.Applications.Application)[0].Id
+  $exe = @($cfg.Game.ExecutableList.Executable)[0].Name
+  $out += [pscustomobject]@{ name = [string]$cfg.Game.ShellVisuals.DefaultDisplayName; pkg = $p.Name; pfn = $p.PackageFamilyName; app = $app; dir = $p.InstallLocation; exe = [string]$exe }
+}
+ConvertTo-Json -Compress -InputObject @($out)
+`;
+function scanXbox() {
+  if (process.platform !== 'win32') return Promise.resolve([]);
+  const { execFile } = require('child_process');
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
+      { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+        if (err && !out) { log(`Xbox: couldn't list Store apps (${err.message.split('\n')[0]})`); return resolve([]); }
+        let list = [];
+        try { list = JSON.parse(String(out).trim() || '[]'); } catch { log('Xbox: unexpected PowerShell output'); }
+        const games = [];
+        for (const x of [].concat(list)) {
+          if (!x || !x.pfn || !x.app) continue;
+          const name = x.name && !/^ms-resource:/i.test(x.name) ? x.name : prettyFolder(String(x.pkg || '').replace(/^[^.]+\./, ''));
+          log(`Xbox: ${name}: added`);
+          games.push({
+            id: `xbox:${x.pfn}`, name, source: 'Xbox', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
+            iconPath: x.exe && x.dir ? path.join(x.dir, x.exe) : '',
+            watchExe: x.exe ? [path.basename(x.exe)] : undefined,
+            launch: { type: 'appsfolder', target: `shell:AppsFolder\\${x.pfn}!${x.app}` },
+          });
+        }
+        log(`Xbox: ${games.length} game(s) found`);
+        resolve(games);
+      });
+  });
+}
+
+// "-fullscreen "D:\ROMs\My Game.iso"" -> ['-fullscreen', 'D:\ROMs\My Game.iso']
+function splitArgs(str) {
+  const out = [];
+  const re = /"([^"]*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(String(str || '')))) out.push(m[1] !== undefined ? m[1] : m[2]);
+  return out;
+}
+
+// Add a game or emulator from the launcher (saved in games.json next to hand-written entries).
+function addManual(userData, { name, path: target, args }) {
+  const p = manualGamesPath(userData);
+  loadManual(userData); // creates the file if needed
+  let j = {};
+  try { j = JSON.parse(readSafe(p)) || {}; } catch { j = {}; }
+  j.games = Array.isArray(j.games) ? j.games : [];
+  const clean = String(name || '').trim().slice(0, 80) || path.basename(target, path.extname(target));
+  if (j.games.some((g) => g && g.name === clean)) throw new Error(`There is already a game called ${clean}`);
+  j.games.push({ name: clean, path: target, args: splitArgs(args) });
+  fs.writeFileSync(p, JSON.stringify(j, null, 2));
+  return `manual:${clean}`;
+}
+function removeManual(userData, id) {
+  const p = manualGamesPath(userData);
+  let j = {};
+  try { j = JSON.parse(readSafe(p)) || {}; } catch { return false; }
+  const before = (j.games || []).length;
+  j.games = (j.games || []).filter((g) => !g || `manual:${g.name}` !== id);
+  if (j.games.length === before) return false;
+  fs.writeFileSync(p, JSON.stringify(j, null, 2));
+  return true;
+}
+
+function manualGamesPath(userData) { return path.join(userData, 'games.json'); }
+
+function loadManual(userData) {
+  const p = manualGamesPath(userData);
+  if (!fs.existsSync(p)) {
+    fs.writeFileSync(p, JSON.stringify({
+      _help: 'Add your own games here. Each needs name and path (an .exe, a shortcut, or a URL). cover and hero are optional image paths or URLs.',
+      games: [
+        // { "name": "My Game", "path": "C:\\Games\\MyGame\\game.exe", "args": [], "cover": "", "hero": "" }
+      ],
+    }, null, 2));
+  }
+  try {
+    const j = JSON.parse(readSafe(p));
+    return (j.games || []).filter((g) => g && g.name && g.path).map((g, i) => ({
+      id: `manual:${g.name}`, // by name, so reordering games.json keeps play history
+      name: g.name,
+      source: 'Custom',
+      lastPlayed: 0,
+      cover: g.cover ? toImg(g.cover) : null,
+      hero: g.hero ? toImg(g.hero) : null,
+      iconPath: /\.exe$/i.test(g.path) ? g.path : '',
+      launch: /^[a-z][\w+.-]*:\/\//i.test(g.path) ? { type: 'url', url: g.path } : { type: 'exe', path: g.path, args: g.args || [] },
+    }));
+  } catch (e) {
+    console.error('games.json is not valid JSON:', e.message);
+    return [];
+  }
+}
+
+function toImg(s) { return /^(https?|file):/i.test(s) ? s : fileUrl(s); }
+
+// Demo entries so the UI is usable on a machine with no launchers (and in screenshots).
+function demoGames() {
+  const demo = [
+    [1245620, 'ELDEN RING'], [1091500, 'Cyberpunk 2077'], [1086940, "Baldur's Gate 3"], [413150, 'Stardew Valley'],
+    [1145360, 'Hades'], [367520, 'Hollow Knight'], [620, 'Portal 2'], [292030, 'The Witcher 3: Wild Hunt'],
+    [1174180, 'Red Dead Redemption 2'], [504230, 'Celeste'], [588650, 'Dead Cells'], [814380, 'Sekiro: Shadows Die Twice'],
+  ];
+  return demo.map(([id, name], i) => ({
+    id: `demo:${id}`,
+    name,
+    source: 'Demo',
+    lastPlayed: Date.now() - i * 86400000,
+    cover: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`,
+    hero: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
+    launch: { type: 'url', url: `steam://store/${id}` },
+  }));
+}
+
+async function scanAll(userData, { includeDemo } = {}) {
+  scanLog.length = 0;
+  uninstallCache = null;
+  const xbox = scanXbox(); // starts PowerShell now, collected below
+  const safe = (fn, label) => { try { return fn(); } catch (e) { log(`${label}: scan failed (${e.message})`); return []; } };
+  let games = [
+    ...safe(scanSteam, 'Steam'), ...safe(scanEpic, 'Epic'), ...safe(scanBattleNet, 'Battle.net'), ...safe(scanGog, 'GOG'),
+    ...safe(scanUbisoft, 'Ubisoft'), ...safe(scanEA, 'EA'), ...(await xbox), ...safe(() => loadManual(userData), 'Custom'),
+  ];
+  if (!games.length && includeDemo) games = demoGames();
+  const seen = new Set();
+  games = games.filter((g) => (seen.has(g.id) ? false : seen.add(g.id)));
+  games.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  try { fs.writeFileSync(path.join(userData, 'scan-log.txt'), `${new Date().toISOString()}\r\n${scanLog.join('\r\n')}\r\n`); } catch { /* not important */ }
+  return games;
+}
+
+// Resolves with the game's process when we started it directly (so the launcher can tell when it closes),
+// or null for games started through Steam/Epic/shortcuts. Rejects with a message the UI can show.
+async function launch(game) {
+  const l = game.launch || {};
+  if (l.type === 'url') { await shell.openExternal(l.url); return null; }
+  if (l.type === 'appsfolder') {
+    // Store / Game Pass games start through their Start menu entry.
+    const child = spawn('explorer.exe', [l.target], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return null;
+  }
+  if (l.type !== 'exe') throw new Error('Unknown launch type');
+  if (!fs.existsSync(l.path)) throw new Error(`File not found: ${l.path}`);
+  const viaShell = async () => {
+    // Shortcuts, scripts, and games that need admin rights (Windows asks with UAC) go through the shell.
+    const err = await shell.openPath(l.path);
+    if (err) throw new Error(err);
+    return null;
+  };
+  if (/\.(lnk|url|bat|cmd)$/i.test(l.path)) return viaShell();
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(l.path, l.args || [], { cwd: l.cwd && fs.existsSync(l.cwd) ? l.cwd : path.dirname(l.path), detached: true, stdio: 'ignore', windowsHide: false });
+    } catch (e) { return viaShell().then(resolve, reject); }
+    child.once('spawn', () => { child.unref(); resolve(l.viaLauncher ? null : child); });
+    child.once('error', (e) => {
+      // EACCES / error 740: the game must run as administrator. The shell can ask for that; spawn can't.
+      if (/EACCES|EPERM|UNKNOWN|740/.test(String(e.code || e.message))) {
+        if ((l.args || []).length) console.warn('Relaunching as admin without arguments:', l.path);
+        return viaShell().then(resolve, reject);
+      }
+      reject(new Error(e.code === 'ENOENT' ? `File not found: ${l.path}` : e.message));
+    });
+  });
+}
+
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs };

@@ -1,0 +1,265 @@
+# CouchDeck (prototype)
+
+A fullscreen, controller-first game launcher for a living-room PC, in the spirit of Playnite's fullscreen mode
+and Steam Big Picture, with a web browser built in so you never have to leave fullscreen.
+
+## Run it on Windows
+
+**Quickest:** unzip `CouchDeck-0.1.0-win.zip` anywhere (for example `C:\CouchDeck`) and run `CouchDeck.exe`.
+Windows SmartScreen may warn because the app isn't signed yet: choose "More info", then "Run anyway".
+
+**From source:** install Node.js 20 or newer, then in this folder:
+
+```
+npm install
+npm start            # fullscreen
+npm run windowed     # in a window, handy while tweaking
+npm run dist         # builds an installer and a portable .exe into dist/
+```
+
+To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns on".
+
+## Controls
+
+| Where | Button | Does |
+|---|---|---|
+| Everywhere | D-pad / left stick | Move |
+| | A | Select |
+| | B | Back |
+| | LB / RB | Switch section (Home, Library, Browser, Settings) |
+| | Y | Search games or the web |
+| | Guide / Home key | Jump to Home |
+| Game | A | Details (Play, guides, store page) |
+| | X | Play right away |
+| Library | View/Select | Sort A–Z or by recently played |
+| Browser | Left stick | Move the cursor (gentle tilt = precise, full tilt = fast) |
+| | Right stick | Scroll whatever is under the cursor |
+| | D-pad | Jump the cursor to the next link or button in that direction |
+| | A | Click. Clicking a text box opens the on-screen keyboard |
+| | B | Back a page (on the first page: back to Home) |
+| | Y | Address bar (type a web address or a search) |
+| | LB / RB | Switch section (same as everywhere else) |
+| | LT / RT | Previous / next tab (zoom is in the Menu) |
+| | Start/Menu | Browser menu (new tab, close tab, tab list, zoom, controller mode) |
+| | A on a drop-down | Choices open as a menu |
+| | Hold View + Menu (1 s) | Take the controller back after giving it to the page |
+| | X | Toolbar buttons |
+| | View/Select | Back to Home |
+| Keyboard pop-up | A | Type the key |
+| | X / Y | Delete / Space |
+| | LT / RT | Shift (tap twice for caps) / Symbols |
+| | LB / RB | Move the text cursor |
+| | Start/Menu | Done / Enter |
+| | B | Cancel |
+
+A keyboard and mouse also work: arrows, Enter, Esc, PgUp/PgDn, F1–F4, and F11 toggles fullscreen.
+Button pictures switch to PlayStation symbols automatically when a DualShock or DualSense is connected.
+
+## Your games
+
+On start it finds:
+- **Steam** games in every Steam library folder (launched through Steam, art from Steam).
+- **Epic** games (launched through the Epic launcher).
+- **Anything else** you list in `games.json`: Settings, "Edit custom games list" opens it. Example:
+
+```json
+{ "games": [
+  { "name": "Minecraft", "path": "C:\\XboxGames\\Minecraft Launcher\\Content\\Minecraft.exe" },
+  { "name": "RetroArch", "path": "C:\\RetroArch\\retroarch.exe", "cover": "C:\\Art\\retroarch.jpg" }
+] }
+```
+
+`settings.json` and `games.json` live in `%APPDATA%\couchdeck`. Web shortcut tiles on Home (YouTube, Twitch...)
+can be changed in `settings.json` under `webShortcuts`.
+
+If no games are found, 12 demo games are shown so the interface isn't empty (turn off in Settings).
+
+## Why Electron
+
+The built-in browser was the deciding feature. Electron ships its own Chromium, so:
+- web pages render exactly like Chrome, including YouTube, Netflix-style sites, logins and fullscreen video;
+- the browser lives inside the launcher window as a real browser view, not an iframe that many sites block;
+- the controller works the same in the launcher and inside web pages, and the on-screen keyboard can type into any site.
+
+The cost is memory: about 250–400 MB with a page or two open. To stay light, the
+interface is plain HTML/CSS/JS with no framework, every animation is GPU-only
+(transform and opacity), hidden tabs are throttled, at most 8 tabs are kept, and the launcher stops polling
+the controller and pauses its animations while a game has focus. "Performance mode" in Settings removes blur
+and glow effects for slower machines or 4K TVs.
+
+Lighter options (Tauri, or a native C#/WPF app like Playnite) save memory but make the embedded browser
+much harder to get right, especially typing into web pages with a controller.
+
+## Project layout
+
+```
+src/main/main.js          window, embedded browser tabs, settings, power options
+src/main/library.js       Steam / Epic / custom game scanning and launching
+src/main/preload.js       safe bridge between the UI and the main process
+src/browser/tab-preload.js controller cursor and text-field detection inside web pages
+src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
+```
+
+## Controller modes in the browser
+
+Browser menu > "Controller on this tab":
+- **Cursor** (default): normal browsing as described above.
+- **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
+- **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
+  CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.2.7
+
+- Updates come only from GitHub releases or a newer zip in Downloads (the Google Drive folder check is gone).
+
+## What's new in 0.2.6
+
+- Online updates: CouchDeck checks GitHub (github.com/JOEBRO324/CouchDeck/releases) for a newer version, downloads it and installs it with one press. A newer zip in Downloads still works as a fallback.
+- Fixed the terminal window that stayed open (and hung) while an update installed. The swap now runs completely hidden.
+
+## What's new in 0.2.5
+
+- Home: the "Browser" tile is gone from the Web row (the Browser section is still in the top bar).
+- Home: moving or renaming a web tile only redraws the tiles, so the game rows no longer flicker.
+- Fixed the web page staying on top of Settings (or another section) when switching away from Browser quickly.
+- Browser: push the controller cursor up past the top of the page (when the page is scrolled to the top) and it moves into the toolbar, so back, forward, reload, address, the star, tabs and the top bar can be clicked with A. Move back down to return to the page; B also returns.
+- Quick menu over a game: when Windows won't give the panel focus, the controller helper now feeds it the buttons directly, so it can be driven with the D-pad/stick, A and B. (The game may still see those presses.)
+
+## What's new in 0.2.4
+
+- The quick menu is now a small panel floating in the top-right corner over whatever is on screen (game or CouchDeck), instead of bringing the whole launcher forward. "Open CouchDeck" and "Power options" take you into the launcher; B or the Guide button closes it. Games running in exclusive fullscreen may hide it; borderless/windowed fullscreen works best.
+- The startup intro is now your own video (src/renderer/assets/intro.mp4). Its sound follows Settings > Interface sounds; "Startup animation" still turns it off; any button skips it.
+
+## What's new in 0.2.3
+
+- Fixed the Xbox (Guide) button doing nothing. The Windows helper waited for a command before every controller check, so it never saw the button. Commands are now read on a separate thread.
+- Settings > "Show controller helper details" shows whether the helper started and found a controller (also saved as helper-log.txt).
+
+## What's new in 0.2.2
+
+- Startup animation reworked: slower pacing, plain white silhouettes on black, a 3-line burst when the remote is clicked, and the CouchDeck title now always appears.
+- Sounds: a click when the remote is pressed and a "presenting" startup swell when the title comes in. They follow Settings > Interface sounds.
+
+## What's new in 0.2.1
+
+- Quick menu backups for when Steam or Xbox Game Bar keeps the Xbox button: during a game, hold View + Menu
+  for a second; inside CouchDeck, it's also in the Menu (≡) button's list, in the browser too.
+
+## What's new in 0.2.0
+
+- Startup animation: a couch and a stick figure pop in, he plops down, grabs the remote from behind the couch and
+  clicks, then the CouchDeck title fades in. Any button skips it; Settings > "Startup animation" turns it off.
+- More stores: GOG Galaxy, Xbox app / Game Pass, EA app and Ubisoft Connect games are found automatically
+  (alongside Steam, Epic and Battle.net). Settings > "Show scan details" lists what each store scan found.
+- Settings > "Add a game or emulator": pick any program with the Windows file box, name it, and optionally add
+  launch options (for an emulator, the ROM path). Custom games can be removed from their details screen.
+- Favorites: "Add to favorites" on a game's details screen; favorites get their own row on Home (Home slides up
+  to show it) and a star on the cover.
+- Playtime: CouchDeck counts time played for games it can watch, and shows Steam's own totals for Steam games.
+- Guide button quick menu (Xbox button): clock, controller battery, system volume (left / right), mute, sound
+  output (switch between TV and headset), Home and Power options. Works while a game is running too: CouchDeck
+  comes forward, and "Resume game" hands the screen back. Uses a small PowerShell helper that starts with CouchDeck.
+- Updates: put a new CouchDeck-x.y.z-win.zip in Downloads and CouchDeck offers to install it, then restarts into the new version. Settings >
+  "Check for updates" checks right away. Your settings, favorites and playtime are kept.
+
+## What's new in 0.1.9
+
+- Mini player is back: a video playing in the browser pops out into a small picture-in-picture window when you
+  switch to another section or tab, and pops back in when you return. It closes when a game starts.
+- The controller cursor no longer jumps up and to the left when you press A (the press animation was also
+  shrinking the cursor's position toward the corner of the page).
+- Press A twice quickly to double-click, e.g. on a YouTube video to go fullscreen.
+- YouTube: the ad blocker now strips ad data from the player before it loads, like uBlock Origin does, so videos
+  start right away instead of needing a reload.
+- The on-screen keyboard, menus and lists wrap around: left from "q" goes to "p", up from the top of a menu goes
+  to the bottom.
+
+## What's new in 0.1.8
+
+- The controller cursor no longer twitches back to where the Windows mouse pointer was left when you press A.
+  Stray one-off mouse moves from Windows are ignored; only a mouse that is really being moved takes over.
+- Epic: also finds games by looking inside the "Epic Games" folders on every drive (each Epic game keeps a small
+  .egstore file naming it), so games show up even when Epic's own install list can't be read.
+- Epic Games Launcher v2 (the newer per-user launcher) is supported: it no longer writes the files older versions
+  did, so CouchDeck now reads its installations.jsonl, Windows' list of installed programs (EpicGames-...) and
+  %USERPROFILE%\Epic Games. CouchDeck also comes back to the front when an Epic game closes.
+- Settings > "Show scan details" lists what the last scan found in each store folder (also saved as
+  %APPDATA%\couchdeck\scan-log.txt), so a store that finds nothing can be explained.
+
+## What's new in 0.1.6
+
+- The controller cursor, on-screen keyboard and stick scrolling now work on every site. YouTube and other Google
+  sites block a way of drawing on the page that CouchDeck used, which stopped the controller there completely.
+- Right stick scrolls inside pop-up panels that come from another site (like Google's apps menu).
+- The controller cursor fades after 2.5 s without movement while a video is fullscreen (6 s otherwise).
+- The Windows mouse pointer hides while you use the controller (in the browser and the launcher) and comes back
+  as soon as the mouse moves.
+- LB / RB switch sections from the browser too; LT / RT now switch browser tabs, zoom moved to the Menu.
+- Epic: finds the manifest folder through the registry and ProgramData wherever it is, tolerates manifests saved
+  with a byte-order mark, and falls back to Epic's LauncherInstalled.dat. Rescan shows a count per store.
+- Performance mode while a game runs: web tabs are unloaded (they reopen next time you open the browser), the
+  launcher stops reading the controller and pauses animations, and the "game closed?" check runs every 5 s.
+
+## What's new in 0.1.5
+
+- Save any website to Home: in the browser press Menu (≡) > "Save this site to Home", or the ☆ button in the
+  address bar. You can name the tile with the on-screen keyboard; it appears on Home's Web row.
+- Reorder the Web tiles: with the controller, highlight a tile, press X > "Move", then left / right and A when done.
+  With a mouse, drag a tile onto a new spot. X (or right-click) also has Rename and Remove.
+- Wikipedia is no longer a default tile. Browser stays first; YouTube, Twitch and Reddit stay.
+
+## What's new in 0.1.4
+
+- Settings > "Start CouchDeck when the PC turns on": adds CouchDeck to Windows' startup apps (you can also see it in
+  Task Manager > Startup). It opens fullscreen after you sign in to Windows.
+
+## What's new in 0.1.3
+
+- Cover art for Battle.net (and Epic) games. Battle.net games also sold on Steam (Diablo IV, Overwatch 2, Call of Duty,
+  Crash 4) use Steam's artwork; the rest use the box art from the game's Wikipedia article. If neither is found, the
+  card shows the game's own icon instead of being blank. Lookups are cached in `%APPDATA%\couchdeck\art-cache.json`
+  (delete it to look again).
+
+## What's new in 0.1.2
+
+- **Power screen**: Exit to desktop, Sleep, Restart and Shut down now have their own section (Power, at the right end
+  of the top bar: press LB once from Home). Each asks before doing anything. Also reachable from the Menu button.
+- **Mouse wheel** works in the launcher: it moves through games, rows, settings and menus (sideways over a row of tiles).
+- **Battle.net games** are found automatically (from Windows' installed-programs list). Known games (WoW, Diablo II/III/IV,
+  Overwatch, StarCraft, Hearthstone, Heroes, Warcraft III, Call of Duty, Crash 4...) start straight into the game;
+  others open on their Battle.net page ready to press Play. Covers are generated, like Epic's.
+
+## What's new in 0.1.1
+
+- A game that can't start (wrong path, needs admin) shows a message instead of an error box; admin games launch through Windows so UAC can ask.
+- When a game closes, CouchDeck comes back to the front so the controller works again (Steam games and games.json games). "Minimize launcher when a game starts" is now on by default so Steam/Epic pop-ups aren't hidden.
+- The browser recovers from crashed pages, and the launcher takes over the controller if a page stops passing it on.
+- On-screen keyboard: the D-pad and stick now move between keys (before, only a keyboard could), and it works for text boxes inside embedded frames from other sites.
+- Clicks now reach embedded frames from other sites (video embeds, embedded logins).
+- Drop-downs open as a controller-friendly menu; downloads save straight to Downloads; Sleep no longer hibernates.
+- Built-in ad blocker (Settings > "Block ads and ad pop-ups in the browser", on by default). It uses uBlock Origin's
+  own filter lists plus EasyList, EasyPrivacy and Peter Lowe's list, through Ghostery's open-source blocking engine,
+  because the uBlock Origin extension itself can't run properly in Electron. Lists download on first start and
+  refresh every 3 days (cached in `%APPDATA%\couchdeck\adblock-engine.bin`). Ad pop-ups are dropped, blank pop-ups
+  are ignored, and a pop-up never closes one of your tabs to make room.
+- Websites can no longer open local files or other apps; Xbox controllers no longer show PlayStation button pictures.
+- Epic DLC no longer listed as games; "Recently played" ignores games that were only updated.
+
+## Testing
+
+`COUCHDECK_FAKEPAD=1` plus `--screenshot=out.png` and `SHOT_KEYS` drive the app with a simulated controller
+(running from source only): `pad:a`, `hold:select+start:1200`, `axis:1:0.6:400` (stick index, value, ms),
+`shot:name.png`, `crash` (crash the current tab), `wait`.
+
+## Known gaps in this prototype
+
+- Not yet tried on real Windows hardware or with a physical controller. Controller input was tested with a simulated
+  controller at the browser's Gamepad API level on Linux, so Windows focus handling after games is untested.
+- Netflix, Disney+, Prime Video and other DRM video sites won't play (stock Electron has no Widevine), so their tiles were removed.
+- No playtime tracking or "close game" button yet; launching only.
+- GOG and Xbox/Microsoft Store games aren't scanned yet; add them to `games.json` for now.
+- Cover art lookups for Battle.net/Epic need internet the first time; the Wikipedia source was not reachable from the
+  build sandbox, so it is untested.
+- Battle.net detection is untested on a real PC (built from Blizzard's uninstall entries and bnetlauncher's launch codes).
+- The Xbox Guide button is usually captured by Windows Game Bar; use View/Select or B to get back.
+- Default Electron icon; no installer branding yet.

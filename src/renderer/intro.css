@@ -1,0 +1,6 @@
+/* Startup intro: a full-screen video on black. Any button, key or click skips it. */
+#intro { position: fixed; inset: 0; z-index: 9999; background: #000; overflow: hidden; }
+#intro.gone { opacity: 0; transition: opacity .45s ease; pointer-events: none; }
+#intro video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#intro .skip { position: absolute; right: 2.2rem; bottom: 1.6rem; color: rgba(255,255,255,.45); font: 600 .95rem system-ui, sans-serif; letter-spacing: .02em; opacity: 0; animation: i-fade .4s 1s forwards; }
+@keyframes i-fade { to { opacity: 1; } }
