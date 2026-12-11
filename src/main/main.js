@@ -22,6 +22,8 @@ const FAKEPAD = DEV && !!process.env.COUCHDECK_FAKEPAD;
 // Keep Chromium lean on low-end hardware without giving up GPU compositing.
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
+// Lighter on a small PC: no spellcheck dictionaries, no background network for features CouchDeck doesn't use.
+app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService');
 
 // Only one copy of the launcher at a time; a second start just brings the first forward.
@@ -126,6 +128,7 @@ const MAX_TABS = 8; // keeps memory in check
 function tabState() {
   return {
     tabs: tabs.map((t) => {
+      if (!t.view) return { id: t.id, title: (t.sleep && t.sleep.title) || 'Tab', url: (t.sleep && t.sleep.url) || '', loading: false, favicon: t.favicon || null, asleep: true };
       const wc = t.view.webContents;
       return {
         id: t.id,
@@ -156,6 +159,16 @@ let tabBeforeDiscord = null;
 const DISCORD_URL = (DEV && process.env.COUCHDECK_DISCORD_URL) || 'https://discord.com/app'; // test hook
 function createTab(url, { pinned = false } = {}) {
   if (!pinned && tabs.length >= MAX_TABS) closeTab(tabs[0].id);
+  const tab = { id: pinned ? 'discord' : nextTabId++, view: null, pinned };
+  buildTabView(tab);
+  if (pinned) { discordTab = tab; lightenDiscord(tab); } else tabs.push(tab);
+  tab.view.webContents.loadURL(toUrl(url));
+  activate(tab.id);
+  return tab;
+}
+// The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
+function buildTabView(tab) {
+  const pinned = tab.pinned;
   const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, '..', 'browser', 'tab-preload.js'),
@@ -164,12 +177,12 @@ function createTab(url, { pinned = false } = {}) {
       nodeIntegration: false,
       partition: 'persist:web',
       backgroundThrottling: true,
-      spellcheck: !pinned,
+      spellcheck: false, // typing is done with the on-screen keyboard; the spellchecker only costs memory
       additionalArguments: [...(FAKEPAD ? ['--couchdeck-fakepad'] : []), ...(settings.adBlock ? ['--couchdeck-adblock'] : []), ...(DEV && process.env.COUCHDECK_YT_TEST ? ['--couchdeck-yt-test'] : [])],
     },
   });
   view.setBackgroundColor('#ffffff');
-  const tab = { id: pinned ? 'discord' : nextTabId++, view, pinned };
+  tab.view = view;
   const wc = view.webContents;
   // A desktop Chrome user agent so sites don't serve "unsupported browser" pages.
   wc.setUserAgent(wc.getUserAgent().replace(/ (CouchDeck|Electron)\/[\d.]+/g, ''));
@@ -183,7 +196,7 @@ function createTab(url, { pinned = false } = {}) {
   });
   wc.on('will-navigate', (e, u) => { if (!WEB_URL.test(u)) e.preventDefault(); });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, pushTabState);
-  wc.on('did-navigate', () => { const t = tabs.find((x) => x.view.webContents === wc); if (t) t.pointerCss = null; });
+  wc.on('did-navigate', () => { tab.pointerCss = null; });
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
   wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
@@ -206,11 +219,37 @@ function createTab(url, { pinned = false } = {}) {
     pushTabState();
   });
   wc.on('unresponsive', () => sendUi('toast', 'This page is not responding. Press Start for the browser menu.'));
-  if (pinned) { discordTab = tab; lightenDiscord(tab); } else tabs.push(tab);
-  wc.loadURL(toUrl(url));
-  activate(tab.id);
-  return tab;
 }
+
+// ---------- sleeping tabs ----------
+// A tab you haven't looked at for 15 minutes (and that isn't playing sound or in the mini player) is unloaded to
+// free its memory; it keeps its place, title and icon and reloads when you switch to it. Discord never sleeps.
+const SLEEP_AFTER = (DEV && Number(process.env.COUCHDECK_SLEEP_MS)) || 15 * 60000; // test hook
+function sleepTab(tab) {
+  if (!tab.view || tab === activeTab || tab.pinned) return;
+  const wc = tab.view.webContents;
+  tab.sleep = { url: wc.getURL(), title: wc.getTitle() };
+  if (win) win.contentView.removeChildView(tab.view);
+  try { wc.close(); } catch { /* gone */ }
+  tab.view = null;
+  pushTabState();
+}
+function wakeTab(tab) {
+  if (tab.view || !tab.sleep) return;
+  buildTabView(tab);
+  tab.view.webContents.loadURL(toUrl(tab.sleep.url || settings.homePage));
+  tab.sleep = null;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const t of tabs) {
+    if (t === activeTab) { t.hiddenAt = 0; continue; }
+    if (!t.view) continue;
+    if (!t.hiddenAt) { t.hiddenAt = now; continue; }
+    if (now - t.hiddenAt < SLEEP_AFTER || t.poppedOut || t.view.webContents.isCurrentlyAudible()) continue;
+    sleepTab(t);
+  }
+}, Math.min(60000, SLEEP_AFTER)).unref();
 
 // ---------- Discord section ----------
 // Discord's web app is heavy; these keep it lighter: animations off (reduced motion), no spellchecker and the
@@ -262,6 +301,8 @@ function popIn(tab) {
 function activate(id) {
   const tab = id === 'discord' ? discordTab : tabs.find((t) => t.id === id);
   if (!tab || !win) return;
+  wakeTab(tab);
+  tab.hiddenAt = 0;
   if (activeTab && activeTab !== tab) {
     win.contentView.removeChildView(activeTab.view);
     popOut(activeTab);
@@ -276,8 +317,10 @@ function closeTab(id) {
   const i = tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
   const [tab] = tabs.splice(i, 1);
-  if (win) win.contentView.removeChildView(tab.view);
-  tab.view.webContents.close();
+  if (tab.view) {
+    if (win) win.contentView.removeChildView(tab.view);
+    tab.view.webContents.close();
+  }
   if (activeTab === tab) {
     activeTab = null;
     if (tabs.length) activate(tabs[Math.min(i, tabs.length - 1)].id);
@@ -425,7 +468,7 @@ function sendUi(ch, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(ch, payload);
   if ((ch === 'quick:audio' || ch === 'quick:battery') && quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(ch, payload);
 }
-function tabFromSender(sender) { return tabs.find((t) => t.view.webContents === sender) || (discordTab && discordTab.view.webContents === sender ? discordTab : undefined); }
+function tabFromSender(sender) { return tabs.find((t) => t.view && t.view.webContents === sender) || (discordTab && discordTab.view.webContents === sender ? discordTab : undefined); }
 
 // "Start with Windows": registers CouchDeck in the user's Windows startup list (the same list Task Manager's
 // Startup tab shows). Only for the installed/unzipped app, never when running from source.
@@ -583,8 +626,9 @@ function enterGameMode() {
   if (!lite) return;
   if (discordTab && win) { win.contentView.removeChildView(discordTab.view); if (activeTab === discordTab) activeTab = null; }
   if (tabs.length) {
-    suspendedTabs = { list: tabs.map((t) => ({ url: t.view.webContents.getURL(), ctlMode: t.ctlMode })), active: tabs.indexOf(activeTab) };
+    suspendedTabs = { list: tabs.map((t) => ({ url: t.view ? t.view.webContents.getURL() : (t.sleep && t.sleep.url), ctlMode: t.ctlMode })), active: tabs.indexOf(activeTab) };
     for (const t of [...tabs]) {
+      if (!t.view) continue;
       if (win) win.contentView.removeChildView(t.view);
       t.view.webContents.close();
     }
@@ -1068,6 +1112,7 @@ app.whenReady().then(() => {
   // Fullscreen and friends are always fine. Microphone and camera get a controller-friendly "Allow?" pop-up in the
   // launcher, and the answer is remembered per site (Browser settings > Site permissions). Everything else is blocked.
   const web = session.fromPartition('persist:web');
+  try { web.setSpellCheckerEnabled(false); } catch { /* older Electron */ }
   web.setPermissionRequestHandler((wc, perm, cb, details = {}) => {
     if (['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm)) return cb(true);
     if (perm !== 'media') return cb(false);
@@ -1123,7 +1168,7 @@ const fakePad = { buttons: new Array(17).fill(0), axes: [0, 0, 0, 0] };
 function pushFakePad() {
   const state = JSON.stringify(fakePad);
   for (const w of [win, quickWin]) if (w && !w.isDestroyed()) w.webContents.executeJavaScript(`window.__fakePad && window.__fakePad(${state})`).catch(() => {});
-  for (const t of tabs) t.view.webContents.send('fakepad:state', fakePad);
+  for (const t of tabs) if (t.view) t.view.webContents.send('fakepad:state', fakePad);
 }
 function setupFakePad(w = win) {
   w.webContents.on('dom-ready', () => w.webContents.executeJavaScript(`(() => {

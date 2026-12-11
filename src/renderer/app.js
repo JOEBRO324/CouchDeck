@@ -854,6 +854,8 @@
       el.innerHTML = `<span class="fav"></span><span class="t"></span>`;
       if (t.favicon) el.querySelector('.fav').style.backgroundImage = `url("${t.favicon}")`;
       el.querySelector('.t').textContent = t.title || t.url;
+      if (t.asleep) { el.classList.add('asleep'); el.title = 'Sleeping to save memory. Opens again when you switch to it'; }
+      el.addEventListener('click', () => deck.browser.cmd('switchTab', { id: t.id }));
       box.appendChild(el);
     });
     const a = s.tabs.find((t) => t.id === s.active);
@@ -1575,11 +1577,24 @@
     g.lastPlayed = Date.now();
     renderHome();
   });
+  let gameRunning = false;
   deck.onGameState(({ running, lite }) => {
     const idle = !!(running && lite);
+    gameRunning = !!running;
     window.Input.paused = idle;
     document.body.classList.toggle('ingame', idle);
+    updateBgIdle();
   });
+  // Freeze the looping background/focus animations whenever nobody can see the menus.
+  function updateBgIdle() {
+    const covered = state.view === 'browser' && !state.overlay && !window.OSK.isOpen;
+    const away = document.hidden || gameRunning || (state.view !== 'browser' && !document.hasFocus());
+    document.body.classList.toggle('bg-idle', !!(covered || away));
+  }
+  window.addEventListener('focus', updateBgIdle);
+  window.addEventListener('blur', updateBgIdle);
+  document.addEventListener('visibilitychange', updateBgIdle);
+  setInterval(updateBgIdle, 1000);
   // Drop-downs inside web pages open as a launcher menu.
   deck.browser.onSelect((info) => {
     if (state.view !== 'browser' || window.OSK.isOpen) return;

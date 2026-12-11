@@ -286,9 +286,12 @@ function loop(t) {
   if (!cur.init && innerWidth > 0) { cur.init = true; cur.x = innerWidth / 2; cur.y = innerHeight * 0.4; }
   const dt = Math.min(50, t - lastT) / 1000;
   lastT = t;
-  requestAnimationFrame(loop); // schedule first, so one error on an odd page can't stop the controller
+  const focused = document.hasFocus() && document.visibilityState === 'visible';
+  // Schedule first, so one error on an odd page can't stop the controller. Without focus (a menu or another app
+  // is in front) the page only checks 5 times a second instead of every frame.
+  if (focused) requestAnimationFrame(loop); else setTimeout(() => requestAnimationFrame(loop), 200);
   try {
-    if (document.hasFocus() && document.visibilityState === 'visible') poll(t, dt);
+    if (focused) poll(t, dt);
     else padActive = false;
   } catch (e) { if (!loop.warned) { loop.warned = true; console.warn('CouchDeck controller:', e); } }
 }

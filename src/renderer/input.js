@@ -79,6 +79,9 @@
       if (Math.abs(ry) > 0.3) handler({ name: 'scroll', value: ry });
     } else {
       active = false;
+      // Nothing to read here (the page, a game or another app has focus): check 5 times a second instead of 60.
+      setTimeout(() => requestAnimationFrame(loop), 200);
+      return;
     }
     requestAnimationFrame(loop);
   }

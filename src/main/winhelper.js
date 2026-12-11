@@ -205,12 +205,12 @@ while ($true) {
     # While the quick menu is open over a game it may not get keyboard/controller focus, so we feed it the buttons.
     if ($stream -and $b -ne $prev) { Say @{ type = 'buttons'; value = $b } }
     # Backup for when Steam or Game Bar keeps the Guide button: hold View + Menu for a second.
-    if (($b -band 0x0030) -eq 0x0030) { $hold++; if ($hold -eq 15) { Say @{ type = 'chord' } } } else { $hold = 0 }
+    if (($b -band 0x0030) -eq 0x0030) { $hold++; if ($hold -eq 11) { Say @{ type = 'chord' } } } else { $hold = 0 }
     $prev = $b
   }
   if (($tick % 450) -eq 0) { $bat = [CDPad]::Battery(); if ($bat -ne $lastBattery) { $lastBattery = $bat; Say @{ type = 'battery'; value = $bat } } }
   $tick++
-  if ($stream) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 66 }
+  if ($stream) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 90 }
 }
 `;
 

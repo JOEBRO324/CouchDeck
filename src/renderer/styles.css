@@ -180,6 +180,7 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 #view-browser { padding: 0 1.4rem; display: flex; flex-direction: column; }
 .browser-bar { position: relative; padding: .2rem 0 .7rem; }
 .tabs { display: flex; gap: .5rem; overflow: hidden; margin-bottom: .6rem; min-height: 2.3rem; }
+.tab.asleep { opacity: .55; }
 /* Discord section: same browser, without the tab strip, address bar, star and new-tab button. */
 body.discord-mode .tabs, body.discord-mode #address, body.discord-mode .save-btn, body.discord-mode [data-action="bnewtab"] { display: none; }
 body.discord-mode .address-row { justify-content: flex-start; }
@@ -383,6 +384,9 @@ body[data-view="home"] #ambient { opacity: calc(var(--amb-opacity, .55) * .6); }
 @keyframes amb-a { to { transform: translate(18vmax, 12vmax) scale(1.15); } }
 @keyframes amb-b { to { transform: translate(-16vmax, 10vmax) scale(.9); } }
 @keyframes amb-c { to { transform: translate(-10vmax, -14vmax) scale(1.2); } }
+/* Nobody is looking at the menus (the browser or Discord fills the screen, a game or another app is in front, or
+   the window is minimized): freeze every looping animation so the GPU and CPU can rest. */
+body.bg-idle *, body.bg-idle *::before, body.bg-idle *::after, body.bg-idle::before, body.bg-idle::after { animation-play-state: paused !important; }
 body.still #ambient *, body.perf #ambient * , body.still #ambient::before, body.perf #ambient::before, body.still #ambient::after, body.perf #ambient::after { animation: none !important; }
 
 /* ---------- first-run setup ---------- */

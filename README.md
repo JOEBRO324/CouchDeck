@@ -135,6 +135,15 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.4.1
+
+Lighter on small PCs, with nothing taken away:
+- Looping animations (backgrounds, focus glow) freeze whenever nobody can see the menus: while the browser or Discord fills the screen, while a game or another app is in front, and while CouchDeck is minimized.
+- The controller is read 5 times a second instead of every frame by whichever part of CouchDeck doesn't have focus (the launcher while a web page has focus, web pages while a menu is open).
+- Browser tabs you haven't looked at for 15 minutes go to sleep to free their memory (shown dimmed). They keep their place and reload when you switch to them. Tabs playing sound, the mini player and Discord never sleep. Tabs can now also be clicked with the mouse.
+- No spellchecker in web pages (typing is done with the on-screen keyboard), and less background network chatter from the built-in browser.
+- The controller helper checks the Xbox button a little less often when nothing is open.
+
 ## What's new in 0.4.0
 
 - Steam streaming: Steam games you own but haven't installed on this PC show up in the Library with a "Stream" tag (and a Stream filter). Press Stream and CouchDeck asks Steam to stream it with Remote Play from your other PC (that PC needs Steam running with the game installed). "Show in Steam" opens the game's Steam page as a backup. The list comes from your Steam profile: if your game details are private, use Settings > Steam games to stream > Sign in to Steam once.
