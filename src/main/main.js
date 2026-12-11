@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS = {
   performanceMode: false,
   theme: 'midnight',
   discordPresence: true,
+  quickMenuMode: 'overlay', // 'overlay' = small window over the game, 'launcher' = bring CouchDeck forward (0.2.3 style)
   animatedBackground: true,
   hiddenSources: [],
   sounds: true,
@@ -343,6 +344,7 @@ function createWindow() {
           continue;
         }
         if (kind === 'mouse' && activeTab) { activeTab.view.webContents.sendInputEvent({ type: 'mouseMove', x: Number(a1), y: Number(a2) }); await sleep(40); continue; } // a real-looking mouse move into the page
+        if (kind === 'uiclick') { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x: Number(a1), y: Number(a2), button: 'left', clickCount: 1 }); await sleep(300); continue; } // click in the launcher UI
         if (k === 'blur' || k === 'focus') { win.emit(k); await sleep(600); continue; } // pretend a game took / gave back the screen
         if (k === 'gamestate') { console.log('GAMESTATE', JSON.stringify({ gameMode, tabs: tabs.length, poppedOut: tabs.map((t) => !!t.poppedOut), suspended: suspendedTabs && suspendedTabs.list.length })); continue; }
         if (k === 'crash') { if (activeTab) activeTab.view.webContents.forcefullyCrashRenderer(); await sleep(1500); continue; }
@@ -622,18 +624,46 @@ function createQuickWin() {
   quickWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   quickWin.loadFile(path.join(__dirname, '..', 'renderer', 'quick.html'));
   if (FAKEPAD) setupFakePad(quickWin);
-  quickWin.on('blur', () => { if (quickVisible() && !DEV_KEEP_QUICK) { quickWin.webContents.send('quick:hide'); quickWin.hide(); } }); // clicked away / alt-tabbed
+  // Clicked away / alt-tabbed. Not while a game runs: there the menu never takes focus (the controller reaches it
+  // through the helper), and a game grabbing focus back used to hide it the moment it appeared.
+  quickWin.on('blur', () => {
+    if (!quickVisible() || DEV_KEEP_QUICK || gameSession || Date.now() - quickOpenedAt < 1500) return;
+    quickWin.webContents.send('quick:hide'); quickWin.hide();
+  });
   quickWin.on('closed', () => { quickWin = null; });
   quickWin.on('hide', () => winhelper.send({ cmd: 'stream', value: false }));
   return new Promise((r) => quickWin.webContents.once('did-finish-load', r));
 }
 const DEV_KEEP_QUICK = !!SCREENSHOT; // tests have no real focus to lose
 function quickVisible() { return !!(quickWin && !quickWin.isDestroyed() && quickWin.isVisible()); }
+let quickOpenedAt = 0;
+let quickTopTimer = null;
+let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
   if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
+  if (settings.quickMenuMode === 'launcher') {
+    // 0.2.3 style: bring the whole launcher forward with its own quick menu. Works over any game, including
+    // exclusive fullscreen ones that no overlay window can cover; the game may minimize while it's open.
+    launcherQuick = true;
+    bringLauncherForward();
+    sendUi('quick:open-launcher');
+    return;
+  }
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
+  quickOpenedAt = Date.now();
   quickWin.setAlwaysOnTop(true, 'screen-saver');
-  quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
+  if (gameSession) {
+    // Over a game: show without taking focus (taking it makes many games minimize or grab it straight back),
+    // and keep pushing the menu to the top while it's open, since fullscreen games keep raising themselves.
+    quickWin.showInactive(); quickWin.moveTop();
+    clearInterval(quickTopTimer);
+    quickTopTimer = setInterval(() => {
+      if (!quickVisible()) { clearInterval(quickTopTimer); quickTopTimer = null; return; }
+      quickWin.setAlwaysOnTop(true, 'screen-saver'); quickWin.moveTop();
+    }, 400);
+  } else {
+    quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
+  }
   quickWin.webContents.send('quick:open', { inGame: !!gameSession, theme: settings.theme });
   quickPrevBits = -1;
   winhelper.send({ cmd: 'stream', value: true });
@@ -683,7 +713,11 @@ ipcMain.on('quick:volume', (_e, v) => winhelper.send({ cmd: 'volume', value: Mat
 ipcMain.on('quick:mute', (_e, v) => winhelper.send({ cmd: 'mute', value: !!v }));
 ipcMain.on('quick:output', (_e, id) => winhelper.send({ cmd: 'output', value: String(id) }));
 // Back to the game: step aside so Windows gives the game the screen again.
-ipcMain.on('quick:resume', () => hideQuickMenu());
+ipcMain.on('quick:resume', () => {
+  if (launcherQuick) { launcherQuick = false; if (gameSession && win && !win.isDestroyed()) win.minimize(); return; }
+  hideQuickMenu();
+});
+ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 
 function returnToLauncher() {
   recordPlaytime(gameSession);
@@ -709,6 +743,45 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
   if ('startWithWindows' in patch) applyStartup(settings.startWithWindows);
   return settings;
+});
+
+// ---------- site permissions (microphone / camera) ----------
+function originOf(u) { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.origin : ''; } catch { return ''; } }
+function mediaKinds(types) {
+  const t = Array.isArray(types) && types.length ? types : ['audio'];
+  return [...new Set(t.map((x) => (x === 'video' ? 'camera' : 'microphone')))];
+}
+const permAsks = new Map();
+let permSeq = 0;
+function askPermission(origin, kinds, cb) {
+  // One pop-up per site at a time: a site that asks again while we wait shares the same answer.
+  for (const a of permAsks.values()) if (a.origin === origin && kinds.every((k) => a.kinds.includes(k))) { a.cbs.push(cb); return; }
+  const id = ++permSeq;
+  permAsks.set(id, { origin, kinds, cbs: [cb] });
+  if (win) { if (win.isMinimized()) win.restore(); }
+  sendUi('perm:ask', { id, origin, kinds });
+  setTimeout(() => answerPermission(id, 'dismiss'), 120000); // nobody answered: treat as "not now"
+}
+function answerPermission(id, answer) {
+  const a = permAsks.get(id);
+  if (!a) return;
+  permAsks.delete(id);
+  if (answer === 'allow' || answer === 'block') {
+    const all = { ...(settings.sitePermissions || {}) };
+    all[a.origin] = { ...(all[a.origin] || {}) };
+    for (const k of a.kinds) all[a.origin][k] = answer;
+    settings.sitePermissions = all;
+    saveSettings();
+  }
+  const ok = answer === 'allow' || answer === 'once';
+  for (const cb of a.cbs) { try { cb(ok); } catch { /* page gone */ } }
+}
+ipcMain.on('perm:answer', (_e, id, answer) => answerPermission(id, answer));
+ipcMain.handle('browser:clearData', async () => {
+  const web = session.fromPartition('persist:web');
+  await web.clearStorageData();
+  await web.clearCache();
+  return true;
 });
 
 let showSeq = 0;
@@ -936,9 +1009,26 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   if (!gotLock) return;
   loadSettings();
-  // Block obvious permission prompts we can't answer with a controller; allow fullscreen (video playback needs no permission).
-  session.fromPartition('persist:web').setPermissionRequestHandler((_wc, perm, cb) => {
-    cb(['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm));
+  // Fullscreen and friends are always fine. Microphone and camera get a controller-friendly "Allow?" pop-up in the
+  // launcher, and the answer is remembered per site (Browser settings > Site permissions). Everything else is blocked.
+  const web = session.fromPartition('persist:web');
+  web.setPermissionRequestHandler((wc, perm, cb, details = {}) => {
+    if (['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm)) return cb(true);
+    if (perm !== 'media') return cb(false);
+    const kinds = mediaKinds(details.mediaTypes);
+    const origin = originOf(details.requestingUrl || (wc && wc.getURL()));
+    if (!origin || !kinds.length) return cb(false);
+    const saved = (settings.sitePermissions || {})[origin] || {};
+    if (kinds.some((k) => saved[k] === 'block')) return cb(false);
+    if (kinds.every((k) => saved[k] === 'allow')) return cb(true);
+    askPermission(origin, kinds, cb);
+  });
+  // Sites check first (navigator.permissions); only a remembered "Block" reports as denied, so they still ask.
+  web.setPermissionCheckHandler((_wc, perm, requestingOrigin, details = {}) => {
+    if (perm !== 'media') return ['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(perm);
+    const k = details.mediaType === 'video' ? 'camera' : 'microphone';
+    const saved = (settings.sitePermissions || {})[originOf(requestingOrigin || details.securityOrigin)] || {};
+    return saved[k] !== 'block';
   });
   adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
     enabled: settings.adBlock,

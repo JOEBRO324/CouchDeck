@@ -134,6 +134,12 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.3.3
+
+- Microphone and camera for websites (Discord voice, video calls): when a site asks, CouchDeck shows "Let discord.com use your microphone?" with Allow, Allow this time only and Block. The answer is remembered for that site.
+- Browser settings: the ☰ button on the browser toolbar (or the Menu button) now opens the browser menu, with Bookmarks and Browser settings: microphone and camera for the current site, all site permissions (reset any of them), ad blocking, and clearing cookies and site data.
+- Quick menu over games: the overlay no longer tries to take focus from the game (which made some games grab it straight back and hid the menu), and it keeps itself on top while open. Some games run in exclusive fullscreen, which no overlay can cover. For those, Settings > Quick menu in games > Switch to CouchDeck brings back the 0.2.3 behaviour: the Xbox button brings CouchDeck forward with its quick menu, and Resume game goes back.
+
 ## What's new in 0.3.2
 
 - Updates download one at a time: pressing Install again, or Check for updates, while one is downloading just shows its progress instead of starting a second download.

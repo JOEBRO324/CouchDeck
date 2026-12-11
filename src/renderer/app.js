@@ -429,6 +429,77 @@
     deck.browser.show(false);
     openMenu(list.length ? 'Bookmarks' : 'No bookmarks yet', items);
   }
+  // ---------- browser menu (☰): bookmarks and browser settings ----------
+  const PERM_NAMES = { microphone: 'Microphone', camera: 'Camera' };
+  const PERM_STATES = { allow: 'Allowed', block: 'Blocked' };
+  function currentOrigin() {
+    const tab = state.browser.tabs.find((t) => t.id === state.browser.active);
+    try { const u = new URL(tab && tab.url); return /^https?:$/.test(u.protocol) ? u.origin : ''; } catch { return ''; }
+  }
+  const hostOf = (o) => o.replace(/^https?:\/\/(www\.)?/i, '');
+  const later = (fn) => setTimeout(fn, 250); // let the closing menu finish before the next one opens
+  async function setSitePermission(origin, kind, value) {
+    const all = JSON.parse(JSON.stringify(state.settings.sitePermissions || {}));
+    all[origin] = { ...(all[origin] || {}) };
+    if (value) all[origin][kind] = value; else delete all[origin][kind];
+    if (!Object.keys(all[origin]).length) delete all[origin];
+    state.settings = await deck.setSettings({ sitePermissions: all });
+  }
+  function browserSettingsMenu() {
+    const origin = currentOrigin();
+    const perms = (state.settings.sitePermissions || {})[origin] || {};
+    const items = [];
+    if (origin) {
+      for (const k of ['microphone', 'camera']) {
+        const cur = perms[k];
+        const next = cur === 'allow' ? 'block' : cur === 'block' ? undefined : 'allow';
+        items.push({ label: `${PERM_NAMES[k]} for ${hostOf(origin)}:  ${PERM_STATES[cur] || 'Ask'}  (A changes)`, run: async () => {
+          await setSitePermission(origin, k, next);
+          toast(`${PERM_NAMES[k]} for ${hostOf(origin)}: ${PERM_STATES[next] || 'Ask every time'}. Reload the page if it was open`, 3500);
+          later(browserSettingsMenu);
+        } });
+      }
+    }
+    const n = Object.keys(state.settings.sitePermissions || {}).length;
+    items.push({ label: `Site permissions (${n} site${n === 1 ? '' : 's'})  ›`, run: () => later(sitePermissionsMenu) });
+    items.push({ label: `Block ads and pop-ups:  ${state.settings.adBlock ? 'On' : 'Off'}`, run: async () => { await toggleSetting('adBlock'); later(browserSettingsMenu); } });
+    items.push({ label: 'Clear cookies and site data…', danger: true, run: () => later(() => openMenu('Clear cookies and site data? You\'ll be signed out of websites', [
+      { label: 'Cancel', run: () => {} },
+      { label: 'Clear everything', danger: true, run: async () => { await deck.browser.clearData(); deck.browser.cmd('reload'); toast('Browsing data cleared', 2500); } },
+    ])) });
+    deck.browser.show(false);
+    openMenu('Browser settings', items);
+  }
+  function sitePermissionsMenu() {
+    const all = state.settings.sitePermissions || {};
+    const sites = Object.keys(all);
+    if (!sites.length) { openMenu('No site permissions yet. Sites ask when they want the microphone or camera', [{ label: 'OK', run: () => {} }]); return; }
+    openMenu('Site permissions', sites.map((o) => ({
+      label: `${hostOf(o)}  ·  ${Object.entries(all[o]).map(([k, v]) => `${PERM_NAMES[k] || k} ${(PERM_STATES[v] || v).toLowerCase()}`).join(', ')}`,
+      run: () => later(() => openMenu(`Reset ${hostOf(o)}? It will ask again next time`, [
+        { label: 'Cancel', run: () => {} },
+        { label: 'Reset', run: async () => { const a = { ...all }; delete a[o]; state.settings = await deck.setSettings({ sitePermissions: a }); later(sitePermissionsMenu); } },
+      ])),
+    })));
+  }
+  // A site wants the microphone or camera: ask with the controller. B (or ignoring it) means "not now".
+  const permQueue = [];
+  let permPending = null;
+  function nextPermission() {
+    if (permPending || !permQueue.length) return;
+    if (state.overlay || window.OSK.isOpen || updateLocked) { setTimeout(nextPermission, 700); return; }
+    const p = permQueue.shift();
+    permPending = p;
+    const what = p.kinds.map((k) => PERM_NAMES[k].toLowerCase()).join(' and ');
+    const answer = (a) => () => { if (permPending === p) { permPending = null; deck.browser.answerPermission(p.id, a); setTimeout(nextPermission, 300); } };
+    openMenu(`Let ${hostOf(p.origin)} use your ${what}?`, [
+      { label: 'Allow', run: answer('allow') },
+      { label: 'Allow this time only', run: answer('once') },
+      { label: 'Block', danger: true, run: answer('block') },
+    ]);
+    permPending.dismiss = answer('dismiss');
+  }
+  deck.browser.onPermission((p) => { permQueue.push(p); window.Sound.play('select'); nextPermission(); });
   function saveSite() {
     const tab = state.browser.tabs.find((t) => t.id === state.browser.active);
     if (!tab || !/^https?:\/\//i.test(tab.url || '')) { toast('Open a website first, then save it'); return; }
@@ -543,6 +614,7 @@
     const id = state.overlay;
     if (!id) return;
     if (updateLocked && !force) return;
+    if (permPending && id === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
     const el = $('#' + id);
     el.classList.remove('open');
     setTimeout(() => { if (state.overlay !== id) el.hidden = true; }, 200);
@@ -626,6 +698,7 @@
     volTimer = setTimeout(() => deck.quick.volume(quick.volume), 60);
   }
   // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
+  deck.quick.onOpenLauncher(() => openQuick());
   deck.quick.onGoto((view) => { if (state.overlay) closeOverlay({ silent: true }); showView(view); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) quick.volume = a.volume;
@@ -874,6 +947,8 @@
   function browserMenu() {
     const z = Math.round((state.browser.zoom || 1) * 100);
     openMenu('Browser', [
+      { label: 'Bookmarks  ›', run: () => later(bookmarksMenu) },
+      { label: 'Browser settings: microphone, camera, ads, data  ›', run: () => later(browserSettingsMenu) },
       { label: 'Save this site to Home', run: () => saveSite() },
       { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
       { label: 'New tab', run: () => { deck.browser.cmd('newTab'); editAddressSoon(); } },
@@ -951,6 +1026,7 @@
       { label: 'Run first-time setup again', desc: 'Style, stores and startup options in five quick steps', value: '›', run: () => openSetup() },
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
+      { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button shows a small menu over the game. If it doesn\'t appear in a game, switch this', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
       ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
@@ -1309,7 +1385,7 @@
       case 'bnewtab': deck.browser.cmd('newTab'); backToPage(); editAddressSoon(); break;
       case 'bpage': backToPage(); break;
       case 'bsave': saveSite(); break;
-      case 'bbookmarks': bookmarksMenu(); break;
+      case 'bbookmarks': browserMenu(); break;
     }
   }
 
