@@ -1,8 +1,10 @@
-// Cover art for games whose launcher doesn't give us any (Battle.net, Epic).
+// Cover art and backgrounds for games whose launcher doesn't give us any (Epic, GOG, EA, Ubisoft, Xbox, Battle.net).
 // Order of sources:
 //   1. Steam's artwork for Battle.net games that are also sold on Steam (proper portrait covers and backgrounds).
-//   2. The game's Wikipedia article image, which is its box art (no account or API key needed).
-//   3. The game's own program icon, shown on the generated card, so a card is never blank.
+//   2. Steam's store search by name: most PC games are also on Steam, which has a portrait cover and a wide
+//      background for each. Only an exact name match counts, and the cover must really exist.
+//   3. The game's Wikipedia article image, which is its box art (no account or API key needed).
+//   4. The game's own program icon, shown on the generated card, so a card is never blank.
 // Results (including misses) are cached in <userData>/art-cache.json so lookups happen once, not on every scan.
 const fs = require('fs');
 const path = require('path');
@@ -31,6 +33,7 @@ const steamArt = (id) => ({
   hero: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
 });
 const RETRY_MISSES_AFTER = 7 * 24 * 3600 * 1000;
+const CACHE_VERSION = 2; // 2: Steam store search added, so older entries are looked up once more
 
 let cache = null;
 let cacheFile = null;
@@ -53,6 +56,19 @@ async function wikiImage(title) {
   return img ? { cover: img, hero: img } : null;
 }
 
+const norm = (s) => String(s || '').toLowerCase().replace(/[®™©]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+async function steamSearch(name) {
+  const res = await net.fetch(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(name.replace(/[®™©]/g, ''))}&l=english&cc=US`);
+  if (!res.ok) return null;
+  const d = await res.json();
+  const want = norm(name);
+  const hit = (d.items || []).find((it) => norm(it.name) === want);
+  if (!hit) return null;
+  const art = steamArt(hit.id);
+  const head = await net.fetch(art.cover, { method: 'HEAD' });
+  return head.ok ? art : null;
+}
+
 async function iconOf(file) {
   if (!file || !fs.existsSync(file)) return null;
   try { return (await app.getFileIcon(file, { size: 'large' })).toDataURL(); } catch { return null; }
@@ -62,6 +78,7 @@ async function resolve(g) {
   const key = g.artKey || '';
   if (STEAM[key]) return steamArt(STEAM[key]);
   if (g.source === 'Custom') return null; // your own programs and emulators: just their icon (a name like "Dolphin" would find the animal)
+  try { const s = await steamSearch(g.name); if (s) return s; } catch { /* offline or blocked: try Wikipedia */ }
   const title = WIKI[key] || g.name.replace(/[®™]/g, '').trim().replace(/\s+/g, '_');
   try { return await wikiImage(title); } catch { return null; }
 }
@@ -73,13 +90,13 @@ function apply(games, userData, onFound) {
     if (g.cover || g.source === 'Steam' || g.source === 'Demo') continue; // every store without its own art
     const c = cache[g.id];
     if (c && (c.cover || c.icon)) { Object.assign(g, { cover: c.cover || null, hero: c.hero || null, icon: c.icon || null }); }
-    const stale = !c || (!c.cover && Date.now() - (c.at || 0) > RETRY_MISSES_AFTER);
+    const stale = !c || c.v !== CACHE_VERSION || (!c.cover && Date.now() - (c.at || 0) > RETRY_MISSES_AFTER);
     if (!stale || pending.has(g.id)) continue;
     pending.add(g.id);
     (async () => {
       const found = (await resolve(g)) || {};
       const icon = found.cover ? null : await iconOf(g.iconPath);
-      cache[g.id] = { cover: found.cover || null, hero: found.hero || null, icon, at: Date.now() };
+      cache[g.id] = { cover: found.cover || null, hero: found.hero || null, icon, at: Date.now(), v: CACHE_VERSION };
       saveCache();
       pending.delete(g.id);
       if (found.cover || icon) onFound({ id: g.id, cover: found.cover || null, hero: found.hero || null, icon });

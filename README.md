@@ -13,10 +13,17 @@ and Steam Big Picture, with a web browser built in so you never have to leave fu
 
 ### Styles
 
-Nine looks to pick from in Settings > Style: Midnight, Monochrome, Daylight, Sunset, Forest, Ocean, Synthwave,
-Crimson and Terminal.
+Thirteen looks in Settings > Style, each with its own colours, shapes, type and (optional) animated background:
+Midnight, Glass, Monochrome, Paper, Daylight, Sunset, Forest, Ocean, Synthwave, Neon Arcade, Crimson, Retro CRT
+and Terminal.
 
-![All nine styles](docs/screenshots/styles.jpg)
+![All thirteen styles](docs/screenshots/styles.jpg)
+
+### First-run setup
+
+A new install starts with five quick steps: controller check, style, which game stores to show, and startup options.
+
+![First-run setup](docs/screenshots/first-run-setup.jpg)
 
 *Screenshots use the built-in demo library (placeholder covers). Your own games show their real cover art.*
 
@@ -124,6 +131,16 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.3.0
+
+- Styles got real personality: each has its own shapes, type and animated background (Synthwave's neon grid and sun, Ocean's waves, Sunset's horizon glow, Crimson's embers, Terminal's blinking cursor...). Four new ones: Glass, Paper, Neon Arcade and Retro CRT (scanlines and flicker). Settings > Animated backgrounds turns the motion off.
+- First-run setup for new installs: controller check, style, which stores to show, startup options. Settings > Run first-time setup again.
+- Settings > Show games from: hide stores you don't use.
+- Update pop-up just says "New version available" and waits until Home is showing after the intro. CouchDeck also rechecks every 6 hours while it's open.
+- Cover art and backgrounds for Epic, GOG, EA, Ubisoft and Xbox games now come from Steam's store when the game is sold there (Wikipedia as backup).
+- Library sort now cycles A-Z, Recent and Most played (View button).
+- Browser: a Bookmarks button (☰) on the toolbar lists your Home web tiles and can bookmark the current page.
 
 ## What's new in 0.2.11
 

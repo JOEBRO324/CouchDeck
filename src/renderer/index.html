@@ -11,7 +11,7 @@
 <body>
   <div id="intro"></div>
   <!-- Backdrop: two layers so game art can crossfade -->
-  <div id="backdrop"><div class="bg-layer"></div><div class="bg-layer"></div><div class="bg-shade"></div></div>
+  <div id="backdrop"><div class="bg-layer"></div><div class="bg-layer"></div><div class="bg-shade"></div><div id="ambient"><i></i><i></i><i></i></div></div>
 
   <header id="topbar">
     <div class="brand"><span class="brand-mark"></span>CouchDeck</div>
@@ -70,6 +70,7 @@
             <span class="lock"></span><span id="address-text"></span><span class="hint-glyph small" data-glyph="y"></span>
           </div>
           <button class="icon-btn focusable save-btn" data-action="bsave" title="Save this site to Home">&#x2606;</button>
+          <button class="icon-btn focusable" data-action="bbookmarks" title="Bookmarks (your Home web tiles)">&#x2630;</button>
           <button class="icon-btn focusable" data-action="bnewtab" title="New tab">+</button>
           <button class="icon-btn focusable" data-action="bpage" title="Back to page">&#x2193;</button>
         </div>
@@ -125,6 +126,15 @@
   </div>
 
   <!-- Generic menu (browser menu, confirmations) -->
+  <!-- First-run setup (brand-new installs only) -->
+  <div class="overlay" id="setup" hidden>
+    <div class="setup-panel">
+      <div class="setup-dots" id="setup-dots"></div>
+      <h2 id="setup-title"></h2>
+      <p id="setup-sub"></p>
+      <div class="setup-items" id="setup-items" data-row="setup"></div>
+    </div>
+  </div>
   <div class="overlay" id="menu" hidden><div class="menu-panel"><div class="menu-title" id="menu-title"></div><div id="menu-items"></div></div></div>
 
   <!-- On-screen keyboard -->

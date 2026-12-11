@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS = {
   searchEngine: 'google',
   performanceMode: false,
   theme: 'midnight',
+  animatedBackground: true,
+  hiddenSources: [],
   sounds: true,
   showDemoGames: true,
   adBlock: true, // ads, trackers and ad pop-ups in the built-in browser
@@ -53,7 +55,11 @@ const DEFAULT_SETTINGS = {
 let settings = { ...DEFAULT_SETTINGS };
 const settingsPath = () => path.join(USER_DATA(), 'settings.json');
 function loadSettings() {
-  try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) }; } catch { /* first run */ }
+  let existed = false;
+  try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) }; existed = true; } catch { /* first run */ }
+  // First-run setup: only for a brand-new install; people updating from an older version skip it.
+  if (settings.setupDone === undefined) settings.setupDone = existed;
+  if (DEV && process.env.COUCHDECK_SETUP) settings.setupDone = false; // test hook
   // DRM video sites can't play in stock Electron (no Widevine), so drop tiles saved by older versions.
   const DRM = /^https?:\/\/(www\.)?(netflix|disneyplus|primevideo|max|hulu)\.com/i;
   if (Array.isArray(settings.webShortcuts)) settings.webShortcuts = settings.webShortcuts.filter((w) => !DRM.test(w.url || ''));
@@ -387,8 +393,15 @@ ipcMain.handle('app:init', () => {
   settings.startWithWindows = readStartup(); // reflect changes made in Task Manager too
   return { settings, platform: process.platform, version: app.getVersion() };
 });
+let sourceCounts = {};
+ipcMain.handle('lib:sources', () => ({ ...sourceCounts }));
 ipcMain.handle('lib:scan', async () => {
   games = await library.scanAll(USER_DATA(), { includeDemo: settings.showDemoGames });
+  // Stores turned off in Settings > "Show games from" (or in first-run setup) are left out everywhere.
+  sourceCounts = {};
+  for (const g of games) sourceCounts[g.source] = (sourceCounts[g.source] || 0) + 1;
+  const hidden = new Set(settings.hiddenSources || []);
+  games = games.filter((g) => !hidden.has(g.source));
   for (const g of games) {
     if (settings.recent[g.id]) g.lastPlayed = Math.max(g.lastPlayed || 0, settings.recent[g.id]);
     g.playtime = Math.max(g.storePlaytime || 0, (settings.playtime || {})[g.id] || 0); // seconds
@@ -902,7 +915,14 @@ app.whenReady().then(() => {
   createWindow();
   startHelper();
   // Look for a newer build a little after start, when nothing else is loading.
-  setTimeout(async () => { try { const u = await updater.check(settings.updateFolder); if (u) { pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ } }, 15000);
+  // ...and again every 6 hours while CouchDeck stays open (one small request; nothing while a game runs).
+  let announced = null;
+  const autoCheck = async () => {
+    if (gameSession) return;
+    try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
+  };
+  setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
+  setInterval(autoCheck, 6 * 3600 * 1000);
   if (FAKEPAD) setupFakePad();
 });
 

@@ -43,6 +43,7 @@
     if (state.overlay === 'details') return setHints([['a', 'Select'], ['b', 'Back']]);
     if (state.overlay === 'search') return setHints([['a', 'Open'], ['y', 'Edit search'], ['b', 'Close']]);
     if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', 'Close']]);
+    if (state.overlay === 'setup') return setHints(setup.step ? [['a', 'Select'], ['b', 'Back']] : [['a', 'Select']]);
     if (state.overlay === 'quick') return setHints([['a', 'Select'], ['dpad', 'Volume'], ['b', 'Close']]);
     switch (state.view) {
       case 'home': {
@@ -51,7 +52,7 @@
         if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
         return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
       }
-      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', state.libSort === 'name' ? 'Sort: A–Z' : 'Sort: Recent'], ['rb', 'Switch section']]);
+      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['rb', 'Switch section']]);
       case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['rb', 'Switch section']]);
       case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
       case 'browser':
@@ -75,6 +76,7 @@
     const prev = currentFocus();
     if (prev && prev !== el) prev.classList.remove('focused');
     el.classList.add('focused');
+    if (el.__onFocus) el.__onFocus();
     window.Input.remember(el);
     if (state.overlay) state.overlayFocus = el; else state.focus[state.view] = el;
     if (!silent && prev !== el) window.Sound.play('move');
@@ -416,6 +418,14 @@
     return name.charAt(0).toUpperCase() + name.slice(1);
   }
   // Browser: add the page in front as a tile on Home's web row.
+  // Bookmarks are the Home web tiles; this lists them from the browser so you don't have to go back to Home.
+  function bookmarksMenu() {
+    const list = shortcuts();
+    const items = list.map((w) => ({ label: `${w.name}  ·  ${w.url.replace(/^https?:\/\/(www\.)?/i, '').slice(0, 50)}`, run: () => { deck.browser.open(w.url, false); backToPage(); } }));
+    items.push({ label: '☆  Bookmark this page (adds a Home tile)', run: () => saveSite() });
+    deck.browser.show(false);
+    openMenu(list.length ? 'Bookmarks' : 'No bookmarks yet', items);
+  }
   function saveSite() {
     const tab = state.browser.tabs.find((t) => t.id === state.browser.active);
     if (!tab || !/^https?:\/\//i.test(tab.url || '')) { toast('Open a website first, then save it'); return; }
@@ -457,7 +467,7 @@
     });
     const list = state.games
       .filter((g) => state.libFilter === 'All' || g.source === state.libFilter)
-      .sort((a, b) => (state.libSort === 'name' ? a.name.localeCompare(b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
+      .sort((a, b) => (state.libSort === 'name' ? a.name.localeCompare(b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || a.name.localeCompare(b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
@@ -900,6 +910,7 @@
       { label: 'Web search engine', value: ENGINES[s.searchEngine] || 'Google', run: () => cycleSetting('searchEngine', Object.keys(ENGINES)) },
       { label: 'Interface sounds', value: s.sounds ? 'On' : 'Off', run: () => toggleSetting('sounds') },
       { label: 'Style', desc: 'Change the whole look: colours, light or dark, monochrome and more', value: (THEMES.find((t) => t.id === (s.theme || 'midnight')) || THEMES[0]).name, run: () => chooseTheme() },
+      { label: 'Animated backgrounds', desc: 'Slow moving colour behind the menus (each style has its own)', value: s.animatedBackground !== false ? 'On' : 'Off', run: () => saveSetting({ animatedBackground: s.animatedBackground === false }) },
       { label: 'Performance mode', desc: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle', value: s.performanceMode ? 'On' : 'Off', run: () => toggleSetting('performanceMode') },
       { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
@@ -917,6 +928,8 @@
         const lines = await deck.helperLog();
         openMenu('Controller helper', (lines.length ? lines : ['No helper log. It only runs in the Windows app.']).slice(-60).map((l) => ({ label: l, run: () => {} })));
       } },
+      { label: 'Show games from', desc: 'Hide stores you don\'t use (Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net)', value: '›', run: () => storesMenu() },
+      { label: 'Run first-time setup again', desc: 'Style, stores and startup options in five quick steps', value: '›', run: () => openSetup() },
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
     ];
@@ -951,19 +964,40 @@
   function applySettings() {
     window.Sound.enabled = !!state.settings.sounds;
     document.body.classList.toggle('perf', !!state.settings.performanceMode);
+    document.body.classList.toggle('still', state.settings.animatedBackground === false);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
   }
   const THEMES = [
-    { id: 'midnight', name: 'Midnight', desc: 'Blue and violet on dark (default)' },
-    { id: 'mono', name: 'Monochrome', desc: 'Black, white and greys only' },
-    { id: 'daylight', name: 'Daylight', desc: 'Light, for bright rooms' },
-    { id: 'sunset', name: 'Sunset', desc: 'Coral and pink over plum' },
-    { id: 'forest', name: 'Forest', desc: 'Moss and lime over pine black' },
-    { id: 'ocean', name: 'Ocean', desc: 'Teal and blue over navy' },
-    { id: 'synthwave', name: 'Synthwave', desc: 'Neon pink and cyan' },
-    { id: 'crimson', name: 'Crimson', desc: 'Red and amber on black' },
+    { id: 'midnight', name: 'Midnight', desc: 'Blue and violet glow on dark (default)' },
+    { id: 'glass', name: 'Glass', desc: 'Frosted panels floating over bright colour' },
+    { id: 'mono', name: 'Monochrome', desc: 'Black, white and greys, sharp and minimal' },
+    { id: 'paper', name: 'Paper', desc: 'Warm paper and ink, flat and calm' },
+    { id: 'daylight', name: 'Daylight', desc: 'Light and airy, for bright rooms' },
+    { id: 'sunset', name: 'Sunset', desc: 'Coral and pink with a glowing horizon' },
+    { id: 'forest', name: 'Forest', desc: 'Moss and lime, leaf-shaped corners' },
+    { id: 'ocean', name: 'Ocean', desc: 'Teal and blue with rolling waves' },
+    { id: 'synthwave', name: 'Synthwave', desc: 'Neon grid and a striped sun' },
+    { id: 'arcade', name: 'Neon Arcade', desc: 'Everything glows, pulsing highlights' },
+    { id: 'crimson', name: 'Crimson', desc: 'Red and amber, cut corners, embers' },
+    { id: 'crt', name: 'Retro CRT', desc: 'Amber screen with scanlines and flicker' },
     { id: 'terminal', name: 'Terminal', desc: 'Green phosphor, monospace' },
   ];
+  async function storesMenu() {
+    const counts = await deck.sources();
+    const hidden = new Set(state.settings.hiddenSources || []);
+    const srcs = [...new Set([...Object.keys(counts), ...hidden])];
+    if (!srcs.length) { toast('No games found yet'); return; }
+    openMenu('Show games from', srcs.map((src) => ({
+      label: `${hidden.has(src) ? '      ' : '✓  '}${SOURCE_NAMES[src] || src}${counts[src] ? `  ·  ${counts[src]}` : ''}`,
+      run: async () => {
+        const h = new Set(state.settings.hiddenSources || []);
+        if (h.has(src)) h.delete(src); else h.add(src);
+        await saveSetting({ hiddenSources: [...h] });
+        await rescan();
+        storesMenu();
+      },
+    })));
+  }
   function chooseTheme() {
     const cur = state.settings.theme || 'midnight';
     openMenu('Style', THEMES.map((t) => ({
@@ -1006,16 +1040,118 @@
     if (!label) { if (manual) toast(`You're on the newest version${state.version ? ` (${state.version})` : ''}`, 3500); return; }
     offerUpdate(label);
   }
+  // ---------- first-run setup ----------
+  // Five short steps on a brand-new install: welcome + controller check, style, which stores to show,
+  // startup options, done. Everything here can be changed later in Settings ("Run first-time setup again").
+  const setup = { step: 0, counts: {} };
+  const SOURCE_NAMES = { Steam: 'Steam', Epic: 'Epic Games', GOG: 'GOG Galaxy', Xbox: 'Xbox / Microsoft Store', EA: 'EA app', Ubisoft: 'Ubisoft Connect', 'Battle.net': 'Battle.net', Custom: 'Your own games and emulators', Demo: 'Demo games' };
+  async function openSetup() {
+    setup.step = 0;
+    setup.counts = await deck.sources();
+    renderSetup();
+    openOverlay('setup', $('#setup-items .focusable'));
+  }
+  function setupRow(label, value, run, opts = {}) {
+    const r = document.createElement('div');
+    r.className = 'setting focusable' + (opts.primary ? ' primary' : '');
+    r.innerHTML = '<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>';
+    r.querySelector('.s-label').textContent = label;
+    r.querySelector('.s-desc').textContent = opts.desc || '';
+    r.querySelector('.s-value').textContent = value || '';
+    r.__run = run;
+    if (opts.onFocus) r.__onFocus = opts.onFocus;
+    r.addEventListener('click', () => { setFocus(r); activate(r); });
+    $('#setup-items').appendChild(r);
+    return r;
+  }
+  function setupGo(step) { setup.step = step; renderSetup(); setFocus($('#setup-items .primary') || $('#setup-items .focusable'), { silent: true }); updateHints(); window.Sound.play('select'); }
+  function setupBack() {
+    if (!setup.step) return;
+    applySettings(); // undo a style preview
+    setupGo(setup.step - 1);
+  }
+  async function finishSetup() {
+    await saveSetting({ setupDone: true });
+    closeOverlay({ silent: true });
+    rescan();
+    toast('All set. Press the Xbox button any time for the quick menu.', 4500);
+  }
+  function renderSetup() {
+    const s = state.settings;
+    const box = $('#setup-items');
+    box.innerHTML = '';
+    box.classList.toggle('grid2', setup.step === 1); // 13 styles fit as two columns
+    const dots = $('#setup-dots');
+    dots.innerHTML = '';
+    for (let i = 0; i < 5; i++) { const d = document.createElement('i'); if (i <= setup.step) d.className = 'on'; dots.appendChild(d); }
+    const title = (t, sub) => { $('#setup-title').textContent = t; $('#setup-sub').textContent = sub; };
+    const onOff = (v) => (v ? 'On' : 'Off');
+    if (setup.step === 0) {
+      title('Welcome to CouchDeck', 'A couple of quick choices and you\'re in. Everything here can be changed later in Settings.');
+      const t = window.Input.padType;
+      setupRow('Controller', t === 'xbox' ? 'Xbox controller found' : t === 'playstation' ? 'PlayStation controller found' : t ? 'Controller found' : 'Press any button on it', null,
+        { desc: t ? 'You\'re good to go. LB / RB switch sections, A selects, B goes back.' : 'No controller seen yet. Plug one in or turn it on, or use the keyboard and mouse.' });
+      setupRow('Get started', '›', () => setupGo(1), { primary: true });
+      setupRow('Skip setup', '', () => finishSetup(), { desc: 'Keep the defaults' });
+    } else if (setup.step === 1) {
+      title('Pick a style', 'Move through the list to preview each one. Press A to choose.');
+      const cur = s.theme || 'midnight';
+      for (const th of THEMES) {
+        setupRow(th.name, th.id === cur ? '✓' : '', async () => { await saveSetting({ theme: th.id }); setupGo(2); },
+          { desc: th.desc, onFocus: () => { document.documentElement.dataset.theme = th.id; }, primary: th.id === cur });
+      }
+    } else if (setup.step === 2) {
+      const hidden = new Set(s.hiddenSources || []);
+      const found = Object.keys(setup.counts).filter((k) => k !== 'Demo');
+      title(found.length ? 'Games found on this PC' : 'No games found yet', found.length
+        ? 'Choose which stores show up in CouchDeck. Press A to show or hide one.'
+        : 'Install games with Steam, Epic, GOG, Xbox, EA, Ubisoft or Battle.net and they appear on their own. You can also add any game or emulator in Settings.');
+      for (const src of found) {
+        setupRow(SOURCE_NAMES[src] || src, hidden.has(src) ? 'Hidden' : `${setup.counts[src]} game${setup.counts[src] === 1 ? '' : 's'}`, async () => {
+          const h = new Set(state.settings.hiddenSources || []);
+          if (h.has(src)) h.delete(src); else h.add(src);
+          await saveSetting({ hiddenSources: [...h] });
+          const key = src; renderSetup(); setFocus([...$$('#setup-items .setting')].find((x) => x.querySelector('.s-label').textContent === (SOURCE_NAMES[key] || key)), { silent: true });
+        });
+      }
+      setupRow('Continue', '›', () => setupGo(3), { primary: true });
+    } else if (setup.step === 3) {
+      title('When CouchDeck starts', 'Pick what happens when the PC turns on.');
+      const toggle = (key, label, desc) => setupRow(label, onOff(key === 'introAnimation' ? s[key] !== false : s[key]), async () => {
+        const cur = key === 'introAnimation' ? s[key] !== false : !!s[key];
+        await saveSetting({ [key]: !cur });
+        renderSetup(); setFocus([...$$('#setup-items .setting')].find((x) => x.querySelector('.s-label').textContent === label), { silent: true });
+      }, { desc });
+      toggle('startWithWindows', 'Start CouchDeck when the PC turns on', 'Opens fullscreen after you sign in to Windows');
+      toggle('introAnimation', 'Startup animation', 'The short couch intro (any button skips it)');
+      toggle('animatedBackground', 'Animated backgrounds', 'Slow moving colour behind the menus. Turn off on very slow PCs');
+      toggle('sounds', 'Interface sounds', 'Soft clicks when you move around');
+      setupRow('Continue', '›', () => setupGo(4), { primary: true });
+    } else {
+      title('You\'re all set', 'Press the Xbox button any time, even in a game, for the quick menu: volume, sound output and battery. Settings has everything else.');
+      setupRow('Start using CouchDeck', '›', () => finishSetup(), { primary: true });
+    }
+  }
+  window.Input.onPadType(() => { if (state.overlay === 'setup' && setup.step === 0) { renderSetup(); setFocus($('#setup-items .primary'), { silent: true }); } });
+
   function offerUpdate(label) {
-    openMenu(`CouchDeck ${label} is ready to install`, [
-      { label: 'Install now (CouchDeck restarts)', run: async () => {
+    openMenu('New version available', [
+      { label: `Install ${label} now (CouchDeck restarts)`, run: async () => {
         toast(`Getting CouchDeck ${label} ready…`, 3000);
         try { await deck.update.install(); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 5000); }
       } },
       { label: 'Later', run: () => {} },
     ]);
   }
-  deck.update.onAvailable((label) => { if (!state.overlay && !window.OSK.isOpen) offerUpdate(label); else toast(`CouchDeck ${label} is ready: Settings > Check for updates`, 5000); });
+  // Shown on the Home screen once the intro (and first-run setup) are out of the way; never on top of other things.
+  let updateWaiting = null;
+  function showWaitingUpdate() {
+    if (!updateWaiting) return;
+    if ((window.Intro && window.Intro.active) || state.overlay || window.OSK.isOpen || state.view === 'browser') { setTimeout(showWaitingUpdate, 700); return; }
+    const label = updateWaiting; updateWaiting = null;
+    setTimeout(() => { if (!state.overlay && !window.OSK.isOpen) offerUpdate(label); else { updateWaiting = label; showWaitingUpdate(); } }, 600);
+  }
+  deck.update.onAvailable((label) => { updateWaiting = label; showWaitingUpdate(); });
   async function rescan(announce) {
     state.games = await deck.scan();
     renderHome();
@@ -1105,6 +1241,7 @@
       case 'bnewtab': deck.browser.cmd('newTab'); backToPage(); editAddressSoon(); break;
       case 'bpage': backToPage(); break;
       case 'bsave': saveSite(); break;
+      case 'bbookmarks': bookmarksMenu(); break;
     }
   }
 
@@ -1135,6 +1272,7 @@
     if (state.overlay) {
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
       if (n === 'a') return activate(state.overlayFocus);
+      if (n === 'b' && state.overlay === 'setup') return setupBack();
       if (n === 'b') return closeOverlay();
       if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
       if (n === 'x' && state.overlay === 'details') { const g = state.detailsGame; closeOverlay({ silent: true }); return launchGame(g); }
@@ -1165,7 +1303,7 @@
       case 'rb': return cycleView(1);
       case 'b': if (state.view !== 'home') showView('home'); return;
       case 'select':
-        if (state.view === 'library') { state.libSort = state.libSort === 'name' ? 'recent' : 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
+        if (state.view === 'library') { state.libSort = { name: 'recent', recent: 'played', played: 'name' }[state.libSort] || 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
         return;
       case 'start': return openMenu('CouchDeck', [
         { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
@@ -1299,6 +1437,7 @@
     applySettings();
     state.games = await deck.scan();
     renderHome();
+    if (!state.settings.setupDone) { const waitIntro = () => ((window.Intro && window.Intro.active) ? setTimeout(waitIntro, 300) : openSetup()); waitIntro(); }
     renderLibrary();
     renderSettings();
     showView('home', { silent: true });
