@@ -103,12 +103,27 @@ public static class CDWin {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  public static bool Minimized = false;
   public static long Foreground() { return GetForegroundWindow().ToInt64(); }
-  public static bool Focus(long handle) {
+  // force: if the window in front (a fullscreen game) still covers us, step it aside like Alt+Tab does.
+  public static bool Focus(long handle, bool force) {
     IntPtr w = new IntPtr(handle);
     if (handle == 0 || !IsWindow(w)) return false;
+    if (IsIconic(w)) ShowWindow(w, 9);
     IntPtr fg = GetForegroundWindow();
     if (fg == w) return true;
+    bool ok = Take(w, fg);
+    System.Threading.Thread.Sleep(150);
+    if (force && GetForegroundWindow() != w) {
+      IntPtr still = GetForegroundWindow();
+      uint p1; GetWindowThreadProcessId(still, out p1); uint p2; GetWindowThreadProcessId(w, out p2);
+      if (still != IntPtr.Zero && p1 != p2) { ShowWindow(still, 6); Minimized = true; System.Threading.Thread.Sleep(200); ok = Take(w, GetForegroundWindow()); }
+    }
+    return ok || GetForegroundWindow() == w;
+  }
+  static bool Take(IntPtr w, IntPtr fg) {
     uint pid; uint ft = GetWindowThreadProcessId(fg, out pid); uint me = GetCurrentThreadId();
     keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
     bool attached = ft != 0 && ft != me && AttachThreadInput(me, ft, true);
@@ -180,7 +195,7 @@ while ($true) {
         'output' { [CDAudio]::SetOutput([string]$cmd.value); Say @{ type = 'audio'; volume = [CDAudio]::GetVolume(); mute = [CDAudio]::GetMute(); outputs = @([CDAudio]::Outputs()) } }
         'battery' { $lastBattery = $null; $tick = 0 }
         'stream' { $stream = [bool]$cmd.value }
-        'focus'  { $before = [CDWin]::Foreground(); $ok = [CDWin]::Focus([long]$cmd.value); Say @{ type = 'focused'; ok = $ok; previous = "$before" } }
+        'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
       }
     } catch { Say @{ type = 'error'; message = "$_" } }
   }

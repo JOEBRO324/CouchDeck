@@ -6,6 +6,7 @@ const { exec, execFile } = require('child_process');
 const library = require('./library');
 const winhelper = require('./winhelper');
 const discord = require('./discord');
+const steamstream = require('./steamstream');
 const uninstaller = require('./uninstall');
 const updater = require('./updater');
 const adblock = require('./adblock');
@@ -140,6 +141,7 @@ function tabState() {
     zoom: activeTab ? activeTab.view.webContents.getZoomFactor() : 1,
     fullscreen: htmlFullscreen,
     ctlMode: (activeTab && activeTab.ctlMode) || 'cursor',
+    discord: !!(activeTab && activeTab === discordTab),
   };
 }
 let stateTimer = null;
@@ -148,8 +150,12 @@ function pushTabState() {
   stateTimer = setTimeout(() => win && !win.isDestroyed() && win.webContents.send('browser:state', tabState()), 30);
 }
 
-function createTab(url) {
-  if (tabs.length >= MAX_TABS) closeTab(tabs[0].id);
+// Discord gets its own tab, kept out of the tab strip and the tab limit, shown in the Discord section.
+let discordTab = null;
+let tabBeforeDiscord = null;
+const DISCORD_URL = (DEV && process.env.COUCHDECK_DISCORD_URL) || 'https://discord.com/app'; // test hook
+function createTab(url, { pinned = false } = {}) {
+  if (!pinned && tabs.length >= MAX_TABS) closeTab(tabs[0].id);
   const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, '..', 'browser', 'tab-preload.js'),
@@ -158,11 +164,12 @@ function createTab(url) {
       nodeIntegration: false,
       partition: 'persist:web',
       backgroundThrottling: true,
+      spellcheck: !pinned,
       additionalArguments: [...(FAKEPAD ? ['--couchdeck-fakepad'] : []), ...(settings.adBlock ? ['--couchdeck-adblock'] : []), ...(DEV && process.env.COUCHDECK_YT_TEST ? ['--couchdeck-yt-test'] : [])],
     },
   });
   view.setBackgroundColor('#ffffff');
-  const tab = { id: nextTabId++, view };
+  const tab = { id: pinned ? 'discord' : nextTabId++, view, pinned };
   const wc = view.webContents;
   // A desktop Chrome user agent so sites don't serve "unsupported browser" pages.
   wc.setUserAgent(wc.getUserAgent().replace(/ (CouchDeck|Electron)\/[\d.]+/g, ''));
@@ -192,17 +199,47 @@ function createTab(url) {
       wc.reload();
     } else {
       sendUi('toast', 'That page keeps crashing, so it was closed.');
+      if (tab.pinned) { closeDiscord(); sendUi('browser:empty'); pushTabState(); return; }
       closeTab(tab.id);
       if (!tabs.length) sendUi('browser:empty');
     }
     pushTabState();
   });
   wc.on('unresponsive', () => sendUi('toast', 'This page is not responding. Press Start for the browser menu.'));
-  tabs.push(tab);
+  if (pinned) { discordTab = tab; lightenDiscord(tab); } else tabs.push(tab);
   wc.loadURL(toUrl(url));
   activate(tab.id);
   return tab;
 }
+
+// ---------- Discord section ----------
+// Discord's web app is heavy; these keep it lighter: animations off (reduced motion), no spellchecker and the
+// browser's background throttling when it's out of sight. It is never unloaded (voice must work during games).
+function lightenDiscord(tab) {
+  const wc = tab.view.webContents;
+  try {
+    wc.debugger.attach('1.3');
+    wc.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }).catch(() => {});
+  } catch { /* already attached */ }
+}
+function closeDiscord() {
+  if (!discordTab) return;
+  const t = discordTab;
+  discordTab = null;
+  if (activeTab === t) activeTab = null;
+  if (win) win.contentView.removeChildView(t.view);
+  try { t.view.webContents.close(); } catch { /* gone */ }
+}
+function openDiscord() {
+  if (activeTab && activeTab !== discordTab) tabBeforeDiscord = activeTab;
+  if (discordTab) activate('discord'); else createTab(DISCORD_URL, { pinned: true });
+}
+function leaveDiscord() {
+  if (activeTab !== discordTab) return;
+  const back = tabs.includes(tabBeforeDiscord) ? tabBeforeDiscord : tabs[tabs.length - 1];
+  if (back) activate(back.id); else createTab(settings.homePage);
+}
+
 
 // Mini player: a video playing in a tab you leave (another tab, or another launcher section) pops out into a
 // small always-on-top picture-in-picture window, and pops back in when you return to that tab.
@@ -223,7 +260,7 @@ function popIn(tab) {
   tab.view.webContents.executeJavaScript(POP_IN, true).catch(() => {});
 }
 function activate(id) {
-  const tab = tabs.find((t) => t.id === id);
+  const tab = id === 'discord' ? discordTab : tabs.find((t) => t.id === id);
   if (!tab || !win) return;
   if (activeTab && activeTab !== tab) {
     win.contentView.removeChildView(activeTab.view);
@@ -249,7 +286,7 @@ function closeTab(id) {
 }
 
 function openInTab(url, newTab) {
-  if (newTab || !activeTab) createTab(url);
+  if (newTab || !activeTab || activeTab === discordTab) createTab(url); // links never replace Discord
   else activeTab.view.webContents.loadURL(toUrl(url));
 }
 
@@ -388,7 +425,7 @@ function sendUi(ch, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(ch, payload);
   if ((ch === 'quick:audio' || ch === 'quick:battery') && quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(ch, payload);
 }
-function tabFromSender(sender) { return tabs.find((t) => t.view.webContents === sender); }
+function tabFromSender(sender) { return tabs.find((t) => t.view.webContents === sender) || (discordTab && discordTab.view.webContents === sender ? discordTab : undefined); }
 
 // "Start with Windows": registers CouchDeck in the user's Windows startup list (the same list Task Manager's
 // Startup tab shows). Only for the installed/unzipped app, never when running from source.
@@ -406,8 +443,12 @@ ipcMain.handle('app:init', () => {
 });
 let sourceCounts = {};
 ipcMain.handle('lib:sources', () => ({ ...sourceCounts }));
-ipcMain.handle('lib:scan', async () => {
+ipcMain.handle('lib:scan', async (_e, opts = {}) => {
   games = await library.scanAll(USER_DATA(), { includeDemo: settings.showDemoGames });
+  // Owned Steam games that aren't installed here: "Stream" from another PC with Steam Remote Play.
+  if (settings.steamStream !== false && !games.some((g) => g.source === 'Demo')) {
+    try { games.push(...await steamstream.streamableGames(USER_DATA(), games.map((g) => g.id), { force: !!opts.forceStream })); } catch { /* offline */ }
+  }
   // Stores turned off in Settings > "Show games from" (or in first-run setup) are left out everywhere.
   sourceCounts = {};
   for (const g of games) sourceCounts[g.source] = (sourceCounts[g.source] || 0) + 1;
@@ -540,6 +581,7 @@ function enterGameMode() {
   for (const t of tabs) popIn(t); // no mini player on top of the game
   if (win && !win.isDestroyed()) win.webContents.send('game:state', { running: true, lite });
   if (!lite) return;
+  if (discordTab && win) { win.contentView.removeChildView(discordTab.view); if (activeTab === discordTab) activeTab = null; }
   if (tabs.length) {
     suspendedTabs = { list: tabs.map((t) => ({ url: t.view.webContents.getURL(), ctlMode: t.ctlMode })), active: tabs.indexOf(activeTab) };
     for (const t of [...tabs]) {
@@ -550,6 +592,7 @@ function enterGameMode() {
     activeTab = null;
     pushTabState();
   }
+  // Discord is never unloaded, even in performance mode: voice chat has to keep working during games.
   if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
 }
 function exitGameMode() {
@@ -662,7 +705,7 @@ async function openQuickMenu() {
   quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
   // Windows refuses focus to a background app, so the helper hands it over (and remembers the game's window
   // so it gets focus back on close). Over a game, keep the menu on top while it's open too.
-  winhelper.send({ cmd: 'focus', value: nativeHandle(quickWin) });
+  winhelper.send({ cmd: 'focus', value: nativeHandle(quickWin), force: !!gameSession });
   if (gameSession) {
     clearInterval(quickTopTimer);
     quickTopTimer = setInterval(() => {
@@ -711,6 +754,8 @@ ipcMain.on('quick:goto', (_e, view) => {
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
 ipcMain.handle('app:uninstall', () => { winhelper.stop(); discord.stop(); uninstaller.uninstall(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
+ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
+ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) shell.openExternal(g.steamPage); return !!g; });
 ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -803,7 +848,7 @@ ipcMain.on('browser:show', async (_e, visible, leaving) => {
   }
   if (visible && activeTab) popIn(activeTab);
   browserVisible = !!visible;
-  if (browserVisible && !tabs.length && !restoreTabs()) createTab(settings.homePage);
+  if (browserVisible && !tabs.length && !(activeTab && activeTab === discordTab) && !restoreTabs()) createTab(settings.homePage);
   layoutBrowser();
   if (browserVisible && activeTab) activeTab.view.webContents.focus();
   else if (win) win.webContents.focus();
@@ -839,6 +884,8 @@ ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
     case 'focusPage': if (wc) wc.focus(); break;
     case 'cursorAt': if (wc) { wc.send('pad:cursor-at', { x: Number(value.x) || 0, y: Number(value.y) || 0 }); wc.focus(); } break;
     case 'focusUi': if (win) win.webContents.focus(); break;
+    case 'discord': openDiscord(); break;
+    case 'leaveDiscord': leaveDiscord(); break;
   }
   pushTabState();
 });

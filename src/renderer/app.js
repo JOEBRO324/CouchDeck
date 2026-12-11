@@ -142,7 +142,27 @@
 
   // ---------- views ----------
   let browserShowTimer = null;
+  // Discord is its own nav section, but on screen it's the browser showing CouchDeck's Discord tab (no tab strip).
+  function navKey() { return state.view === 'browser' && state.discordMode ? 'discord' : state.view; }
+  function setDiscordMode(on) {
+    state.discordMode = !!on;
+    document.body.classList.toggle('discord-mode', state.discordMode);
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === navKey()));
+    moveNavIndicator();
+    if (state.view === 'browser') requestAnimationFrame(() => sendBrowserBounds());
+  }
   function showView(name, { silent } = {}) {
+    if (name === 'discord') {
+      const wasDiscord = navKey() === 'discord';
+      setDiscordMode(true);
+      deck.browser.cmd('discord');
+      if (state.view === 'browser') { if (!silent && !wasDiscord) window.Sound.play('tab'); updateHints(); return; }
+      name = 'browser';
+    } else if (name === 'browser' && state.discordMode) {
+      setDiscordMode(false);
+      deck.browser.cmd('leaveDiscord');
+      if (state.view === 'browser') { if (!silent) window.Sound.play('tab'); updateHints(); return; }
+    }
     if (!VIEWS.includes(name)) return;
     const from = VIEWS.indexOf(state.view), to = VIEWS.indexOf(name);
     state.view = name;
@@ -152,7 +172,7 @@
       v.classList.toggle('left', i < to);
       v.classList.toggle('right', i > to);
     });
-    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === navKey()));
     moveNavIndicator();
     document.body.dataset.view = name;
     if (!silent && from !== to) window.Sound.play('tab');
@@ -173,8 +193,9 @@
     updateHints();
   }
   function cycleView(d) {
-    const i = VIEWS.indexOf(state.view);
-    showView(VIEWS[(i + d + VIEWS.length) % VIEWS.length]);
+    const nav = $$('.nav-item').filter((b) => !b.hidden).map((b) => b.dataset.view);
+    const i = nav.indexOf(navKey());
+    showView(nav[(i + d + nav.length) % nav.length]);
   }
   function moveNavIndicator() {
     const a = $('.nav-item.active');
@@ -246,6 +267,7 @@
     if (f) Object.assign(g, { cover: g.cover || f.cover, hero: g.hero || f.hero, icon: g.icon || f.icon });
     setCardArt(c, g);
     markFavorite(c, g);
+    if (g.stream) { const b = document.createElement('span'); b.className = 'stream-badge'; b.textContent = 'Stream'; c.querySelector('.cover').appendChild(b); }
     c.addEventListener('click', () => { setFocus(c); openDetails(g); });
     return c;
   }
@@ -566,8 +588,9 @@
     acts.innerHTML = '';
     acts.dataset.row = 'actions';
     const items = [
-      ['play', '▶  Play'],
+      ['play', g.stream ? '▶  Stream' : '▶  Play'],
       ['fav', g.favorite ? '★  Remove from favorites' : '☆  Add to favorites'],
+      ...(g.stream ? [['steampage', 'Show in Steam']] : []),
       ['guides', 'Search the web for guides'],
       ...(g.source === 'Custom' ? [['remove', 'Remove from CouchDeck']] : [['store', 'Open store page']]),
       ['close', 'Back'],
@@ -585,7 +608,7 @@
   async function launchGame(g) {
     if (!g) return;
     window.Sound.play('launch');
-    toast(`Launching ${g.name}…`, 3500, true);
+    toast(g.stream ? `Asking Steam to stream ${g.name} from your other PC…` : `Launching ${g.name}…`, 3500, true);
     try {
       await deck.launch(g.id);
       g.lastPlayed = Date.now();
@@ -801,6 +824,7 @@
   // ---------- browser ----------
   function openWeb(urlOrQuery, newTab) {
     if (state.overlay) closeOverlay({ silent: true });
+    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && state.settings.discordSection !== false) { showView('discord'); return; }
     if (urlOrQuery) deck.browser.open(urlOrQuery, newTab && state.browser.tabs.length > 0);
     showView('browser');
   }
@@ -821,6 +845,7 @@
   }
   function renderTabs(s) {
     state.browser = s;
+    if (state.view === 'browser' && !!s.discord !== !!state.discordMode && s.active != null) setDiscordMode(s.discord);
     const box = $('#tabs');
     box.innerHTML = '';
     s.tabs.forEach((t) => {
@@ -1027,6 +1052,8 @@
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
       { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
+      { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with a Stream button (Steam Remote Play from your other PC). A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
+      { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
       ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
@@ -1064,6 +1091,8 @@
     document.body.classList.toggle('perf', !!state.settings.performanceMode);
     document.body.classList.toggle('still', state.settings.animatedBackground === false);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
+    $('#nav-discord').hidden = state.settings.discordSection === false;
+    requestAnimationFrame(moveNavIndicator);
   }
   const THEMES = [
     { id: 'midnight', name: 'Midnight', desc: 'Blue and violet glow on dark (default)' },
@@ -1143,7 +1172,7 @@
   // Five short steps on a brand-new install: welcome + controller check, style, which stores to show,
   // startup options, done. Everything here can be changed later in Settings ("Run first-time setup again").
   const setup = { step: 0, counts: {} };
-  const SOURCE_NAMES = { Steam: 'Steam', Epic: 'Epic Games', GOG: 'GOG Galaxy', Xbox: 'Xbox / Microsoft Store', EA: 'EA app', Ubisoft: 'Ubisoft Connect', 'Battle.net': 'Battle.net', Custom: 'Your own games and emulators', Demo: 'Demo games' };
+  const SOURCE_NAMES = { Steam: 'Steam', Epic: 'Epic Games', GOG: 'GOG Galaxy', Xbox: 'Xbox / Microsoft Store', EA: 'EA app', Ubisoft: 'Ubisoft Connect', 'Battle.net': 'Battle.net', Custom: 'Your own games and emulators', Demo: 'Demo games', Stream: 'Steam games to stream from another PC' };
   async function openSetup() {
     setup.step = 0;
     setup.counts = await deck.sources();
@@ -1296,6 +1325,24 @@
     setTimeout(() => { if (!state.overlay && !window.OSK.isOpen) offerUpdate(label); else { updateWaiting = label; showWaitingUpdate(); } }, 600);
   }
   deck.update.onAvailable((label) => { updateWaiting = label; showWaitingUpdate(); });
+  function streamSettings() {
+    const on = state.settings.steamStream !== false;
+    openMenu('Steam games to stream', [
+      ...(on ? [{ label: 'Refresh the list from Steam', run: () => refreshStream() }] : []),
+      { label: on ? 'Turn off (hide Stream games)' : 'Turn on', run: async () => { await saveSetting({ steamStream: !on }); rescan(); } },
+      { label: 'Sign in to Steam (for private profiles)', run: () => openWeb('https://steamcommunity.com/login/home/?goto=', true) },
+    ]);
+  }
+  async function refreshStream() {
+    toast('Asking Steam for your games…', 3000);
+    state.games = await deck.scan({ forceStream: true });
+    renderHome(); renderLibrary();
+    const st = await deck.streamStatus();
+    const n = state.games.filter((g) => g.stream).length;
+    if (!st.account) toast('No Steam account found on this PC. Sign in to the Steam app first', 6000);
+    else if (st.error && !n) toast(`${st.error}. Sign in to Steam from this menu, or make your profile's game details public`, 7000);
+    else toast(`${n} Steam game${n === 1 ? '' : 's'} ready to stream`, 4000);
+  }
   async function rescan(announce) {
     state.games = await deck.scan();
     renderHome();
@@ -1351,8 +1398,9 @@
       case 'filter': state.libFilter = el.dataset.value; renderLibrary(); window.Sound.play('select'); break;
       case 'd-play': { const g = state.detailsGame; closeOverlay({ silent: true }); launchGame(g); break; }
       case 'd-guides': openWeb(`${state.detailsGame.name} guide`, true); break;
+      case 'd-steampage': { const g = state.detailsGame; closeOverlay({ silent: true }); deck.steamPage(g.id); break; }
       case 'd-store': {
-        const m = state.detailsGame.id.match(/^(?:steam|demo):(\d+)/);
+        const m = state.detailsGame.id.match(/^(?:steam|demo|stream):(\d+)/);
         openWeb(m ? `https://store.steampowered.com/app/${m[1]}` : `${state.detailsGame.name} store page`, true);
         break;
       }

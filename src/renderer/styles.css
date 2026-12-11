@@ -125,6 +125,7 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 #views:has(#view-home.with-favs.active) { overflow: hidden; }
 #view-home { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s, translate .45s var(--ease); }
 #view-home.active { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s, translate .45s var(--ease); }
+.card .stream-badge { position: absolute; left: .5rem; top: .5rem; z-index: 2; padding: .15rem .5rem; border-radius: var(--r-pill, 1rem); font-size: .7rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: rgba(0,0,0,.62); color: #fff; }
 .card .fav-star { position: absolute; top: .5rem; right: .55rem; z-index: 2; font-size: 1.1rem; color: #ffd75e; text-shadow: 0 .1rem .4rem rgba(0,0,0,.7); }
 .track { display: flex; gap: 1.5rem; transition: transform .5s var(--ease); will-change: transform; }
 
@@ -179,6 +180,9 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 #view-browser { padding: 0 1.4rem; display: flex; flex-direction: column; }
 .browser-bar { position: relative; padding: .2rem 0 .7rem; }
 .tabs { display: flex; gap: .5rem; overflow: hidden; margin-bottom: .6rem; min-height: 2.3rem; }
+/* Discord section: same browser, without the tab strip, address bar, star and new-tab button. */
+body.discord-mode .tabs, body.discord-mode #address, body.discord-mode .save-btn, body.discord-mode [data-action="bnewtab"] { display: none; }
+body.discord-mode .address-row { justify-content: flex-start; }
 .tab { display: flex; align-items: center; gap: .5rem; max-width: 16rem; padding: .45rem .9rem; border-radius: .7rem; background: rgba(var(--ink),.05); color: var(--muted); font-size: .95rem; transition: background .2s, color .2s; }
 .tab.active { background: rgba(var(--ink),.14); color: var(--text); }
 .tab .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

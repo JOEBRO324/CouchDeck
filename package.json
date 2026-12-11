@@ -1,6 +1,6 @@
 {
   "name": "couchdeck",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "Fullscreen, controller-first game launcher with a built-in web browser",
   "main": "src/main/main.js",
   "scripts": {

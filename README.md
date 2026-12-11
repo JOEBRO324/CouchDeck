@@ -121,6 +121,7 @@ src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
+src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
 src/main/preload.js       safe bridge between the UI and the main process
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
@@ -133,6 +134,12 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.4.0
+
+- Steam streaming: Steam games you own but haven't installed on this PC show up in the Library with a "Stream" tag (and a Stream filter). Press Stream and CouchDeck asks Steam to stream it with Remote Play from your other PC (that PC needs Steam running with the game installed). "Show in Steam" opens the game's Steam page as a backup. The list comes from your Steam profile: if your game details are private, use Settings > Steam games to stream > Sign in to Steam once.
+- Discord has its own section in the top bar (between Library and Browser), without tabs or an address bar. It runs lighter (fewer animations, no spellchecker) and keeps running during games, even in performance mode, so voice chat stays connected. The Home Discord tile opens it. Settings > Discord section turns it off.
+- Quick menu: still the see-through full-screen overlay. If a fullscreen game won't let it show on top, the game now steps aside (like Alt+Tab) while the menu is open and comes back when you close it.
 
 ## What's new in 0.3.4
 

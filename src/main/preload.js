@@ -5,7 +5,9 @@ const on = (ch, fn) => ipcRenderer.on(ch, (_e, p) => fn(p));
 
 contextBridge.exposeInMainWorld('deck', {
   init: () => ipcRenderer.invoke('app:init'),
-  scan: () => ipcRenderer.invoke('lib:scan'),
+  scan: (opts) => ipcRenderer.invoke('lib:scan', opts || {}),
+  streamStatus: () => ipcRenderer.invoke('stream:status'),
+  steamPage: (id) => ipcRenderer.invoke('lib:steamPage', id),
   sources: () => ipcRenderer.invoke('lib:sources'),
   scanLog: () => ipcRenderer.invoke('lib:scanLog'),
   helperLog: () => ipcRenderer.invoke('quick:helperLog'),
