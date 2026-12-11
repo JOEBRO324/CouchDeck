@@ -119,6 +119,8 @@ much harder to get right, especially typing into web pages with a controller.
 ```
 src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
+src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
+src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/preload.js       safe bridge between the UI and the main process
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
@@ -131,6 +133,13 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.3.1
+
+- Discord tile on Home: opens Discord in the built-in browser, so you can chat, see friends and join voice from the couch.
+- Discord status: CouchDeck can show "Playing <game>" (via CouchDeck) on your Discord profile while a game runs, when the Discord app is open on the PC. Settings > Show what I play on Discord turns it off. (Switched on once CouchDeck's Discord app ID is added.)
+- Settings > Uninstall CouchDeck: asks "Are you sure?" twice, then closes and removes CouchDeck, its settings, data, cache and the start-with-Windows entry. Games and launchers are never touched.
+- The Windows mouse pointer stays hidden in fullscreen, including during the intro and in the browser. Move the mouse and it shows up; it hides again 3 seconds after you stop.
 
 ## What's new in 0.3.0
 

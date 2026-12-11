@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld('deck', {
     onPadAlive: (fn) => on('pad:alive', fn),
   },
   onToast: (fn) => on('toast', fn),
+  pointerHidden: () => ipcRenderer.send('ui:pointer-hidden'),
+  uninstall: () => ipcRenderer.invoke('app:uninstall'),
+  discordAvailable: () => ipcRenderer.invoke('discord:available'),
   onGameState: (fn) => on('game:state', fn),
   quick: {
     state: () => ipcRenderer.invoke('quick:state'),

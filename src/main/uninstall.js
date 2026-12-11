@@ -1,0 +1,49 @@
+// Settings > Uninstall CouchDeck. After CouchDeck closes, a hidden script removes:
+//   - CouchDeck's own program files (only the files an install contains, by name, so a CouchDeck that was
+//     unzipped straight into a busy folder like Downloads never takes anything else with it; the folder itself
+//     is removed only if it ends up empty),
+//   - CouchDeck's data folder in AppData (settings, favorites, playtime, cover cache, browser data, logs),
+//   - leftovers in Temp (update downloads),
+//   - the "start when the PC turns on" entry.
+// Games, launchers (Steam, Epic, ...) and anything else are never touched.
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { app } = require('electron');
+const { spawn } = require('child_process');
+
+const APP_FILES = ['CouchDeck.exe', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'chrome_100_percent.pak', 'chrome_200_percent.pak',
+  'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll', 'electron_wer.dll', 'ffmpeg.dll', 'icudtl.dat', 'libEGL.dll', 'libGLESv2.dll',
+  'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll'];
+const APP_DIRS = ['locales', 'resources'];
+
+function uninstall() {
+  if (process.platform !== 'win32' || !app.isPackaged) throw new Error('Uninstall only works in the installed Windows app');
+  const installDir = path.dirname(process.execPath);
+  const userData = app.getPath('userData');
+  try { app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args: [] }); } catch { /* not registered */ }
+
+  const q = (p) => `"${p}"`;
+  const lines = ['@echo off', 'set n=0', ':wait',
+    `tasklist /FI "PID eq ${process.pid}" /NH 2>nul | find "${process.pid}" >nul || goto clean`,
+    'set /a n+=1', 'if %n% GEQ 60 goto clean', 'ping -n 2 127.0.0.1 >nul', 'goto wait', ':clean'];
+  for (const f of APP_FILES) if (fs.existsSync(path.join(installDir, f))) lines.push(`del /f /q ${q(path.join(installDir, f))} >nul 2>&1`);
+  for (const d of APP_DIRS) if (fs.existsSync(path.join(installDir, d))) lines.push(`rmdir /s /q ${q(path.join(installDir, d))} >nul 2>&1`);
+  lines.push(`rmdir ${q(installDir)} >nul 2>&1`); // only succeeds if nothing else is in the folder
+  // The data folder is CouchDeck's own (…\AppData\Roaming\couchdeck); refuse anything that doesn't look like it.
+  if (/couchdeck$/i.test(path.basename(userData)) && userData.length > 12) lines.push(`rmdir /s /q ${q(userData)} >nul 2>&1`);
+  const tmp = os.tmpdir();
+  lines.push(`del /f /q ${q(path.join(tmp, 'CouchDeck-*-win.zip*'))} >nul 2>&1`);
+  lines.push(`for /d %%D in (${q(path.join(tmp, 'couchdeck-update-*'))}) do rmdir /s /q "%%D" >nul 2>&1`);
+  lines.push(`del /f /q ${q(path.join(tmp, 'couchdeck-update.*'))} >nul 2>&1`);
+  const script = path.join(tmp, `couchdeck-uninstall-${Date.now()}.cmd`);
+  const vbs = script.replace(/\.cmd$/, '.vbs');
+  lines.push(`del /f /q ${q(vbs)} >nul 2>&1`, '(goto) 2>nul & del /f /q "%~f0"', '');
+  fs.writeFileSync(script, lines.join('\r\n'));
+  fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /c ""${script}""", 0, False\r\n`);
+  const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  setTimeout(() => app.quit(), 400);
+}
+
+module.exports = { uninstall, APP_FILES, APP_DIRS };

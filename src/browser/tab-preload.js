@@ -408,8 +408,13 @@ addEventListener('mousemove', (e) => {
   if (lastReal.run >= 2) { // three real moves in a row: someone is using the mouse
     cur.x = e.clientX; cur.y = e.clientY;
     setPointerHidden(false);
+    clearTimeout(idlePointer);
+    idlePointer = setTimeout(() => setPointerHidden(true), 3000); // and hide it again once the mouse rests
   }
 }, true);
+let idlePointer = null;
+// Pages start with the Windows pointer hidden too (it only shows while the mouse is actually being used).
+addEventListener('DOMContentLoaded', () => setPointerHidden(true));
 // Moves we injected ourselves (to make hover effects work) land exactly on the controller cursor.
 function synthMove(e) { return Math.abs(e.clientX - cur.x) < 3 && Math.abs(e.clientY - cur.y) < 3; }
 requestAnimationFrame(loop);

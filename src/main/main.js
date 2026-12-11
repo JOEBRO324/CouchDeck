@@ -5,6 +5,8 @@ const fs = require('fs');
 const { exec, execFile } = require('child_process');
 const library = require('./library');
 const winhelper = require('./winhelper');
+const discord = require('./discord');
+const uninstaller = require('./uninstall');
 const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
@@ -34,6 +36,7 @@ const DEFAULT_SETTINGS = {
   searchEngine: 'google',
   performanceMode: false,
   theme: 'midnight',
+  discordPresence: true,
   animatedBackground: true,
   hiddenSources: [],
   sounds: true,
@@ -64,6 +67,12 @@ function loadSettings() {
   const DRM = /^https?:\/\/(www\.)?(netflix|disneyplus|primevideo|max|hulu)\.com/i;
   if (Array.isArray(settings.webShortcuts)) settings.webShortcuts = settings.webShortcuts.filter((w) => !DRM.test(w.url || ''));
   // 0.1.5: Wikipedia is no longer a default Home tile. Only removes the untouched default.
+  // 0.3.1: a Discord tile on Home (once; removing it later is respected).
+  if (!settings.discordTile) {
+    settings.webShortcuts = cleanShortcuts(settings.webShortcuts);
+    if (!settings.webShortcuts.some((w) => /discord\.com/i.test(w.url))) settings.webShortcuts.push({ name: 'Discord', url: 'https://discord.com/app', color: '#5865f2' });
+    settings.discordTile = true;
+  }
   if (!settings.tilesV2) {
     settings.webShortcuts = cleanShortcuts(settings.webShortcuts).filter((w) => w.url !== 'https://www.wikipedia.org');
     settings.tilesV2 = true;
@@ -464,6 +473,7 @@ const pollEvery = () => (settings.performanceMode ? 5000 : 3000);
 function watchGame(game, child) {
   const s = { game, started: Date.now(), seenRunning: false };
   gameSession = s;
+  discord.setPlaying(game, settings.discordPresence !== false); // "Playing <game> via CouchDeck" on Discord
   if (child) { s.seenRunning = true; s.runningSince = Date.now(); child.once('exit', () => { if (gameSession === s) returnToLauncher(); }); return; }
   // Games started through a launcher (Battle.net): watch for the game's own process instead.
   if (game.watchExe && game.watchExe.length && process.platform === 'win32') {
@@ -475,7 +485,7 @@ function watchGame(game, child) {
         const running = !err && String(out).toLowerCase().split(/\r?\n/).some((l) => names.includes((l.match(/^"([^"]+)"/) || [])[1]));
         if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
         if (s.seenRunning && !running) return returnToLauncher();
-        if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; return; }
+        if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; discord.setPlaying(null); return; }
         setTimeout(pollExe, pollEvery());
       });
     };
@@ -494,7 +504,7 @@ function watchGame(game, child) {
       if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
       if (s.seenRunning && !running) return returnToLauncher();
       // Gave up waiting for the game to start (cancelled, failed update...): stop watching after 10 minutes.
-      if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; return; }
+      if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; discord.setPlaying(null); return; }
       setTimeout(poll, pollEvery());
     });
   };
@@ -644,6 +654,8 @@ ipcMain.on('quick:goto', (_e, view) => {
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
+ipcMain.handle('app:uninstall', () => { winhelper.stop(); discord.stop(); uninstaller.uninstall(); return true; });
+ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -660,6 +672,7 @@ ipcMain.on('quick:resume', () => hideQuickMenu());
 function returnToLauncher() {
   recordPlaytime(gameSession);
   gameSession = null;
+  discord.setPlaying(null);
   exitGameMode();
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
@@ -834,6 +847,20 @@ ipcMain.on('page:frame-scroll', async (e, { x, y, dx, dy, src, index }) => {
   if (!frame) return;
   try { await frame.executeJavaScript(`(${frameScrollAt})(${Number(x)}, ${Number(y)}, ${Number(dx) || 0}, ${Number(dy) || 0})`, true); } catch { /* frame went away */ }
 });
+// Windows only redraws the mouse pointer when it moves, so after hiding it we send one tiny move at the spot where
+// it already is; otherwise the arrow would sit on screen until the mouse is touched.
+function nudgePointer(wc, offset = { x: 0, y: 0 }) {
+  try {
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    const { screen } = require('electron');
+    const p = screen.getCursorScreenPoint();
+    const b = win.getContentBounds();
+    const x = p.x - b.x - offset.x, y = p.y - b.y - offset.y;
+    if (x < 0 || y < 0 || x > b.width || y > b.height) return;
+    wc.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) });
+  } catch { /* nothing to nudge */ }
+}
+ipcMain.on('ui:pointer-hidden', () => { if (win && !win.isDestroyed()) nudgePointer(win.webContents); });
 // Hide the Windows mouse pointer over a page while the controller is in use (the controller cursor shows instead).
 const HIDE_POINTER_CSS = '*, *::before, *::after { cursor: none !important; }';
 ipcMain.on('page:hide-pointer', async (e, hide) => {
@@ -842,7 +869,7 @@ ipcMain.on('page:hide-pointer', async (e, hide) => {
   const wc = tab.view.webContents;
   if (hide && !tab.pointerCss) {
     tab.pointerCss = 'pending';
-    try { tab.pointerCss = await wc.insertCSS(HIDE_POINTER_CSS, { cssOrigin: 'user' }); } catch { tab.pointerCss = null; }
+    try { tab.pointerCss = await wc.insertCSS(HIDE_POINTER_CSS, { cssOrigin: 'user' }); nudgePointer(wc, tab.view.getBounds()); } catch { tab.pointerCss = null; }
   } else if (!hide && tab.pointerCss && tab.pointerCss !== 'pending') {
     const key = tab.pointerCss;
     tab.pointerCss = null;
@@ -888,7 +915,7 @@ ipcMain.handle('sys:power', (_e, action) => {
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.on('app:minimize', () => win && win.minimize());
 
-app.on('will-quit', () => winhelper.stop());
+app.on('will-quit', () => { winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;

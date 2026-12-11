@@ -646,6 +646,18 @@
     });
     openOverlay('menu', box.firstElementChild);
   }
+  // Two separate "are you sure" steps, with Cancel focused first both times so a stray A press can't uninstall.
+  function uninstallFlow() {
+    openMenu('Uninstall CouchDeck?', [
+      { label: 'Cancel', run: () => {} },
+      { label: 'Yes, uninstall', danger: true, run: () => setTimeout(() => openMenu('Are you sure? This can\'t be undone', [
+        { label: 'Cancel, keep CouchDeck', run: () => {} },
+        { label: 'Uninstall now: remove CouchDeck, its settings and data', danger: true, run: async () => {
+          try { toast('Uninstalling CouchDeck…', 3000); await deck.uninstall(); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 5000); }
+        } },
+      ]), 250) },
+    ]);
+  }
   function confirm(title, label, run) {
     openMenu(title, [{ label, run, danger: true }, { label: 'Cancel', run: () => {} }]);
   }
@@ -932,6 +944,8 @@
       { label: 'Run first-time setup again', desc: 'Style, stores and startup options in five quick steps', value: '›', run: () => openSetup() },
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
+      ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
+      { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
   }
   function renderSettings() {
@@ -941,7 +955,7 @@
     list.dataset.row = 'settings';
     settingsItems().forEach((it) => {
       const r = document.createElement('div');
-      r.className = 'setting focusable';
+      r.className = 'setting focusable' + (it.danger ? ' danger' : '');
       r.innerHTML = `<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>`;
       r.querySelector('.s-label').textContent = it.label;
       r.querySelector('.s-desc').textContent = it.desc || '';
@@ -1255,11 +1269,18 @@
     const d = p ? Math.hypot(e.clientX - p.x, e.clientY - p.y) : Infinity;
     const run = p && now - p.t < 150 && d > 0 && d < 150 ? p.run + 1 : 0;
     lastPointer = { t: now, x: e.clientX, y: e.clientY, run };
-    if (run >= 2) document.body.classList.remove('padmode');
+    if (run >= 2) { document.body.classList.remove('padmode'); hidePointerSoon(); }
   }, true);
+  // The Windows pointer starts hidden (TV, controller) and hides itself again after 3 s without mouse movement.
+  let pointerTimer = null;
+  function hidePointerSoon() {
+    clearTimeout(pointerTimer);
+    pointerTimer = setTimeout(() => { if (!document.body.classList.contains('padmode')) { document.body.classList.add('padmode'); deck.pointerHidden(); } }, 3000);
+  }
+  setTimeout(() => deck.pointerHidden(), 300);
   function onButton(ev) {
     const n = ev.name;
-    document.body.classList.add('padmode');
+    if (!document.body.classList.contains('padmode')) { document.body.classList.add('padmode'); deck.pointerHidden(); }
     if (window.Intro && window.Intro.active) { window.Intro.skip(); return; } // any button skips the intro
     if (n === 'scroll') return; // lists follow focus already
     if (n === 'ctlmode-cursor') { deck.browser.cmd('ctlMode', { value: 'cursor' }); toast('Controller is back to the cursor'); return; }
@@ -1433,6 +1454,7 @@
     const info = await deck.init();
     state.settings = info.settings;
     state.version = info.version;
+    state.discord = await deck.discordAvailable();
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false, state.settings.sounds !== false);
     applySettings();
     state.games = await deck.scan();
