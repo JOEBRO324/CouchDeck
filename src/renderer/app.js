@@ -899,6 +899,7 @@
     return [
       { label: 'Web search engine', value: ENGINES[s.searchEngine] || 'Google', run: () => cycleSetting('searchEngine', Object.keys(ENGINES)) },
       { label: 'Interface sounds', value: s.sounds ? 'On' : 'Off', run: () => toggleSetting('sounds') },
+      { label: 'Style', desc: 'Change the whole look: colours, light or dark, monochrome and more', value: (THEMES.find((t) => t.id === (s.theme || 'midnight')) || THEMES[0]).name, run: () => chooseTheme() },
       { label: 'Performance mode', desc: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle', value: s.performanceMode ? 'On' : 'Off', run: () => toggleSetting('performanceMode') },
       { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
@@ -950,6 +951,25 @@
   function applySettings() {
     window.Sound.enabled = !!state.settings.sounds;
     document.body.classList.toggle('perf', !!state.settings.performanceMode);
+    document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
+  }
+  const THEMES = [
+    { id: 'midnight', name: 'Midnight', desc: 'Blue and violet on dark (default)' },
+    { id: 'mono', name: 'Monochrome', desc: 'Black, white and greys only' },
+    { id: 'daylight', name: 'Daylight', desc: 'Light, for bright rooms' },
+    { id: 'sunset', name: 'Sunset', desc: 'Coral and pink over plum' },
+    { id: 'forest', name: 'Forest', desc: 'Moss and lime over pine black' },
+    { id: 'ocean', name: 'Ocean', desc: 'Teal and blue over navy' },
+    { id: 'synthwave', name: 'Synthwave', desc: 'Neon pink and cyan' },
+    { id: 'crimson', name: 'Crimson', desc: 'Red and amber on black' },
+    { id: 'terminal', name: 'Terminal', desc: 'Green phosphor, monospace' },
+  ];
+  function chooseTheme() {
+    const cur = state.settings.theme || 'midnight';
+    openMenu('Style', THEMES.map((t) => ({
+      label: `${t.id === cur ? '✓  ' : '      '}${t.name}  ·  ${t.desc}`,
+      run: () => saveSetting({ theme: t.id }),
+    })));
   }
   // Add any program: pick it with the Windows file box (mouse), then name it and add launch options with the keyboard.
   async function addGameFlow() {

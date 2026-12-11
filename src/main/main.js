@@ -33,6 +33,7 @@ const USER_DATA = () => app.getPath('userData');
 const DEFAULT_SETTINGS = {
   searchEngine: 'google',
   performanceMode: false,
+  theme: 'midnight',
   sounds: true,
   showDemoGames: true,
   adBlock: true, // ads, trackers and ad pop-ups in the built-in browser
@@ -62,6 +63,7 @@ function loadSettings() {
     settings.tilesV2 = true;
   }
   if (DEV && process.env.COUCHDECK_HOME) settings.homePage = process.env.COUCHDECK_HOME; // test hook
+  if (DEV && process.env.COUCHDECK_THEME) settings.theme = process.env.COUCHDECK_THEME; // test hook (screenshots)
 }
 // Home web tiles come from the renderer: keep only plain web links with short names.
 function cleanShortcuts(list) {
@@ -593,7 +595,7 @@ async function openQuickMenu() {
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
   quickWin.setAlwaysOnTop(true, 'screen-saver');
   quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
-  quickWin.webContents.send('quick:open', { inGame: !!gameSession });
+  quickWin.webContents.send('quick:open', { inGame: !!gameSession, theme: settings.theme });
   quickPrevBits = -1;
   winhelper.send({ cmd: 'stream', value: true });
 }

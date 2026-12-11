@@ -121,7 +121,7 @@
     if (name === 'b' || name === 'start') { if (mode === 'output') { mode = 'main'; focus = q.inGame ? 3 : 2; render(); } else close(); }
   }
 
-  deck.quick.onOpen(() => open());
+  deck.quick.onOpen((info) => { document.documentElement.dataset.theme = (info && info.theme) || 'midnight'; open(); });
   deck.quick.onHide(() => { Object.values(repeatTimers).forEach((id) => { clearTimeout(id); clearInterval(id); }); isOpen = false; document.body.classList.remove('open'); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) q.volume = a.volume;

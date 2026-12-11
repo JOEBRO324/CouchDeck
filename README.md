@@ -3,9 +3,26 @@
 A fullscreen, controller-first game launcher for a living-room PC, in the spirit of Playnite's fullscreen mode
 and Steam Big Picture, with a web browser built in so you never have to leave fullscreen.
 
+## Screenshots
+
+![Home](docs/screenshots/home.jpg)
+
+| Library | Quick menu (Xbox button, works over games) |
+| --- | --- |
+| ![Library](docs/screenshots/library.jpg) | ![Quick menu](docs/screenshots/quick-menu.jpg) |
+
+### Styles
+
+Nine looks to pick from in Settings > Style: Midnight, Monochrome, Daylight, Sunset, Forest, Ocean, Synthwave,
+Crimson and Terminal.
+
+![All nine styles](docs/screenshots/styles.jpg)
+
+*Screenshots use the built-in demo library (placeholder covers). Your own games show their real cover art.*
+
 ## Run it on Windows
 
-**Quickest:** unzip `CouchDeck-0.1.0-win.zip` anywhere (for example `C:\CouchDeck`) and run `CouchDeck.exe`.
+**Quickest:** download the newest `CouchDeck-x.y.z-win.zip` from [Releases](https://github.com/JOEBRO324/couchdeck/releases), unzip it anywhere (for example `C:\CouchDeck`) and run `CouchDeck.exe`.
 Windows SmartScreen may warn because the app isn't signed yet: choose "More info", then "Run anyway".
 
 **From source:** install Node.js 20 or newer, then in this folder:
@@ -107,6 +124,11 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.2.11
+
+- Styles: Settings > Style changes the whole look. Nine to choose from: Midnight (the original), Monochrome (black, white and greys, game art too), Daylight (light), Sunset, Forest, Ocean, Synthwave, Crimson and Terminal (green phosphor, monospace). The quick menu follows the chosen style.
+- Screenshots in this README.
 
 ## What's new in 0.2.10
 
