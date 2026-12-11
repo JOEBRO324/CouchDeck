@@ -84,7 +84,7 @@ async function download(update, onStatus) {
       got += value.length;
       if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
       const pct = update.size ? Math.floor((got / update.size) * 100) : 0;
-      if (pct >= shown + 10) { shown = pct - (pct % 10); onStatus(`Downloading CouchDeck ${update.label}… ${shown}%`); }
+      if (pct > shown) { shown = pct; onStatus(`Downloading CouchDeck ${update.label}…`, pct); }
     }
   } finally { await new Promise((r) => out.end(r)); }
   if (update.size && got !== update.size) { fs.rmSync(part, { force: true }); throw new Error('The download was cut off. Try again.'); }
@@ -108,7 +108,7 @@ async function install(update, onStatus) {
   const tmp = path.join(os.tmpdir(), `couchdeck-update-${update.label}`);
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
-  onStatus(`Unpacking CouchDeck ${update.label}…`);
+  onStatus(`Unpacking CouchDeck ${update.label}…`, 100);
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   try { await run(tar, ['-xf', update.file, '-C', tmp]); } catch {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${update.file.replace(/'/g, "''")}' -DestinationPath '${tmp.replace(/'/g, "''")}' -Force`]);
@@ -146,7 +146,7 @@ async function install(update, onStatus) {
   fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /c ""${script}""", 0, False\r\n`);
   const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
-  onStatus(`Restarting into CouchDeck ${update.label}…`);
+  onStatus(`Restarting into CouchDeck ${update.label}…`, 100);
   setTimeout(() => app.quit(), 600);
 }
 

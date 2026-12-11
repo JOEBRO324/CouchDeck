@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('deck', {
     check: () => ipcRenderer.invoke('update:check'),
     install: () => ipcRenderer.invoke('update:install'),
     onAvailable: (fn) => on('update:available', fn),
+    state: () => ipcRenderer.invoke('update:state'),
+    onProgress: (fn) => on('update:progress', fn),
   },
   launch: (id) => ipcRenderer.invoke('lib:launch', id),
   openGamesConfig: () => ipcRenderer.invoke('lib:openConfig'),

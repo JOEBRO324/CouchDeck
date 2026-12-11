@@ -5,6 +5,8 @@
   const deck = window.deck;
   const VIEWS = ['home', 'library', 'browser', 'settings', 'power'];
 
+  let upd = { active: false, label: '', pct: 0, text: '' };
+  let updateLocked = false;
   const state = {
     view: 'home',
     games: [],
@@ -42,6 +44,7 @@
     if (window.OSK.isOpen) { window.OSK.renderHints(glyph); setHints([]); return; }
     if (state.overlay === 'details') return setHints([['a', 'Select'], ['b', 'Back']]);
     if (state.overlay === 'search') return setHints([['a', 'Open'], ['y', 'Edit search'], ['b', 'Close']]);
+    if (state.overlay === 'menu' && updateLocked) return setHints([]);
     if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', 'Close']]);
     if (state.overlay === 'setup') return setHints(setup.step ? [['a', 'Select'], ['b', 'Back']] : [['a', 'Select']]);
     if (state.overlay === 'quick') return setHints([['a', 'Select'], ['dpad', 'Volume'], ['b', 'Close']]);
@@ -525,6 +528,7 @@
 
   // ---------- overlays ----------
   function openOverlay(id, focusEl) {
+    if (updateLocked && id !== 'menu') return; // the update progress pop-up stays until the download is done
     if (state.view === 'browser') deck.browser.show(false);
     state.overlay = id;
     const el = $('#' + id);
@@ -535,9 +539,10 @@
     window.Sound.play('select');
     updateHints();
   }
-  function closeOverlay({ silent } = {}) {
+  function closeOverlay({ silent, force } = {}) {
     const id = state.overlay;
     if (!id) return;
+    if (updateLocked && !force) return;
     const el = $('#' + id);
     el.classList.remove('open');
     setTimeout(() => { if (state.overlay !== id) el.hidden = true; }, 200);
@@ -638,10 +643,10 @@
     box.dataset.row = 'menu';
     items.forEach((it) => {
       const b = document.createElement('button');
-      b.className = 'menu-item focusable' + (it.danger ? ' danger' : '');
+      b.className = 'menu-item focusable' + (it.danger ? ' danger' : '') + (it.cls ? ' ' + it.cls : '');
       b.textContent = it.label;
       b.__run = it.run;
-      b.addEventListener('click', () => { closeOverlay({ silent: true }); it.run(); });
+      b.addEventListener('click', () => { if (!it.keep) closeOverlay({ silent: true }); it.run(); });
       box.appendChild(b);
     });
     openOverlay('menu', box.firstElementChild);
@@ -929,7 +934,9 @@
       { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
       { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
       { label: 'Show demo games if none are installed', value: s.showDemoGames ? 'On' : 'Off', run: async () => { await toggleSetting('showDemoGames'); rescan(); } },
-      { label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
+      upd.active
+        ? { key: 'update', label: `Updating to ${upd.label}…`, desc: upd.text, value: `${upd.pct}%`, run: () => showUpdateProgress() }
+        : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
       { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
       { label: 'Rescan installed games', desc: 'Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net and your own games', value: '', run: () => rescan(true) },
       { label: 'Show scan details', desc: 'What the last scan found in each store folder (also saved as scan-log.txt)', value: '›', run: async () => {
@@ -956,6 +963,7 @@
     settingsItems().forEach((it) => {
       const r = document.createElement('div');
       r.className = 'setting focusable' + (it.danger ? ' danger' : '');
+      if (it.key) r.dataset.key = it.key;
       r.innerHTML = `<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>`;
       r.querySelector('.s-label').textContent = it.label;
       r.querySelector('.s-desc').textContent = it.desc || '';
@@ -1050,6 +1058,7 @@
     updateHints();
   }
   async function checkUpdate(manual) {
+    if (upd.active) { showUpdateProgress(); return; }
     const label = await deck.update.check();
     if (!label) { if (manual) toast(`You're on the newest version${state.version ? ` (${state.version})` : ''}`, 3500); return; }
     offerUpdate(label);
@@ -1149,14 +1158,59 @@
   window.Input.onPadType(() => { if (state.overlay === 'setup' && setup.step === 0) { renderSetup(); setFocus($('#setup-items .primary'), { silent: true }); } });
 
   function offerUpdate(label) {
+    if (upd.active) { showUpdateProgress(); return; }
     openMenu('New version available', [
-      { label: `Install ${label} now (CouchDeck restarts)`, run: async () => {
-        toast(`Getting CouchDeck ${label} ready…`, 3000);
-        try { await deck.update.install(); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 5000); }
-      } },
+      { label: `Install ${label} now (CouchDeck restarts)`, run: () => startUpdate(label) },
       { label: 'Later', run: () => {} },
     ]);
   }
+  // Only one download at a time (the main process also refuses a second one). While it runs, a pop-up with the
+  // progress stays on screen until CouchDeck restarts, and Settings shows "Updating… NN%" instead of "Check for updates".
+  async function startUpdate(label) {
+    if (upd.active) { showUpdateProgress(); return; }
+    upd = { ...upd, active: true, label, pct: 0, text: `Getting CouchDeck ${label} ready…` };
+    setTimeout(showUpdateProgress, 250);
+    try { await deck.update.install(); } catch (e) {
+      upd = { ...upd, active: false };
+      if (updateLocked) { updateLocked = false; closeOverlay({ silent: true, force: true }); }
+      refreshUpdateRow();
+      toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 5000);
+    }
+  }
+  function showUpdateProgress() {
+    if (!upd.active) return;
+    if (updateLocked && state.overlay === 'menu') { paintUpdate(); return; }
+    if (state.overlay && !updateLocked) closeOverlay({ silent: true });
+    updateLocked = false;
+    openMenu(`Updating to CouchDeck ${upd.label}`, [{ label: '', cls: 'update-progress', keep: true, run: () => {} }]);
+    updateLocked = true;
+    updateHints();
+    paintUpdate();
+  }
+  function paintUpdate() {
+    const b = $('#menu-items .update-progress');
+    if (b && updateLocked) {
+      b.textContent = `${upd.text.replace(/…$/, '')}… ${upd.pct}%`;
+      b.style.setProperty('--p', upd.pct + '%');
+    }
+    refreshUpdateRow();
+  }
+  function refreshUpdateRow() {
+    const r = $('.setting[data-key="update"]');
+    if (!r) return;
+    if (!upd.active) { renderSettings(); return; }
+    r.querySelector('.s-label').textContent = `Updating to ${upd.label}…`;
+    r.querySelector('.s-desc').textContent = upd.text;
+    r.querySelector('.s-value').textContent = `${upd.pct}%`;
+  }
+  deck.update.onProgress((st) => {
+    const was = upd.active;
+    upd = { ...upd, ...st };
+    if (!st.active) return;
+    if (!was) renderSettings();
+    if (!updateLocked && !state.overlay) showUpdateProgress();
+    paintUpdate();
+  });
   // Shown on the Home screen once the intro (and first-run setup) are out of the way; never on top of other things.
   let updateWaiting = null;
   function showWaitingUpdate() {

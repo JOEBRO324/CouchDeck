@@ -446,12 +446,28 @@ ipcMain.handle('lib:favorite', (_e, id, on) => {
   return settings.favorites;
 });
 let pendingUpdate = null;
-ipcMain.handle('update:check', async () => { pendingUpdate = await updater.check(settings.updateFolder); return pendingUpdate ? pendingUpdate.label : null; });
+ipcMain.handle('update:check', async () => { if (updateJob) return updateState.label; if (process.env.COUCHDECK_FAKE_UPDATE && !app.isPackaged) return '9.9.9'; pendingUpdate = await updater.check(settings.updateFolder); return pendingUpdate ? pendingUpdate.label : null; });
+// Only one update download at a time: a second "Install" just waits on the first one.
+let updateJob = null;
+let updateState = { active: false, label: '', pct: 0, text: '' };
+function setUpdateState(patch) { updateState = { ...updateState, ...patch }; sendUi('update:progress', updateState); }
+ipcMain.handle('update:state', () => updateState);
 ipcMain.handle('update:install', async () => {
-  if (!pendingUpdate) pendingUpdate = await updater.check(settings.updateFolder);
-  if (!pendingUpdate) throw new Error('No newer CouchDeck found');
-  await updater.install(pendingUpdate, (msg) => sendUi('toast', msg));
-  return true;
+  if (updateJob) return updateJob;
+  updateJob = (async () => {
+    if (process.env.COUCHDECK_FAKE_UPDATE && !app.isPackaged) pendingUpdate = { label: '9.9.9', fake: true }; // test hook
+    if (!pendingUpdate) pendingUpdate = await updater.check(settings.updateFolder);
+    if (!pendingUpdate) throw new Error('No newer CouchDeck found');
+    setUpdateState({ active: true, label: pendingUpdate.label, pct: 0, text: `Getting CouchDeck ${pendingUpdate.label} ready…` });
+    if (pendingUpdate.fake) { for (let p = 0; p <= 100; p += 5) { setUpdateState({ text: 'Downloading CouchDeck 9.9.9…', pct: p }); await new Promise((r) => setTimeout(r, 300)); } throw new Error('Fake update finished'); }
+    await updater.install(pendingUpdate, (text, pct) => setUpdateState(pct == null ? { text } : { text, pct }));
+    return true;
+  })();
+  try { return await updateJob; } catch (e) {
+    setUpdateState({ active: false, pct: 0, text: '' });
+    updateJob = null;
+    throw e;
+  }
 });
 ipcMain.handle('lib:scanLog', () => [...library.scanLog]);
 ipcMain.handle('lib:launch', async (_e, id) => {
@@ -946,7 +962,7 @@ app.whenReady().then(() => {
   let announced = null;
   const autoCheck = async () => {
     if (gameSession) return;
-    try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
+    if (updateJob) return; try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
   };
   setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
   setInterval(autoCheck, 6 * 3600 * 1000);

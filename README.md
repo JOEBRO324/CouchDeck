@@ -134,6 +134,11 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.3.2
+
+- Updates download one at a time: pressing Install again, or Check for updates, while one is downloading just shows its progress instead of starting a second download.
+- While an update downloads, a pop-up with a progress bar stays on screen until it's done and CouchDeck restarts, and Settings shows "Updating to x.y.z… NN%" in place of Check for updates.
+
 ## What's new in 0.3.1
 
 - Discord tile on Home: opens Discord in the built-in browser, so you can chat, see friends and join voice from the couch.
