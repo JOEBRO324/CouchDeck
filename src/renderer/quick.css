@@ -3,7 +3,10 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: var(--text); }
 html { font-size: 16px; }
 body { font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", "Noto Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
-.panel { position: absolute; top: 1.2rem; right: 1.2rem; left: 1.2rem; max-height: calc(100% - 2.4rem); padding: 1.8rem 1.6rem; border-radius: 1.4rem;
+/* Full-screen like Steam's overlay: the game stays visible behind a dark see-through layer, the menu sits on the right. */
+body { background: rgba(4,6,10,0); transition: background .25s; }
+body.open { background: rgba(4,6,10,.62); }
+.panel { position: absolute; top: 1.5rem; right: 1.5rem; width: min(32rem, calc(100% - 3rem)); max-height: calc(100% - 3rem); padding: 1.8rem 1.6rem; border-radius: 1.4rem;
   background: rgba(var(--bg-rgb),.95); border: 1px solid var(--line); box-shadow: 0 1rem 3rem rgba(0,0,0,.5);
   display: flex; flex-direction: column; gap: .9rem; transform: translateX(110%); opacity: 0; transition: transform .28s var(--ease), opacity .2s; }
 body.open .panel { transform: none; opacity: 1; }

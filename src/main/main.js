@@ -600,6 +600,7 @@ function startHelper() {
     } else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') sendUi('quick:audio', msg);
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
+    else if (msg.type === 'focused') { if (msg.previous && msg.previous !== '0' && !quickPrevWindow && quickWin && !quickWin.isDestroyed() && msg.previous !== nativeHandle(quickWin) && msg.previous !== nativeHandle(win)) quickPrevWindow = msg.previous; }
     else if (msg.type === 'error' && DEV) console.warn('helper:', msg.message);
   });
   if (DEV && process.env.COUCHDECK_FAKE_HELPER) winhelper.startFake(); else winhelper.start(USER_DATA());
@@ -609,10 +610,10 @@ function startHelper() {
 let quickWin = null;
 function createQuickWin() {
   const { screen } = require('electron');
-  const area = screen.getPrimaryDisplay().workArea;
-  const width = Math.min(520, Math.round(area.width * 0.34));
+  // Covers the whole screen, like Steam's overlay: the game stays visible, dimmed, behind the menu.
+  const area = screen.getPrimaryDisplay().bounds;
   quickWin = new BrowserWindow({
-    x: area.x + area.width - width, y: area.y, width, height: Math.min(area.height, 640),
+    x: area.x, y: area.y, width: area.width, height: area.height,
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, show: false, hasShadow: false, title: 'CouchDeck quick menu',
     backgroundColor: '#00000000',
@@ -637,6 +638,10 @@ function createQuickWin() {
 const DEV_KEEP_QUICK = !!SCREENSHOT; // tests have no real focus to lose
 function quickVisible() { return !!(quickWin && !quickWin.isDestroyed() && quickWin.isVisible()); }
 let quickOpenedAt = 0;
+let quickPrevWindow = null; // the window (usually the game) that had focus before the quick menu opened
+function nativeHandle(w) {
+  try { const b = w.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return '0'; }
+}
 let quickTopTimer = null;
 let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
@@ -651,18 +656,19 @@ async function openQuickMenu() {
   }
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
   quickOpenedAt = Date.now();
+  quickPrevWindow = null;
+  { const { screen } = require('electron'); const b = screen.getPrimaryDisplay().bounds; quickWin.setBounds(b); }
   quickWin.setAlwaysOnTop(true, 'screen-saver');
+  quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
+  // Windows refuses focus to a background app, so the helper hands it over (and remembers the game's window
+  // so it gets focus back on close). Over a game, keep the menu on top while it's open too.
+  winhelper.send({ cmd: 'focus', value: nativeHandle(quickWin) });
   if (gameSession) {
-    // Over a game: show without taking focus (taking it makes many games minimize or grab it straight back),
-    // and keep pushing the menu to the top while it's open, since fullscreen games keep raising themselves.
-    quickWin.showInactive(); quickWin.moveTop();
     clearInterval(quickTopTimer);
     quickTopTimer = setInterval(() => {
       if (!quickVisible()) { clearInterval(quickTopTimer); quickTopTimer = null; return; }
       quickWin.setAlwaysOnTop(true, 'screen-saver'); quickWin.moveTop();
-    }, 400);
-  } else {
-    quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
+    }, 500);
   }
   quickWin.webContents.send('quick:open', { inGame: !!gameSession, theme: settings.theme });
   quickPrevBits = -1;
@@ -683,6 +689,9 @@ function quickButtons(bits) {
 function hideQuickMenu() {
   if (!quickVisible()) return;
   quickWin.hide();
+  // Give the game its focus back.
+  if (gameSession && quickPrevWindow) winhelper.send({ cmd: 'focus', value: quickPrevWindow });
+  quickPrevWindow = null;
   // Not in a game: hand the controller back to CouchDeck. In a game, Windows gives focus back to the game.
   if (!gameSession && win && !win.isDestroyed() && !win.isMinimized()) { win.focus(); win.webContents.focus(); }
 }

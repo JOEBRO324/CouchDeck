@@ -92,6 +92,33 @@ public static class CDIn {
   public static bool Closed() { return closed && q.IsEmpty; }
 }
 
+// Windows only lets the app in front hand over focus. A background app (CouchDeck while a game runs) gets it by
+// tapping Alt and briefly joining the input of the window in front: the same trick other overlays use.
+public static class CDWin {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  public static long Foreground() { return GetForegroundWindow().ToInt64(); }
+  public static bool Focus(long handle) {
+    IntPtr w = new IntPtr(handle);
+    if (handle == 0 || !IsWindow(w)) return false;
+    IntPtr fg = GetForegroundWindow();
+    if (fg == w) return true;
+    uint pid; uint ft = GetWindowThreadProcessId(fg, out pid); uint me = GetCurrentThreadId();
+    keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    bool attached = ft != 0 && ft != me && AttachThreadInput(me, ft, true);
+    BringWindowToTop(w);
+    bool ok = SetForegroundWindow(w);
+    if (attached) AttachThreadInput(me, ft, false);
+    return ok;
+  }
+}
+
 public class CDOutput { public string id; public string name; public bool isDefault; }
 
 public static class CDAudio {
@@ -153,6 +180,7 @@ while ($true) {
         'output' { [CDAudio]::SetOutput([string]$cmd.value); Say @{ type = 'audio'; volume = [CDAudio]::GetVolume(); mute = [CDAudio]::GetMute(); outputs = @([CDAudio]::Outputs()) } }
         'battery' { $lastBattery = $null; $tick = 0 }
         'stream' { $stream = [bool]$cmd.value }
+        'focus'  { $before = [CDWin]::Foreground(); $ok = [CDWin]::Focus([long]$cmd.value); Say @{ type = 'focused'; ok = $ok; previous = "$before" } }
       }
     } catch { Say @{ type = 'error'; message = "$_" } }
   }
@@ -228,6 +256,7 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'mute') f.mute = cmd.value;
   if (cmd.cmd === 'output') f.out = cmd.value;
   if (cmd.cmd === 'battery') return setTimeout(() => emit({ type: 'battery', value: '2:2' }), 30);
+  if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
   setTimeout(() => emit({ type: 'audio', volume: f.volume, mute: f.mute, outputs: f.outputs.map((o) => ({ ...o, isDefault: o.id === f.out })) }), 30);
 }
 function send(cmd) {

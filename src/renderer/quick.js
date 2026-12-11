@@ -121,6 +121,8 @@
     if (name === 'b' || name === 'start') { if (mode === 'output') { mode = 'main'; focus = q.inGame ? 3 : 2; render(); } else close(); }
   }
 
+  // A click on the dimmed area outside the menu closes it, like Steam's overlay.
+  document.addEventListener('mousedown', (e) => { if (isOpen && !document.getElementById('panel').contains(e.target)) close(); });
   deck.quick.onOpen((info) => { document.documentElement.dataset.theme = (info && info.theme) || 'midnight'; open(); });
   deck.quick.onHide(() => { Object.values(repeatTimers).forEach((id) => { clearTimeout(id); clearInterval(id); }); isOpen = false; document.body.classList.remove('open'); });
   deck.quick.onAudio((a) => {

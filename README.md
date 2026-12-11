@@ -134,6 +134,11 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.3.4
+
+- The quick menu is now a full-screen overlay like Steam's: the game stays visible behind a dark see-through layer, the menu sits on the right, and it takes the controller and keyboard focus while open. When it closes, focus goes back to the game. Clicking the dimmed area also closes it.
+- Tip: games set to "borderless" or "windowed fullscreen" show behind the overlay. Games in exclusive fullscreen step aside (minimize) while it's open, the same as with Alt+Tab.
+
 ## What's new in 0.3.3
 
 - Microphone and camera for websites (Discord voice, video calls): when a site asks, CouchDeck shows "Let discord.com use your microphone?" with Allow, Allow this time only and Block. The answer is remembered for that site.
