@@ -687,7 +687,12 @@ function startHelper() {
     } else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') sendUi('quick:audio', msg);
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
-    else if (msg.type === 'focused') { if (msg.previous && msg.previous !== '0' && !quickPrevWindow && quickWin && !quickWin.isDestroyed() && msg.previous !== nativeHandle(quickWin) && msg.previous !== nativeHandle(win)) quickPrevWindow = msg.previous; }
+    else if (msg.type === 'focused') {
+      if (msg.previous && msg.previous !== '0' && !quickPrevWindow && quickWin && !quickWin.isDestroyed() && msg.previous !== nativeHandle(quickWin) && msg.previous !== nativeHandle(win)) {
+        quickPrevWindow = msg.previous;
+        if (gameSession) gameSession.window = msg.previous; // the game's window, for "Resume game" later
+      }
+    }
     else if (msg.type === 'error' && DEV) console.warn('helper:', msg.message);
   });
   if (DEV && process.env.COUCHDECK_FAKE_HELPER) winhelper.startFake(); else winhelper.start(USER_DATA());
@@ -780,14 +785,24 @@ function hideQuickMenu() {
   if (gameSession && quickPrevWindow) winhelper.send({ cmd: 'focus', value: quickPrevWindow });
   quickPrevWindow = null;
   // Not in a game: hand the controller back to CouchDeck. In a game, Windows gives focus back to the game.
-  if (!gameSession && win && !win.isDestroyed() && !win.isMinimized()) { win.focus(); win.webContents.focus(); }
+  if (!gameSession && win && !win.isDestroyed() && !win.isMinimized()) {
+    win.focus();
+    // Back to whatever had the controller: the web page when the browser or Discord is showing, else the menus.
+    // (Focusing the menus while a page was on screen left the page without the controller.)
+    if (browserVisible && activeTab) activeTab.view.webContents.focus(); else win.webContents.focus();
+  }
 }
 function bringLauncherForward() {
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.setAlwaysOnTop(true, 'screen-saver');
-  win.show(); win.moveTop(); win.focus(); win.webContents.focus();
+  win.show(); win.moveTop(); win.focus(); focusCurrent();
   setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
+}
+// Give keyboard/controller focus to what's on screen: the web page (browser or Discord) or the menus.
+function focusCurrent() {
+  if (!win || win.isDestroyed()) return;
+  if (browserVisible && activeTab) activeTab.view.webContents.focus(); else win.webContents.focus();
 }
 ipcMain.on('quick:close', () => hideQuickMenu());
 ipcMain.on('quick:goto', (_e, view) => {
@@ -811,9 +826,16 @@ ipcMain.on('quick:volume', (_e, v) => winhelper.send({ cmd: 'volume', value: Mat
 ipcMain.on('quick:mute', (_e, v) => winhelper.send({ cmd: 'mute', value: !!v }));
 ipcMain.on('quick:output', (_e, id) => winhelper.send({ cmd: 'output', value: String(id) }));
 // Back to the game: step aside so Windows gives the game the screen again.
+// "Resume game": put the running game back in front, even if CouchDeck was opened over it (to browse, Discord...).
 ipcMain.on('quick:resume', () => {
-  if (launcherQuick) { launcherQuick = false; if (gameSession && win && !win.isDestroyed()) win.minimize(); return; }
-  hideQuickMenu();
+  launcherQuick = false;
+  const target = (gameSession && gameSession.window) || quickPrevWindow;
+  if (quickVisible()) { quickPrevWindow = null; quickWin.hide(); }
+  if (!gameSession) { hideQuickMenu(); return; }
+  // Step the launcher aside (Windows then hands the screen to the window behind it, normally the game)...
+  if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.minimize();
+  // ...and if we know the game's window, bring that one back explicitly (restores it if it was minimized).
+  if (target) setTimeout(() => winhelper.send({ cmd: 'focus', value: target }), 150);
 });
 ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 
@@ -830,7 +852,7 @@ function returnToLauncher() {
   win.show();
   win.moveTop();
   win.focus();
-  win.webContents.focus();
+  focusCurrent();
   setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
 }
 ipcMain.handle('lib:openConfig', () => shell.openPath(library.manualGamesPath(USER_DATA())));

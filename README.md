@@ -135,6 +135,12 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.4.2
+
+- Quick menu: left/right no longer move the focus up or down. The full-screen menu redraws when the volume changes, and the (hidden) mouse pointer resting over it was "hovering" a row and stealing the focus; only real mouse movement counts now. Left/right also switch the sound output on the Sound output row.
+- Quick menu: "Resume <game>" brings the running game back to the front, even after you opened CouchDeck over it to browse or use Discord. CouchDeck steps aside and the game gets the screen and the controller again.
+- The controller no longer gets stuck in the menus behind a web page or Discord after closing the quick menu or coming back from a game: focus goes back to whatever is on screen.
+
 ## What's new in 0.4.1
 
 Lighter on small PCs, with nothing taken away:

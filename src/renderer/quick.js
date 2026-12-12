@@ -6,6 +6,11 @@
   let mode = 'main'; // or 'output' (the list of sound outputs)
   let focus = 0;
   let isOpen = false;
+  // Chromium sends a pretend mouse move whenever the menu redraws under the (hidden) mouse pointer. Hovering used to
+  // move the focus, so changing the volume made the focus jump to whatever row sat under the pointer. Now only real
+  // mouse movement counts.
+  let lastRealMouse = -1e9;
+  window.addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY)) lastRealMouse = performance.now(); }, true);
 
   function items() {
     const list = [];
@@ -14,7 +19,7 @@
       if (!q.outputs.length) list.push({ key: 'none', label: 'No sound outputs found', run: () => {} });
       return list;
     }
-    if (q.inGame) list.push({ key: 'resume', label: '▶  Resume game', primary: true, run: close });
+    if (q.inGame) list.push({ key: 'resume', label: q.game ? `▶  Resume ${q.game}` : '▶  Resume game', primary: true, run: resume });
     if (q.helper) {
       list.push({ key: 'volume', label: `Volume ${q.volume === null ? '' : Math.round(q.volume * 100) + '%'}`, slider: true, muted: q.mute, run: () => deck.quick.mute(!q.mute) });
       list.push({ key: 'mute', label: q.mute ? 'Sound is muted' : 'Mute', value: q.mute ? 'Unmute' : '', run: () => deck.quick.mute(!q.mute) });
@@ -42,7 +47,7 @@
       const l = document.createElement('span'); l.className = 'label'; l.textContent = it.label; el.appendChild(l);
       if (it.slider) { const s = document.createElement('span'); s.className = 'slider'; const b = document.createElement('b'); b.style.width = `${Math.round((q.volume ?? 0) * 100)}%`; s.appendChild(b); el.appendChild(s); }
       else if (it.value) { const v = document.createElement('span'); v.className = 'value'; v.textContent = it.value; el.appendChild(v); }
-      el.addEventListener('mouseenter', () => { focus = i; mark(); });
+      el.addEventListener('mouseenter', () => { if (performance.now() - lastRealMouse < 150) { focus = i; mark(); } });
       el.addEventListener('click', () => { focus = i; it.run(); });
       box.appendChild(el);
     });
@@ -50,7 +55,7 @@
     hints.textContent = '';
     const hint = (color, glyph, text) => { const s = document.createElement('span'); const b = document.createElement('b'); b.style.background = color; b.textContent = glyph; s.append(b, text); hints.appendChild(s); };
     hint('#3fb950', 'A', 'Select');
-    if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Volume');
+    if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Adjust');
     hint('#e5534b', 'B', mode === 'output' ? 'Back' : 'Close');
   }
   function mark() { [...document.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('focused', i === focus)); }
@@ -93,6 +98,11 @@
     document.body.classList.remove('open');
     setTimeout(() => deck.quick.close(), 200);
   }
+  function resume() {
+    isOpen = false;
+    document.body.classList.remove('open');
+    deck.quick.resume();
+  }
   function goto(view) {
     isOpen = false;
     document.body.classList.remove('open');
@@ -116,7 +126,18 @@
     if (name === 'up') { focus = (focus - 1 + list.length) % list.length; mark(); return; }
     if (name === 'down') { focus = (focus + 1) % list.length; mark(); return; }
     const cur = list[focus];
-    if ((name === 'left' || name === 'right') && cur && cur.key === 'volume') { changeVolume(name === 'left' ? -0.05 : 0.05); return; }
+    if (name === 'left' || name === 'right') {
+      // Left/right only ever change the row you're on; they never move up or down.
+      if (cur && cur.key === 'volume') changeVolume(name === 'left' ? -0.05 : 0.05);
+      else if (cur && cur.key === 'output' && q.outputs.length > 1) {
+        const i = Math.max(0, q.outputs.findIndex((o) => o.isDefault));
+        const next = q.outputs[(i + (name === 'right' ? 1 : -1) + q.outputs.length) % q.outputs.length];
+        q.outputs.forEach((o) => { o.isDefault = o === next; });
+        deck.quick.output(next.id);
+        render();
+      }
+      return;
+    }
     if (name === 'a' && cur) { cur.run(); return; }
     if (name === 'b' || name === 'start') { if (mode === 'output') { mode = 'main'; focus = q.inGame ? 3 : 2; render(); } else close(); }
   }
