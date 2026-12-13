@@ -135,6 +135,13 @@ Browser menu > "Controller on this tab":
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
 
+## What's new in 0.4.3
+
+Smoother and safer, with nothing taken away:
+- Coming back to CouchDeck (after a game, the quick menu or Alt+Tab) no longer rescans every game store each time. A scan from the last minute is reused, and two scans never run at once, so CouchDeck doesn't stall for a moment on a small PC. Settings > "Rescan installed games" still always scans fresh.
+- Settings are saved to a temporary file first and then swapped in, so turning the PC off in the middle of a save can't damage them. If settings.json does get damaged, CouchDeck no longer starts first-run setup again; it keeps the damaged copy as settings.json.damaged.
+- Stream games: after someone else signs in to Steam, the previous account's games are no longer shown when Steam can't be reached.
+
 ## What's new in 0.4.2
 
 - Quick menu: left/right no longer move the focus up or down. The full-screen menu redraws when the volume changes, and the (hidden) mouse pointer resting over it was "hovering" a row and stealing the focus; only real mouse movement counts now. Left/right also switch the sound output on the Sound output row.
