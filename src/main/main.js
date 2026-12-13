@@ -987,7 +987,9 @@ ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
     case 'cycleTab': {
       if (!tabs.length) break;
       const i = tabs.indexOf(activeTab);
-      activate(tabs[(i + value + tabs.length) % tabs.length].id);
+      // From Discord (not in the tab strip): RT goes to the first tab, LT to the last, instead of skipping one.
+      const next = i < 0 ? (value > 0 ? 0 : tabs.length - 1) : (i + value + tabs.length) % tabs.length;
+      activate(tabs[next].id);
       if (browserVisible && activeTab) activeTab.view.webContents.focus();
       break;
     }

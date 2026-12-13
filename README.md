@@ -55,7 +55,9 @@ To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns 
 | | Guide / Home key | Jump to Home |
 | Game | A | Details (Play, guides, store page) |
 | | X | Play right away |
-| Library | View/Select | Sort A–Z or by recently played |
+| Library | View/Select | Sort A–Z, by recently played or by most played |
+| | LT / RT | Jump to the previous / next letter (A–Z), or a few rows at a time |
+| Settings | LT / RT | Jump several rows up / down |
 | Browser | Left stick | Move the cursor (gentle tilt = precise, full tilt = fast) |
 | | Right stick | Scroll whatever is under the cursor |
 | | D-pad | Jump the cursor to the next link or button in that direction |
@@ -134,6 +136,14 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.4.4
+
+Small fixes for getting around with the controller:
+- Home keeps your place. Coming back to CouchDeck (after a game, the quick menu or Alt+Tab) used to send the focus back to the first game every time; now the same game or web tile stays selected, and the Library keeps your place too. When nothing changed, the screen isn't redrawn at all.
+- Fixed: on Home, adding a game to favorites from its details moved the focus out of the details, so the next A press opened a different game. The focus now stays on the favorites button.
+- Library: LT / RT jump to the previous / next starting letter when sorted A–Z (the letter shows briefly), or a few rows at a time in the other sorts. In Settings they skip several rows.
+- Browser: from Discord, RT now goes to your first tab and LT to your last, instead of skipping one.
 
 ## What's new in 0.4.3
 

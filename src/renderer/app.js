@@ -55,8 +55,8 @@
         if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
         return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
       }
-      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['rb', 'Switch section']]);
-      case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['rb', 'Switch section']]);
+      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['lt', ''], ['rt', state.libSort === 'name' ? 'Jump letter' : 'Jump'], ['rb', 'Switch section']]);
+      case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['lt', ''], ['rt', 'Jump'], ['rb', 'Switch section']]);
       case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
       case 'browser':
         if (state.browser.fullscreen) return setHints([['b', 'Exit fullscreen']]);
@@ -308,7 +308,38 @@
     if (g.favorite && !star) { star = document.createElement('span'); star.className = 'fav-star'; star.textContent = '★'; cardEl.querySelector('.cover').appendChild(star); }
     if (!g.favorite && star) star.remove();
   }
+  // What has focus in a view, described so it can be found again after the view is rebuilt.
+  function focusKey(view) {
+    const f = state.focus[view];
+    if (!f || !f.isConnected) return null;
+    const row = f.closest('#recent-track, #fav-track, #shortcuts, #grid, #lib-filters');
+    return { id: f.id || null, game: f.dataset.game || null, action: f.dataset.action || null, value: f.dataset.value || null, url: f.dataset.url || null,
+      row: row ? row.id : null, index: row ? [...row.children].indexOf(f) : -1 };
+  }
+  function findAgain(key, scope) {
+    if (!key) return null;
+    if (key.id) return document.getElementById(key.id);
+    const row = key.row && document.getElementById(key.row);
+    const items = row ? [...row.children] : $$('.focusable', scope);
+    const same = items.find((el) => (key.game ? el.dataset.game === key.game
+      : key.url ? el.dataset.url === key.url
+        : el.dataset.action === key.action && (el.dataset.value || null) === key.value));
+    if (same) return same;
+    // The game left that row: the card now in its place, else the row's last one.
+    return row && row.children.length ? row.children[Math.min(Math.max(key.index, 0), row.children.length - 1)] : null;
+  }
+  // Put a view's focus on el without stealing it from a menu or pop-up that's open over the view.
+  function placeFocus(view, el) {
+    if (!el) { state.focus[view] = null; return; }
+    if (state.view === view && !state.overlay) { setFocus(el, { silent: true }); return; }
+    const prev = state.focus[view];
+    if (prev && prev !== el) prev.classList.remove('focused');
+    el.classList.add('focused');
+    state.focus[view] = el;
+    if (state.view === view) onFocusChanged(el);
+  }
   function renderHome() {
+    const was = focusKey('home');
     const track = $('#recent-track');
     track.innerHTML = '';
     const recent = [...state.games].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 14);
@@ -328,8 +359,10 @@
     $('#view-home').classList.toggle('with-favs', favs.length > 0);
 
     renderTiles();
-    state.focus.home = null;
-    if (state.view === 'home') setFocus(track.firstElementChild, { silent: true });
+    // Stay where you were: the same game (or tile) keeps focus after the rows are rebuilt, instead of jumping back
+    // to the first card every time CouchDeck comes back to the front.
+    const back = findAgain(was, $('#view-home'));
+    placeFocus('home', back && back.isConnected ? back : track.firstElementChild);
   }
 
   // Only the web tiles row: reordering or renaming a tile must not rebuild (and flicker) the game rows.
@@ -548,7 +581,9 @@
     updateHints();
   }
 
-  function renderLibrary() {
+  // keep: after a rescan, stay on the same game; a new filter or sort starts at the top.
+  function renderLibrary({ keep } = {}) {
+    const was = keep ? focusKey('library') : null;
     const sources = ['All', ...new Set(state.games.map((g) => g.source))];
     const f = $('#lib-filters');
     f.innerHTML = '';
@@ -570,8 +605,10 @@
     list.forEach((g) => grid.appendChild(card(g)));
     $('#lib-count').textContent = list.length;
     $('#lib-empty').hidden = list.length > 0;
-    state.focus.library = null;
-    if (state.view === 'library') setFocus(grid.firstElementChild || f.firstElementChild, { silent: true });
+    const back = findAgain(was, $('#view-library'));
+    if (back && back.isConnected) placeFocus('library', back);
+    else if (state.view === 'library') placeFocus('library', grid.firstElementChild || f.firstElementChild);
+    else state.focus.library = null;
   }
 
   // ---------- details ----------
@@ -1338,7 +1375,7 @@
   async function refreshStream() {
     toast('Asking Steam for your games…', 3000);
     state.games = await deck.scan({ forceStream: true });
-    renderHome(); renderLibrary();
+    renderHome(); renderLibrary({ keep: true });
     const st = await deck.streamStatus();
     const n = state.games.filter((g) => g.stream).length;
     if (!st.account) toast('No Steam account found on this PC. Sign in to the Steam app first', 6000);
@@ -1348,7 +1385,7 @@
   async function rescan(announce) {
     state.games = await deck.scan();
     renderHome();
-    renderLibrary();
+    renderLibrary({ keep: true });
     if (announce) {
       const by = {};
       state.games.forEach((g) => { by[g.source] = (by[g.source] || 0) + 1; });
@@ -1502,6 +1539,7 @@
       case 'y': return openSearch();
       case 'lb': return cycleView(-1);
       case 'rb': return cycleView(1);
+      case 'lt': case 'rt': return jump(n === 'rt' ? 1 : -1);
       case 'b': if (state.view !== 'home') showView('home'); return;
       case 'select':
         if (state.view === 'library') { state.libSort = { name: 'recent', recent: 'played', played: 'name' }[state.libSort] || 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
@@ -1513,6 +1551,43 @@
         { label: 'Settings', run: () => showView('settings') },
         { label: 'Power options (exit, sleep, restart, shut down)', run: () => showView('power') },
       ]);
+    }
+  }
+
+  // Triggers skip through long lists: in the Library sorted A–Z, to the next (RT) or previous (LT) starting letter;
+  // otherwise a screenful at a time. Settings skip several rows.
+  const firstLetter = (g) => { const c = (g && g.name || '').trim().normalize('NFD').charAt(0).toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
+  function jump(d) {
+    const f = currentFocus();
+    if (state.view === 'library') {
+      const cards = $$('#grid .card');
+      if (!cards.length) return;
+      let i = cards.indexOf(f);
+      if (i < 0) { setFocus(cards[d > 0 ? 0 : cards.length - 1]); return; }
+      if (state.libSort === 'name') {
+        const at = firstLetter(gameById(cards[i].dataset.game));
+        let j = i;
+        if (d > 0) { while (j < cards.length && firstLetter(gameById(cards[j].dataset.game)) === at) j++; }
+        else {
+          // LT: the start of this letter, or of the previous letter when already at the start.
+          while (j > 0 && firstLetter(gameById(cards[j - 1].dataset.game)) === at) j--;
+          if (j === i && j > 0) { const prev = firstLetter(gameById(cards[j - 1].dataset.game)); j--; while (j > 0 && firstLetter(gameById(cards[j - 1].dataset.game)) === prev) j--; }
+        }
+        if (j >= cards.length || j === i) { window.Sound.play('error'); return; }
+        setFocus(cards[j]);
+        toast(firstLetter(gameById(cards[j].dataset.game)), 900);
+        return;
+      }
+      const perRow = Math.max(1, cards.filter((c) => c.offsetTop === cards[0].offsetTop).length);
+      const target = Math.max(0, Math.min(cards.length - 1, i + d * perRow * 3));
+      if (target !== i) setFocus(cards[target]);
+      return;
+    }
+    if (state.view === 'settings') {
+      const rows = $$('#settings-list .setting');
+      const i = rows.indexOf(f);
+      const target = Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + d * 6));
+      if (rows[target] && target !== i) setFocus(rows[target]);
     }
   }
 
@@ -1634,6 +1709,7 @@
     if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile')) { setFocus(f); activate(f); }
   });
 
+  const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0].join('|')).join('\n');
   deck.browser.onState(renderTabs);
   deck.browser.onEmpty(() => showView('home'));
   deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
@@ -1642,7 +1718,16 @@
     document.body.classList.toggle('inactive', !focused);
     // Back in front: pick up games installed or played meanwhile. Not before the first scan at start (that one is
     // already running), and a scan from the last minute is reused, so coming back from a game doesn't stall.
-    if (focused && state.booted) deck.scan({ maxAge: 60000 }).then((g) => { state.games = g; renderHome(); }).catch(() => {});
+    // Nothing changed (the usual case): leave the screen alone. Otherwise redraw Home and the Library in place.
+    if (focused && state.booted) {
+      deck.scan({ maxAge: 60000 }).then((g) => {
+        const changed = gamesSig(g) !== gamesSig(state.games);
+        // Keep cover art found in the background (Battle.net / Epic) for the cards that stay on screen.
+        for (const x of g) { const f = artFound[x.id]; if (f) Object.assign(x, { cover: x.cover || f.cover, hero: x.hero || f.hero, icon: x.icon || f.icon }); }
+        state.games = g;
+        if (changed) { renderHome(); renderLibrary({ keep: true }); }
+      }).catch(() => {});
+    }
   });
 
   (async function boot() {
