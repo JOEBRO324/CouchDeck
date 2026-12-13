@@ -143,6 +143,8 @@
   // ---------- views ----------
   let browserShowTimer = null;
   // Discord is its own nav section, but on screen it's the browser showing CouchDeck's Discord tab (no tab strip).
+  // The Discord section: on unless turned off in Settings, and always off in extreme performance mode.
+  function discordSectionOn() { return state.settings.discordSection !== false && !state.settings.extremePerformance; }
   function navKey() { return state.view === 'browser' && state.discordMode ? 'discord' : state.view; }
   function setDiscordMode(on) {
     state.discordMode = !!on;
@@ -219,6 +221,7 @@
   }
   function setBackdrop(url) {
     if (!url || url === heroUrl) return;
+    if (state.settings.extremePerformance) return; // no full-screen game art behind Home: one less big picture to decode
     heroUrl = url;
     const img = new Image();
     img.onload = () => {
@@ -768,9 +771,24 @@
   });
   deck.quick.onBattery((b) => { quick.battery = b; if (state.overlay === 'quick') renderBattery(); });
 
-  // Generic menu: items = [{ label, run }]
-  function openMenu(title, items) {
+  // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
+  // choices, for warnings that need to say more than one line.
+  function openMenu(title, items, { body } = {}) {
     $('#menu-title').textContent = title;
+    const text = $('#menu-body');
+    text.textContent = '';
+    text.hidden = !body;
+    $('#menu .menu-panel').classList.toggle('wide', !!body);
+    if (body) {
+      const para = (t, cls) => { if (!t) return; const el = document.createElement('p'); if (cls) el.className = cls; el.textContent = t; text.appendChild(el); };
+      para(body.intro);
+      if (body.list && body.list.length) {
+        const ul = document.createElement('ul');
+        for (const line of body.list) { const li = document.createElement('li'); li.textContent = line; ul.appendChild(li); }
+        text.appendChild(ul);
+      }
+      para(body.outro, 'menu-note');
+    }
     const box = $('#menu-items');
     box.innerHTML = '';
     box.dataset.row = 'menu';
@@ -861,7 +879,7 @@
   // ---------- browser ----------
   function openWeb(urlOrQuery, newTab) {
     if (state.overlay) closeOverlay({ silent: true });
-    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && state.settings.discordSection !== false) { showView('discord'); return; }
+    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && discordSectionOn()) { showView('discord'); return; }
     if (urlOrQuery) deck.browser.open(urlOrQuery, newTab && state.browser.tabs.length > 0);
     showView('browser');
   }
@@ -1066,9 +1084,13 @@
       { label: 'Web search engine', value: ENGINES[s.searchEngine] || 'Google', run: () => cycleSetting('searchEngine', Object.keys(ENGINES)) },
       { label: 'Interface sounds', value: s.sounds ? 'On' : 'Off', run: () => toggleSetting('sounds') },
       { label: 'Style', desc: 'Change the whole look: colours, light or dark, monochrome and more', value: (THEMES.find((t) => t.id === (s.theme || 'midnight')) || THEMES[0]).name, run: () => chooseTheme() },
-      { label: 'Animated backgrounds', desc: 'Slow moving colour behind the menus (each style has its own)', value: s.animatedBackground !== false ? 'On' : 'Off', run: () => saveSetting({ animatedBackground: s.animatedBackground === false }) },
-      { label: 'Performance mode', desc: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle', value: s.performanceMode ? 'On' : 'Off', run: () => toggleSetting('performanceMode') },
-      { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
+      s.extremePerformance
+        ? { label: 'Animated backgrounds', desc: 'Off while extreme performance mode is on', value: 'Off', run: () => extremeNote() }
+        : { label: 'Animated backgrounds', desc: 'Slow moving colour behind the menus (each style has its own)', value: s.animatedBackground !== false ? 'On' : 'Off', run: () => saveSetting({ animatedBackground: s.animatedBackground === false }) },
+      { label: 'Performance mode', desc: PERF_DESC[perfLevel()], value: PERF_NAMES[perfLevel()], run: () => performanceMenu() },
+      s.extremePerformance
+        ? { label: 'Startup animation', desc: 'Off while extreme performance mode is on', value: 'Off', run: () => extremeNote() }
+        : { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
       { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
       { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
@@ -1090,13 +1112,63 @@
       { label: 'Run first-time setup again', desc: 'Style, stores and startup options in five quick steps', value: '›', run: () => openSetup() },
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
-      { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
+      s.extremePerformance
+        ? { label: 'Quick menu in games', desc: 'Extreme performance mode: the Xbox button brings CouchDeck forward with the quick menu (no extra overlay window)', value: 'Switch to CouchDeck', run: () => extremeNote() }
+        : { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
       { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with a Stream button (Steam Remote Play from your other PC). A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
-      { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
+      s.extremePerformance
+        ? { label: 'Discord section', desc: 'Off while extreme performance mode is on. Discord still opens as a normal web page', value: 'Off', run: () => extremeNote() }
+        : { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
       ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
   }
+  // ---------- performance mode: Off / On / Extreme ----------
+  const PERF_NAMES = { off: 'Off', on: 'On', extreme: 'Extreme' };
+  const PERF_DESC = {
+    off: 'Every effect on. Choose On or Extreme for slower PCs',
+    on: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle',
+    extreme: 'For very weak PCs like compute sticks: Discord section, animations, backgrounds, intro, mini player and more are off',
+  };
+  function perfLevel() { const s = state.settings; return s.extremePerformance ? 'extreme' : s.performanceMode ? 'on' : 'off'; }
+  function performanceMenu() {
+    const cur = perfLevel();
+    const mark = (k) => (k === cur ? '✓  ' : '');
+    openMenu('Performance mode', [
+      { label: `${mark('off')}Off: every effect on`, run: () => setPerformance('off') },
+      { label: `${mark('on')}On: fewer effects, idles during games`, run: () => setPerformance('on') },
+      { label: `${mark('extreme')}Extreme: for compute sticks and very weak PCs…`, run: () => { if (cur !== 'extreme') setTimeout(extremeWarning, 250); } },
+    ]);
+    const now = $$('#menu-items .menu-item').find((b) => b.textContent.startsWith('✓'));
+    if (now) setFocus(now, { silent: true });
+  }
+  // Warning first, with Cancel focused, so a stray A press can't switch it on.
+  function extremeWarning() {
+    openMenu('Turn on extreme performance mode?', [
+      { label: 'Cancel', run: () => {} },
+      { label: 'Turn on extreme performance mode', run: () => setPerformance('extreme') },
+    ], { body: {
+      intro: 'For very weak PCs that are mostly meant to run a browser, like Intel Compute Sticks. Home stays the same, and everything from Performance mode stays on. This also turns off:',
+      list: [
+        "The Discord section. Discord is closed instead of kept running, so voice chat won't stay connected in the background or during games. Discord still opens as a normal web page",
+        'All animations and moving backgrounds, and the game art behind Home',
+        'The startup intro video',
+        'The mini player: videos no longer pop out into a small window when you leave a tab',
+        'The see-through quick menu over games. The Xbox button brings CouchDeck forward with the quick menu instead',
+        "Keeping web tabs loaded: tabs you aren't looking at are unloaded after 1 minute (instead of 15) and reload when you go back",
+        'Smooth scrolling in web pages, and instant Back to the previous page (from the next time CouchDeck starts)',
+      ],
+      outro: '⚠ Web pages and Discord take a little longer to come back. Settings > Performance mode turns it off again.',
+    } });
+  }
+  async function setPerformance(level) {
+    const wasExtreme = !!state.settings.extremePerformance;
+    await saveSetting({ performanceMode: level !== 'off', extremePerformance: level === 'extreme' });
+    if (level === 'extreme' && !wasExtreme) toast('Extreme performance mode is on. Smooth scrolling changes the next time CouchDeck starts', 4500);
+    else if (level !== 'extreme' && wasExtreme) toast('Extreme performance mode is off. Some changes finish the next time CouchDeck starts', 4000);
+  }
+  function extremeNote() { toast('Turned off by extreme performance mode (Settings > Performance mode)', 3200); }
+
   function renderSettings() {
     const list = $('#settings-list');
     const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
@@ -1127,10 +1199,12 @@
   }
   function applySettings() {
     window.Sound.enabled = !!state.settings.sounds;
-    document.body.classList.toggle('perf', !!state.settings.performanceMode);
-    document.body.classList.toggle('still', state.settings.animatedBackground === false);
+    const extreme = !!state.settings.extremePerformance;
+    document.body.classList.toggle('perf', !!state.settings.performanceMode || extreme);
+    document.body.classList.toggle('extreme', extreme);
+    document.body.classList.toggle('still', state.settings.animatedBackground === false || extreme);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
-    $('#nav-discord').hidden = state.settings.discordSection === false;
+    $('#nav-discord').hidden = !discordSectionOn();
     requestAnimationFrame(moveNavIndicator);
   }
   const THEMES = [
@@ -1735,7 +1809,7 @@
     state.settings = info.settings;
     state.version = info.version;
     state.discord = await deck.discordAvailable();
-    if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false, state.settings.sounds !== false);
+    if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
     applySettings();
     state.games = await deck.scan();
     state.booted = true;

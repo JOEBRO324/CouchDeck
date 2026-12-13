@@ -111,7 +111,8 @@ The cost is memory: about 250–400 MB with a page or two open. To stay light, t
 interface is plain HTML/CSS/JS with no framework, every animation is GPU-only
 (transform and opacity), hidden tabs are throttled, at most 8 tabs are kept, and the launcher stops polling
 the controller and pauses its animations while a game has focus. "Performance mode" in Settings removes blur
-and glow effects for slower machines or 4K TVs.
+and glow effects for slower machines or 4K TVs, and its "Extreme" setting goes further for very weak PCs such as
+Intel Compute Sticks (see What's new in 0.4.5).
 
 Lighter options (Tauri, or a native C#/WPF app like Playnite) save memory but make the embedded browser
 much harder to get right, especially typing into web pages with a controller.
@@ -136,6 +137,33 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.4.5
+
+Extreme performance mode, and lighter everywhere:
+- Settings > Performance mode now has three settings: Off, On and Extreme. Extreme is for very weak PCs that are
+  mostly meant to run a browser, like Intel Compute Sticks. Choosing it shows a warning that lists what it turns
+  off, with Cancel selected first. Home stays the same. On top of everything Performance mode does, Extreme turns off:
+  - the Discord section: Discord is closed instead of kept running, so voice chat doesn't stay connected in the
+    background or during games (Discord still opens as a normal web page from Home or the browser);
+  - every animation and moving background, and the game art behind Home;
+  - the startup intro video;
+  - the mini player (videos no longer pop out when you leave a tab);
+  - the see-through quick menu window over games: the Xbox button brings CouchDeck forward with its quick menu instead;
+  - keeping web tabs loaded: tabs you aren't looking at are unloaded after 1 minute and reload when you go back;
+  - smooth scrolling in web pages and instant Back (these two change the next time CouchDeck starts).
+  It also checks whether a game has closed every 8 seconds instead of every 5. The ad blocker stays on, since
+  blocking ads makes pages lighter.
+- Performance mode (On): tabs you aren't looking at sleep after 5 minutes instead of 15, and no GPU layers are kept
+  for backgrounds that no longer move.
+- After a game in performance mode, only the tab you were on loads again. The other tabs come back asleep (with
+  their titles) and load when you switch to them, instead of every page loading at once.
+- Everywhere: game cards no longer each keep their own GPU layer (this added up with a big library), the sound
+  effects engine rests when nothing is playing, and the intro video isn't read at all when it's turned off.
+- Fixed: after a game in performance mode, going to Discord first and then to the browser lost your tabs and
+  opened a blank home page. They come back now.
+- Fixed: turning off Settings > Discord section hid it from the top bar but left Discord running in the
+  background. It's closed now.
 
 ## What's new in 0.4.4
 

@@ -6,7 +6,7 @@
   if (!el) return;
   const video = document.createElement('video');
   video.src = 'assets/intro.mp4';
-  video.preload = 'auto';
+  video.preload = 'none'; // nothing is read or decoded until it really plays (it never does when turned off)
   video.playsInline = true;
   video.muted = true; // until settings say otherwise
   el.appendChild(video);
@@ -26,6 +26,7 @@
   function start(sounds) {
     if (started || done) return;
     started = true;
+    video.preload = 'auto';
     video.muted = !sounds;
     video.play().catch(() => { video.muted = true; video.play().catch(finish); });
   }
