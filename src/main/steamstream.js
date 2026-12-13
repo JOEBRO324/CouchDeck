@@ -80,6 +80,9 @@ async function streamableGames(userData, installedIds, { force = false } = {}) {
   // With a saved list, a stale one is refreshed in the background (used from the next scan) so startup isn't held up.
   if (force || (stale && !(cache.games || []).length) || cache.steamId !== steamId) await refresh();
   else if (stale) refresh();
+  // A list saved for a different Steam account (someone else signed in to Steam, and Steam couldn't be reached
+  // to fetch theirs) isn't this account's games: show none rather than the wrong ones.
+  if (cache.steamId && cache.steamId !== steamId) return [];
   const installed = new Set(installedIds);
   return (cache.games || []).filter((g) => !installed.has(`steam:${g.appid}`)).map((g) => ({
     id: `stream:${g.appid}`,

@@ -63,7 +63,16 @@ let settings = { ...DEFAULT_SETTINGS };
 const settingsPath = () => path.join(USER_DATA(), 'settings.json');
 function loadSettings() {
   let existed = false;
-  try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) }; existed = true; } catch { /* first run */ }
+  let raw = null;
+  try { raw = fs.readFileSync(settingsPath(), 'utf8'); } catch { /* first run */ }
+  if (raw !== null) {
+    existed = true;
+    try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw.replace(/^﻿/, '')) }; } catch {
+      // Damaged file (e.g. an older version was cut off mid-save): start from defaults without re-running first-run
+      // setup, and keep the damaged copy next to it instead of overwriting it on the next save.
+      try { fs.copyFileSync(settingsPath(), settingsPath() + '.damaged'); } catch { /* not important */ }
+    }
+  }
   // First-run setup: only for a brand-new install; people updating from an older version skip it.
   if (settings.setupDone === undefined) settings.setupDone = existed;
   if (DEV && process.env.COUCHDECK_SETUP) settings.setupDone = false; // test hook
@@ -95,8 +104,20 @@ function cleanShortcuts(list) {
       color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '#5b8cff',
     }));
 }
+// Written to a temporary file first and then swapped in, so a power cut or "Turn off PC" in the middle of a save
+// can't leave a half-written settings.json (which used to bring back first-run setup and lose favourites and
+// play time). If the swap is refused (an antivirus holding the file, for example), it writes in place as before.
 function saveSettings() {
-  try { fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2)); } catch (e) { console.error(e); }
+  const file = settingsPath();
+  const data = JSON.stringify(settings, null, 2);
+  const tmp = `${file}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, file);
+  } catch {
+    try { fs.writeFileSync(file, data); } catch (e) { console.error(e); }
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+  }
 }
 
 const SEARCH = {
@@ -486,24 +507,51 @@ ipcMain.handle('app:init', () => {
 });
 let sourceCounts = {};
 ipcMain.handle('lib:sources', () => ({ ...sourceCounts }));
-ipcMain.handle('lib:scan', async (_e, opts = {}) => {
-  games = await library.scanAll(USER_DATA(), { includeDemo: settings.showDemoGames });
+// A full scan reads several registry trees and starts PowerShell (Xbox games), which can freeze the launcher
+// for a moment on a small PC. So scans never run two at a time, and the quick refresh CouchDeck does each time
+// it comes back to the front (after a game, the quick menu, Alt+Tab) reuses a scan from the last minute.
+let scannedGames = []; // every game found, before Settings > "Show games from" is applied
+let scannedAt = 0;
+let scanJob = null;
+async function fullScan(opts) {
+  const found = await library.scanAll(USER_DATA(), { includeDemo: settings.showDemoGames });
   // Owned Steam games that aren't installed here: "Stream" from another PC with Steam Remote Play.
-  if (settings.steamStream !== false && !games.some((g) => g.source === 'Demo')) {
-    try { games.push(...await steamstream.streamableGames(USER_DATA(), games.map((g) => g.id), { force: !!opts.forceStream })); } catch { /* offline */ }
+  if (settings.steamStream !== false && !found.some((g) => g.source === 'Demo')) {
+    try { found.push(...await steamstream.streamableGames(USER_DATA(), found.map((g) => g.id), { force: !!opts.forceStream })); } catch { /* offline */ }
+  }
+  // Test hook (running from source only): extra fake games, e.g. to try Battle.net art lookups on Linux.
+  if (DEV && process.env.COUCHDECK_FAKE_GAMES) { try { found.push(...JSON.parse(fs.readFileSync(process.env.COUCHDECK_FAKE_GAMES, 'utf8'))); } catch (e) { console.error(e); } }
+  if (DEV && process.env.COUCHDECK_SCAN_LOG) console.log('SCAN', Date.now());
+  scannedGames = found;
+  scannedAt = Date.now();
+}
+function scanOnce(opts) {
+  if (!scanJob) scanJob = fullScan(opts).finally(() => { scanJob = null; });
+  return scanJob;
+}
+ipcMain.handle('lib:scan', async (_e, opts = {}) => {
+  const maxAge = Number(opts.maxAge) || 0;
+  if (maxAge && !opts.forceStream) {
+    // A quick refresh: join a scan that's already running, or reuse a recent one.
+    // If that scan fails, the last good list is kept.
+    if (scanJob) await scanJob.catch(() => {});
+    else if (!scannedAt || Date.now() - scannedAt > maxAge) await scanOnce(opts).catch(() => {});
+  } else {
+    // A real rescan (Settings changed, a game added...): wait for any running scan, then scan again so the
+    // result reflects the change.
+    if (scanJob) await scanJob.catch(() => {});
+    await scanOnce(opts);
   }
   // Stores turned off in Settings > "Show games from" (or in first-run setup) are left out everywhere.
   sourceCounts = {};
-  for (const g of games) sourceCounts[g.source] = (sourceCounts[g.source] || 0) + 1;
+  for (const g of scannedGames) sourceCounts[g.source] = (sourceCounts[g.source] || 0) + 1;
   const hidden = new Set(settings.hiddenSources || []);
-  games = games.filter((g) => !hidden.has(g.source));
+  games = scannedGames.filter((g) => !hidden.has(g.source));
   for (const g of games) {
     if (settings.recent[g.id]) g.lastPlayed = Math.max(g.lastPlayed || 0, settings.recent[g.id]);
     g.playtime = Math.max(g.storePlaytime || 0, (settings.playtime || {})[g.id] || 0); // seconds
     g.favorite = (settings.favorites || []).includes(g.id);
   }
-  // Test hook (running from source only): extra fake games, e.g. to try Battle.net art lookups on Linux.
-  if (DEV && process.env.COUCHDECK_FAKE_GAMES) { try { games.push(...JSON.parse(fs.readFileSync(process.env.COUCHDECK_FAKE_GAMES, 'utf8'))); } catch (e) { console.error(e); } }
   artwork.apply(games, USER_DATA(), (found) => sendUi('lib:art', found)); // Battle.net / Epic covers
   return games;
 });

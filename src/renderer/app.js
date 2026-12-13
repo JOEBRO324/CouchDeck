@@ -1640,7 +1640,9 @@
   new ResizeObserver(() => { if (state.view === 'browser') sendBrowserBounds(); }).observe($('#browser-viewport'));
   deck.onFocus((focused) => {
     document.body.classList.toggle('inactive', !focused);
-    if (focused) deck.scan().then((g) => { state.games = g; renderHome(); });
+    // Back in front: pick up games installed or played meanwhile. Not before the first scan at start (that one is
+    // already running), and a scan from the last minute is reused, so coming back from a game doesn't stall.
+    if (focused && state.booted) deck.scan({ maxAge: 60000 }).then((g) => { state.games = g; renderHome(); }).catch(() => {});
   });
 
   (async function boot() {
@@ -1651,6 +1653,7 @@
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false, state.settings.sounds !== false);
     applySettings();
     state.games = await deck.scan();
+    state.booted = true;
     renderHome();
     if (!state.settings.setupDone) { const waitIntro = () => ((window.Intro && window.Intro.active) ? setTimeout(waitIntro, 300) : openSetup()); waitIntro(); }
     renderLibrary();
