@@ -168,6 +168,16 @@ Extreme performance mode, and lighter everywhere:
   tabs with that one page. Your tabs come back and the link opens in a new tab beside them.
 - Fixed: turning off the Discord section while Discord was on screen could leave the browser empty the next time
   you opened it. It now shows your last web tab.
+- Fixed: time played was lost when you exited CouchDeck or turned the PC off (from CouchDeck or Windows) while a
+  game was still running. It's saved now.
+- Fixed: if the small Windows helper (Guide button, volume, battery) stopped, for example after the PC woke from
+  sleep, the Guide button stayed dead until CouchDeck was restarted, and could even show an error box. It now
+  restarts by itself.
+- Fixed: a failed uninstall or update could close CouchDeck without doing anything. It now stays open and says
+  what went wrong, and a failed uninstall no longer leaves the Guide button switched off.
+- Fixed: holding a direction while coming back to CouchDeck, a web page or the quick menu could make the
+  selection race ahead straight away. Held directions now wait before repeating, and the quick menu no longer
+  keeps repeating in the background after it closes.
 
 ## What's new in 0.4.4
 

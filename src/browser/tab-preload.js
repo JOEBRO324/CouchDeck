@@ -315,7 +315,11 @@ function poll(t, dt) {
   if (t - lastAlive > 400) { lastAlive = t; ipcRenderer.send('pad:alive'); }
   const now = pad.buttons.map((b) => b.pressed || b.value > 0.5);
   // Page just got focus back: ignore buttons still held from the press that moved focus here.
-  if (!padActive) { padActive = true; prev = now; }
+  // Directions still held start their repeat over, instead of firing at once from the earlier press.
+  if (!padActive) {
+    padActive = true; prev = now;
+    for (const k of ['up', 'down', 'left', 'right']) if (held[k]) held[k] = { since: t, last: t };
+  }
   if (ctlMode === 'pass' && mode === 'page') {
     // The page owns the controller. Holding View + Menu together for a second hands it back.
     if (now[8] && now[9]) {

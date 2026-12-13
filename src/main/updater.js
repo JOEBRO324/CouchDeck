@@ -145,6 +145,11 @@ async function install(update, onStatus) {
   ].join('\r\n'));
   fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /c ""${script}""", 0, False\r\n`);
   const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true });
+  // If the swap script can't start, stay open and say so instead of closing into nothing.
+  await new Promise((resolve, reject) => {
+    child.once('error', (e) => reject(new Error(`Couldn't start the update (${e.code || e.message})`)));
+    child.once('spawn', resolve);
+  });
   child.unref();
   onStatus(`Restarting into CouchDeck ${update.label}…`, 100);
   setTimeout(() => app.quit(), 600);

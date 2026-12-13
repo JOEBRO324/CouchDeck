@@ -61,7 +61,13 @@
       const now = pad.buttons.map((b) => b.pressed || b.value > 0.5);
       // Just got the controller back (e.g. a menu opened from a web page while A was still down):
       // buttons already held belong to the press that got us here, so wait for them to be released.
-      if (!active) { active = true; prev = now; }
+      // Held directions (D-pad or stick) also start over, instead of repeating at once from a press made before.
+      let fresh = false;
+      if (!active) {
+        active = true; prev = now; fresh = true;
+        for (const k of Object.keys(held)) delete held[k];
+        now.forEach((on, i) => { if (on && DIRS.includes(NAMES[i])) held[NAMES[i]] = { since: t, last: t }; });
+      }
       for (let i = 0; i < NAMES.length && i < now.length; i++) {
         const n = NAMES[i];
         if (now[i] && !prev[i]) { held[n] = { since: t, last: t }; emit(n); }
@@ -72,7 +78,8 @@
       const lx = pad.axes[0] || 0, ly = pad.axes[1] || 0;
       window.Input.stick = { x: lx, y: ly };
       const dir = window.Input.stickFree ? null : Math.abs(lx) > 0.5 || Math.abs(ly) > 0.5 ? (Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? 'right' : 'left') : (ly > 0 ? 'down' : 'up')) : null;
-      if (dir !== stickDir) { stickDir = dir; if (dir) { held['s' + dir] = { since: t, last: t }; emit(dir); } }
+      if (fresh) { stickDir = dir; if (dir) held['s' + dir] = { since: t, last: t }; }
+      else if (dir !== stickDir) { stickDir = dir; if (dir) { held['s' + dir] = { since: t, last: t }; emit(dir); } }
       else if (dir) repeatCheck('s' + dir, t, () => emit(dir, true));
       // Right stick scrolls long lists (Settings, search results).
       const ry = pad.axes[3] || 0;

@@ -92,18 +92,23 @@
     isOpen = true;
     requestAnimationFrame(() => document.body.classList.add('open'));
   }
+  // Stop any held-direction repeat when the menu goes away (the release may never arrive once it's hidden).
+  function stopRepeats() { Object.values(repeatTimers).forEach((id) => { clearTimeout(id); clearInterval(id); }); }
   function close() {
+    stopRepeats();
     if (!isOpen) return;
     isOpen = false;
     document.body.classList.remove('open');
     setTimeout(() => deck.quick.close(), 200);
   }
   function resume() {
+    stopRepeats();
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.resume();
   }
   function goto(view) {
+    stopRepeats();
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.goto(view);
@@ -145,7 +150,7 @@
   // A click on the dimmed area outside the menu closes it, like Steam's overlay.
   document.addEventListener('mousedown', (e) => { if (isOpen && !document.getElementById('panel').contains(e.target)) close(); });
   deck.quick.onOpen((info) => { document.documentElement.dataset.theme = (info && info.theme) || 'midnight'; open(); });
-  deck.quick.onHide(() => { Object.values(repeatTimers).forEach((id) => { clearTimeout(id); clearInterval(id); }); isOpen = false; document.body.classList.remove('open'); });
+  deck.quick.onHide(() => { stopRepeats(); isOpen = false; document.body.classList.remove('open'); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) q.volume = a.volume;
     if (typeof a.mute === 'boolean') q.mute = a.mute;

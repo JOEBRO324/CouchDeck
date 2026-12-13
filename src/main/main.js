@@ -411,6 +411,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
   win.on('resize', () => win.webContents.send('window:resized'));
+  win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
   win.on('focus', () => {
     exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
     // Coming back from a game: refocus whichever surface owns input.
@@ -896,7 +897,9 @@ ipcMain.on('quick:goto', (_e, view) => {
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
-ipcMain.handle('app:uninstall', () => { winhelper.stop(); discord.stop(); uninstaller.uninstall(); return true; });
+// The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
+// the Guide button dead until CouchDeck was restarted).
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); winhelper.stop(); discord.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
 ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) shell.openExternal(g.steamPage); return !!g; });
@@ -924,6 +927,14 @@ ipcMain.on('quick:resume', () => {
 });
 ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 
+// Exiting CouchDeck or turning the PC off while a game is still running: count the time played so far
+// (it used to be lost). The clock restarts, so the same minutes are never counted twice.
+function savePlaytimeNow() {
+  const s = gameSession;
+  if (!s || !s.runningSince) return;
+  recordPlaytime(s);
+  s.runningSince = Date.now();
+}
 function returnToLauncher() {
   recordPlaytime(gameSession);
   gameSession = null;
@@ -1218,13 +1229,14 @@ ipcMain.handle('sys:power', (_e, action) => {
     // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
     sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
   };
+  if (action === 'shutdown' || action === 'restart') savePlaytimeNow();
   if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
 });
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.on('app:minimize', () => win && win.minimize());
 
-app.on('will-quit', () => { winhelper.stop(); discord.stop(); });
+app.on('will-quit', () => { savePlaytimeNow(); winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;

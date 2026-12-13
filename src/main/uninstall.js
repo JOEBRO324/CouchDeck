@@ -42,8 +42,11 @@ function uninstall() {
   fs.writeFileSync(script, lines.join('\r\n'));
   fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /c ""${script}""", 0, False\r\n`);
   const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  setTimeout(() => app.quit(), 400);
+  // Only close CouchDeck once the clean-up script has really started; otherwise say so and stay open.
+  return new Promise((resolve, reject) => {
+    child.once('error', (e) => reject(new Error(`Couldn't start the uninstaller (${e.code || e.message})`)));
+    child.once('spawn', () => { child.unref(); resolve(); setTimeout(() => app.quit(), 400); });
+  });
 }
 
 module.exports = { uninstall, APP_FILES, APP_DIRS };
