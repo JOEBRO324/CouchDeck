@@ -164,6 +164,10 @@ Extreme performance mode, and lighter everywhere:
   opened a blank home page. They come back now.
 - Fixed: turning off Settings > Discord section hid it from the top bar but left Discord running in the
   background. It's closed now.
+- Fixed: after a game in performance mode, opening a game page or link from Home before the browser replaced your
+  tabs with that one page. Your tabs come back and the link opens in a new tab beside them.
+- Fixed: turning off the Discord section while Discord was on screen could leave the browser empty the next time
+  you opened it. It now shows your last web tab.
 
 ## What's new in 0.4.4
 

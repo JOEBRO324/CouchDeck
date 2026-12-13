@@ -303,6 +303,7 @@ function closeDiscord() {
   if (activeTab === t) activeTab = null;
   if (win) win.contentView.removeChildView(t.view);
   try { t.view.webContents.close(); } catch { /* gone */ }
+  pushTabState();
 }
 function openDiscord() {
   if (activeTab && activeTab !== discordTab) tabBeforeDiscord = activeTab;
@@ -366,6 +367,9 @@ function closeTab(id) {
 }
 
 function openInTab(url, newTab) {
+  // Tabs put away during a game in performance mode come back first, and the link opens beside them (it used to
+  // replace them when it was opened from Home before the browser had been shown again).
+  if (suspendedTabs && restoreTabs({ allAsleep: true })) newTab = true;
   if (newTab || !activeTab || activeTab === discordTab) createTab(url); // links never replace Discord
   else activeTab.view.webContents.loadURL(toUrl(url));
 }
@@ -716,7 +720,8 @@ function exitGameMode() {
 }
 // Only the tab you were on loads again; the others come back asleep (title and icon kept) and load when you
 // switch to them, instead of every page loading at once the moment the browser opens after a game.
-function restoreTabs() {
+// allAsleep: a link is about to open in a new tab in front, so none of them needs to load now.
+function restoreTabs({ allAsleep = false } = {}) {
   if (!suspendedTabs) return false;
   const { list, active } = suspendedTabs;
   suspendedTabs = null;
@@ -725,9 +730,10 @@ function restoreTabs() {
   const front = keep.find((t) => t.wasActive) || keep[keep.length - 1];
   const base = tabs.length;
   for (const t of keep) {
-    if (t === front) continue;
+    if (t === front && !allAsleep) continue;
     tabs.push({ id: nextTabId++, view: null, pinned: false, sleep: { url: t.url, title: t.title || '' }, favicon: t.favicon || null, ctlMode: t.ctlMode });
   }
+  if (allAsleep) { pushTabState(); return true; }
   const tab = createTab(front.url);
   if (front.ctlMode) tab.ctlMode = front.ctlMode;
   // createTab adds the tab at the end; put it back where it was.
@@ -1002,6 +1008,9 @@ ipcMain.on('browser:show', async (_e, visible, leaving) => {
   if (visible && activeTab) popIn(activeTab);
   browserVisible = !!visible;
   if (browserVisible && !tabs.length && !(activeTab && activeTab === discordTab) && !restoreTabs()) createTab(settings.homePage);
+  // No tab in front (Discord was closed from Settings, or crashed, while it was showing): show the last web tab
+  // instead of an empty browser.
+  if (browserVisible && !activeTab && tabs.length) activate((tabs.includes(tabBeforeDiscord) ? tabBeforeDiscord : tabs[tabs.length - 1]).id);
   layoutBrowser();
   if (browserVisible && activeTab) activeTab.view.webContents.focus();
   else if (win) win.webContents.focus();
