@@ -60,6 +60,10 @@ function steamInstallState(st) {
   if (flags & STEAM_STATE.UNINSTALLING) return { kind: 'uninstalling', pct: null };
   if (flags & STEAM_STATE.FULLY_INSTALLED) return null; // installed (an update may be due, Steam handles that on Play)
   if (!(flags & (STEAM_STATE.UPDATE_REQUIRED | STEAM_STATE.UPDATE_STARTED))) return null;
+  // An installed game getting an update can lose the "fully installed" bit while Steam downloads it. Its buildid is
+  // the build already on the PC (a first install has 0 until it's done), so it stays a normal installed game: no
+  // "Installing" card, and no "Stop installing…", which would have removed the whole game.
+  if (Number(st.buildid) > 0) return null;
   const frac = (a, b) => (Number(b) > 0 && Number(a) > 0 ? Math.min(1, Number(a) / Number(b)) : 0);
   const f = Math.max(frac(st.BytesDownloaded, st.BytesToDownload), frac(st.BytesStaged, st.BytesToStage));
   return {

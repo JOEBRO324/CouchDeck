@@ -157,7 +157,9 @@ public static class CDBox {
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   static Dictionary<uint, bool> steamPid = new Dictionary<uint, bool>();
-  static HashSet<long> before = new HashSet<long>();
+  // (A Dictionary, not a HashSet: HashSet lives in System.Core, which Windows PowerShell's Add-Type may not load, and
+  // one type that fails to compile stops the whole helper, Guide button included.)
+  static Dictionary<long, bool> before = new Dictionary<long, bool>();
   static List<long> seen = new List<long>();
   static int prevB = -1; static double accX = 0, accY = 0;
   public static bool On = false;
@@ -180,11 +182,11 @@ public static class CDBox {
     }, IntPtr.Zero);
     return list;
   }
-  public static void Start() { steamPid.Clear(); seen.Clear(); before = new HashSet<long>(Windows()); prevB = -1; accX = accY = 0; On = true; }
+  public static void Start() { steamPid.Clear(); seen.Clear(); before.Clear(); foreach (long w in Windows()) before[w] = true; prevB = -1; accX = accY = 0; On = true; }
   public static void Stop() { On = false; seen.Clear(); before.Clear(); }
   // A Steam window that wasn't there when the box was asked for (0 if none yet).
   public static long NewWindow() {
-    foreach (long h in Windows()) if (!before.Contains(h) && !seen.Contains(h)) { seen.Add(h); return h; }
+    foreach (long h in Windows()) if (!before.ContainsKey(h) && !seen.Contains(h)) { seen.Add(h); return h; }
     return 0;
   }
   public static int SeenCount() { return seen.Count; }
@@ -307,10 +309,10 @@ while ($true) {
     if ([DateTime]::UtcNow.Ticks -gt $boxUntil) { [CDBox]::Stop(); Say @{ type = 'boxgone'; why = 'timeout' } }
     else {
       if (($tick % 10) -eq 0) {
+        # A new Steam window: bring it forward. Else, if all of Steam's new windows closed: say so once, but keep watching
+        # (Steam may show the next one, e.g. Install after signing in). CouchDeck tells the helper to stop once it knows.
         $w = [CDBox]::NewWindow()
         if ($w -ne 0) { [CDWin]::Focus($w, $true) | Out-Null; [CDBox]::Center($w); $boxGoneSaid = $false; Say @{ type = 'boxwin' } }
-        # All of Steam's new windows closed: say so once, but keep watching (Steam may show the next one, e.g. Install
-        # after signing in). CouchDeck tells the helper to stop once it knows what happened.
         elseif (-not $boxGoneSaid -and [CDBox]::SeenCount() -gt 0 -and -not [CDBox]::AnyOpen()) { $boxGoneSaid = $true; Say @{ type = 'boxgone' } }
       }
       if ([CDBox]::On -and $b -ge 0) { $did = [CDBox]::Step(); if ($did) { Say @{ type = 'log'; message = "steam box: $did" } } }

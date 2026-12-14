@@ -1186,9 +1186,10 @@ ipcMain.handle('bug:save', async (_e, payload) => {
   return { kind: res.kind, folder: res.folder, place: res.label, failed: res.failed || dest.missing || null, reason: res.reason || (dest.missing ? 'not found' : null) };
 });
 ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
-ipcMain.handle('bug:open', async () => { const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
+ipcMain.handle('bug:open', async () => { endStartGuard(); const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
 ipcMain.handle('bug:pickFolder', async () => {
   const { dialog } = require('electron');
+  endStartGuard();
   const r = await dialog.showOpenDialog(win, { title: 'Where should bug reports go? (pick a folder in Google Drive)', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return null;
   settings.bugReportFolder = r.filePaths[0];

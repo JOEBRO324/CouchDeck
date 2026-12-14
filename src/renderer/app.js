@@ -324,6 +324,7 @@
   deck.steam.onChange((c) => {
     const ids = [`steam:${c.appid}`, `stream:${c.appid}`];
     if (c.kind === 'installed' || c.kind === 'uninstalled') {
+      rescannedFor.delete(c.appid); // installed again later from Steam itself: its card should appear again then too
       const wasOpen = state.overlay === 'details' && state.detailsGame && ids.includes(state.detailsGame.id);
       if (document.hasFocus()) window.Sound.play(c.kind === 'installed' ? 'launch' : 'select'); // not over a game
       toast(c.kind === 'installed' ? `${c.name || 'Your game'} is installed and ready to play` : `${c.name || 'The game'} was removed`, 5000);
