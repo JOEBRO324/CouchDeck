@@ -75,18 +75,31 @@ async function download(update, onStatus) {
   if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}). Check the internet connection and try again.`);
   const part = file + '.part';
   const out = fs.createWriteStream(part);
+  // A full disk (easy on a 32 GB compute stick) makes the file stream fail. Without a listener that error crashed
+  // the main process and the download sat at the same percentage for good, because the stream never drained.
+  let writeError = null;
+  const failed = new Promise((_r, reject) => out.on('error', (e) => { writeError = e; reject(e); }));
+  failed.catch(() => {});
   const reader = res.body.getReader();
   let got = 0, shown = -1;
   try {
     for (;;) {
+      if (writeError) throw writeError;
       const { done, value } = await reader.read();
       if (done) break;
       got += value.length;
-      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
+      if (!out.write(Buffer.from(value))) await Promise.race([new Promise((r) => out.once('drain', r)), failed]);
       const pct = update.size ? Math.floor((got / update.size) * 100) : 0;
       if (pct > shown) { shown = pct; onStatus(`Downloading CouchDeck ${update.label}…`, pct); }
     }
-  } finally { await new Promise((r) => out.end(r)); }
+    await Promise.race([new Promise((r) => out.end(r)), failed]);
+  } catch (e) {
+    out.destroy();
+    try { reader.cancel().catch(() => {}); } catch { /* already closed */ }
+    try { fs.rmSync(part, { force: true }); } catch { /* still open on Windows; overwritten next time */ }
+    if (writeError) throw new Error(e && e.code === 'ENOSPC' ? 'There isn\'t enough free space to download the update. Free up some space and try again.' : `Couldn't save the update (${(e && (e.code || e.message)) || 'write error'}).`);
+    throw e;
+  }
   if (update.size && got !== update.size) { fs.rmSync(part, { force: true }); throw new Error('The download was cut off. Try again.'); }
   fs.renameSync(part, file);
   return file;
@@ -145,6 +158,11 @@ async function install(update, onStatus) {
   ].join('\r\n'));
   fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /c ""${script}""", 0, False\r\n`);
   const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true });
+  // If the swap script can't start, stay open and say so instead of closing into nothing.
+  await new Promise((resolve, reject) => {
+    child.once('error', (e) => reject(new Error(`Couldn't start the update (${e.code || e.message})`)));
+    child.once('spawn', resolve);
+  });
   child.unref();
   onStatus(`Restarting into CouchDeck ${update.label}…`, 100);
   setTimeout(() => app.quit(), 600);

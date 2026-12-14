@@ -218,20 +218,42 @@ let proc = null;
 let listeners = [];
 let buffer = '';
 let ready = false;
+// The helper (Guide button, volume, battery) used to stay gone for the rest of the session if PowerShell stopped,
+// for example after the PC woke from sleep. It now restarts by itself, a few times at most.
+let stopping = false;
+let helperDir = null;
+let restarts = [];
 
 function start(dir) {
   if (process.platform !== 'win32' || proc) return;
+  stopping = false;
   const fs = require('fs');
   const path = require('path');
   const file = path.join(dir, 'couchdeck-helper.ps1');
+  const again = helperDir === dir && logFile;
+  helperDir = dir;
   logFile = path.join(dir, 'helper-log.txt');
-  try { fs.writeFileSync(logFile, `CouchDeck helper log ${new Date().toISOString()}\n`); } catch { logFile = null; }
+  buffer = '';
+  if (again) log(`restarting ${new Date().toISOString()}`);
+  else try { fs.writeFileSync(logFile, `CouchDeck helper log ${new Date().toISOString()}\n`); } catch { logFile = null; }
   try { fs.writeFileSync(file, '\ufeff' + PS, 'utf8'); } catch { return; } // BOM: PowerShell 5 reads it as UTF-8
   try {
     proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   } catch { proc = null; return; }
-  proc.on('error', () => { proc = null; ready = false; });
-  proc.on('exit', () => { proc = null; ready = false; emit({ type: 'stopped' }); });
+  const me = proc;
+  proc.on('error', () => { if (proc === me) { proc = null; ready = false; } });
+  proc.on('exit', () => {
+    if (proc !== me) return;
+    proc = null; ready = false; emit({ type: 'stopped' });
+    if (stopping) return;
+    const now = Date.now();
+    restarts = restarts.filter((t) => now - t < 10 * 60000);
+    if (restarts.length >= 5) { log('helper keeps stopping; not restarting until CouchDeck restarts'); return; }
+    restarts.push(now);
+    setTimeout(() => { if (!stopping && !proc) start(helperDir); }, 3000);
+  });
+  // Writing to a helper that just stopped must not take CouchDeck down with an error box.
+  proc.stdin.on('error', () => {});
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', (d) => {
     buffer += d;
@@ -279,7 +301,7 @@ function send(cmd) {
   if (!proc || !ready) return false;
   try { proc.stdin.write(JSON.stringify(cmd) + '\n'); return true; } catch { return false; }
 }
-function stop() { if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; } }
+function stop() { stopping = true; if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; ready = false; } }
 function isReady() { return ready; }
 
 module.exports = { logPath, start, startFake, stop, on, send, isReady };

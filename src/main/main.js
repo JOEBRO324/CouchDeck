@@ -24,7 +24,13 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 // Lighter on a small PC: no spellcheck dictionaries, no background network for features CouchDeck doesn't use.
 app.commandLine.appendSwitch('disable-background-networking');
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService');
+// Extreme performance mode (very small PCs, like compute sticks) also turns off two browser features that can only
+// change at start: smooth scrolling, and keeping the previous page in memory so Back is instant.
+const EXTREME_AT_START = (() => {
+  try { return !!JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8').replace(/^\uFEFF/, '')).extremePerformance; } catch { return false; }
+})();
+app.commandLine.appendSwitch('disable-features', ['HardwareMediaKeyHandling', 'MediaSessionService', ...(EXTREME_AT_START ? ['BackForwardCache'] : [])].join(','));
+if (EXTREME_AT_START) app.commandLine.appendSwitch('disable-smooth-scrolling');
 
 // Only one copy of the launcher at a time; a second start just brings the first forward.
 const gotLock = app.requestSingleInstanceLock();
@@ -38,6 +44,7 @@ const USER_DATA = () => app.getPath('userData');
 const DEFAULT_SETTINGS = {
   searchEngine: 'google',
   performanceMode: false,
+  extremePerformance: false, // for very weak PCs (compute sticks): see Settings > Performance mode > Extreme
   theme: 'midnight',
   discordPresence: true,
   quickMenuMode: 'overlay', // 'overlay' = small window over the game, 'launcher' = bring CouchDeck forward (0.2.3 style)
@@ -60,6 +67,10 @@ const DEFAULT_SETTINGS = {
   favorites: [], // gameIds
 };
 let settings = { ...DEFAULT_SETTINGS };
+// Performance mode is On in both "On" and "Extreme"; extreme cuts more on top of it.
+const extremeMode = () => !!settings.extremePerformance;
+const liteMode = () => !!(settings.performanceMode || settings.extremePerformance);
+const discordSectionOn = () => settings.discordSection !== false && !extremeMode();
 const settingsPath = () => path.join(USER_DATA(), 'settings.json');
 function loadSettings() {
   let existed = false;
@@ -73,6 +84,10 @@ function loadSettings() {
       try { fs.copyFileSync(settingsPath(), settingsPath() + '.damaged'); } catch { /* not important */ }
     }
   }
+  // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  for (const k of ['recent', 'playtime']) if (!isObj(settings[k])) settings[k] = {};
+  for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
   // First-run setup: only for a brand-new install; people updating from an older version skip it.
   if (settings.setupDone === undefined) settings.setupDone = existed;
   if (DEV && process.env.COUCHDECK_SETUP) settings.setupDone = false; // test hook
@@ -143,7 +158,10 @@ let activeTab = null;
 let nextTabId = 1;
 let browserVisible = false;
 let browserBounds = { x: 0, y: 0, width: 800, height: 600 };
-let htmlFullscreen = false;
+// Full screen (a video's full-screen button) belongs to the tab that asked for it. It used to be one flag for the whole
+// browser, so leaving a full-screen video for Home and opening another page showed that page full screen with no way
+// out (B only asks the page itself to leave full screen, and the new page never entered it).
+const htmlFullscreen = () => !!(activeTab && activeTab.fullscreen);
 const MAX_TABS = 8; // keeps memory in check
 
 function tabState() {
@@ -163,7 +181,7 @@ function tabState() {
     canGoBack: activeTab ? activeTab.view.webContents.navigationHistory.canGoBack() : false,
     canGoForward: activeTab ? activeTab.view.webContents.navigationHistory.canGoForward() : false,
     zoom: activeTab ? activeTab.view.webContents.getZoomFactor() : 1,
-    fullscreen: htmlFullscreen,
+    fullscreen: htmlFullscreen(),
     ctlMode: (activeTab && activeTab.ctlMode) || 'cursor',
     discord: !!(activeTab && activeTab === discordTab),
   };
@@ -221,10 +239,11 @@ function buildTabView(tab) {
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
   wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
-  wc.on('enter-html-full-screen', () => { htmlFullscreen = true; layoutBrowser(); pushTabState(); });
-  wc.on('leave-html-full-screen', () => { htmlFullscreen = false; layoutBrowser(); pushTabState(); });
+  wc.on('enter-html-full-screen', () => { tab.fullscreen = true; layoutBrowser(); pushTabState(); });
+  wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layoutBrowser(); pushTabState(); });
   // A crashed page can't forward the controller, so recover instead of leaving the user stuck.
   wc.on('render-process-gone', (_e, details) => {
+    tab.fullscreen = false; // a crashed page is no longer full screen, and never says so
     if (details.reason === 'clean-exit') return;
     const now = Date.now();
     if (now - (tab.lastCrash || 0) > 15000) {
@@ -243,13 +262,16 @@ function buildTabView(tab) {
 }
 
 // ---------- sleeping tabs ----------
-// A tab you haven't looked at for 15 minutes (and that isn't playing sound or in the mini player) is unloaded to
+// A tab you haven't looked at for a while (and that isn't playing sound or in the mini player) is unloaded to
 // free its memory; it keeps its place, title and icon and reloads when you switch to it. Discord never sleeps.
-const SLEEP_AFTER = (DEV && Number(process.env.COUCHDECK_SLEEP_MS)) || 15 * 60000; // test hook
+// 15 minutes normally, 5 in performance mode, 1 in extreme performance mode.
+const SLEEP_TEST = (DEV && Number(process.env.COUCHDECK_SLEEP_MS)) || 0; // test hook
+const sleepAfter = () => SLEEP_TEST || (extremeMode() ? 60000 : liteMode() ? 5 * 60000 : 15 * 60000);
 function sleepTab(tab) {
   if (!tab.view || tab === activeTab || tab.pinned) return;
   const wc = tab.view.webContents;
   tab.sleep = { url: wc.getURL(), title: wc.getTitle() };
+  tab.fullscreen = false;
   if (win) win.contentView.removeChildView(tab.view);
   try { wc.close(); } catch { /* gone */ }
   tab.view = null;
@@ -267,14 +289,15 @@ setInterval(() => {
     if (t === activeTab) { t.hiddenAt = 0; continue; }
     if (!t.view) continue;
     if (!t.hiddenAt) { t.hiddenAt = now; continue; }
-    if (now - t.hiddenAt < SLEEP_AFTER || t.poppedOut || t.view.webContents.isCurrentlyAudible()) continue;
+    if (now - t.hiddenAt < sleepAfter() || t.poppedOut || t.view.webContents.isCurrentlyAudible()) continue;
     sleepTab(t);
   }
-}, Math.min(60000, SLEEP_AFTER)).unref();
+}, Math.min(20000, SLEEP_TEST || 20000)).unref();
 
 // ---------- Discord section ----------
 // Discord's web app is heavy; these keep it lighter: animations off (reduced motion), no spellchecker and the
-// browser's background throttling when it's out of sight. It is never unloaded (voice must work during games).
+// browser's background throttling when it's out of sight. It is never unloaded (voice must work during games),
+// except when the Discord section is turned off or extreme performance mode is on: then it is closed.
 function lightenDiscord(tab) {
   const wc = tab.view.webContents;
   try {
@@ -289,6 +312,7 @@ function closeDiscord() {
   if (activeTab === t) activeTab = null;
   if (win) win.contentView.removeChildView(t.view);
   try { t.view.webContents.close(); } catch { /* gone */ }
+  pushTabState();
 }
 function openDiscord() {
   if (activeTab && activeTab !== discordTab) tabBeforeDiscord = activeTab;
@@ -297,7 +321,9 @@ function openDiscord() {
 function leaveDiscord() {
   if (activeTab !== discordTab) return;
   const back = tabs.includes(tabBeforeDiscord) ? tabBeforeDiscord : tabs[tabs.length - 1];
-  if (back) activate(back.id); else createTab(settings.homePage);
+  // Tabs put away during a game in performance mode come back here too (going to Discord first after a game,
+  // then to the browser, used to open a fresh home page and lose them).
+  if (back) activate(back.id); else if (!restoreTabs()) createTab(settings.homePage);
 }
 
 
@@ -311,7 +337,7 @@ const POP_OUT = `(() => {
 })()`;
 const POP_IN = `(() => { if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); })()`;
 function popOut(tab) {
-  if (!tab || gameMode) return Promise.resolve();
+  if (!tab || gameMode || extremeMode()) return Promise.resolve(); // no mini player in extreme performance mode
   return tab.view.webContents.executeJavaScript(POP_OUT, true).then((r) => { if (DEV) console.log('POPOUT', r); if (r === 'ok') tab.poppedOut = true; }).catch((e) => { if (DEV) console.log('POPOUT error', e.message); });
 }
 function popIn(tab) {
@@ -325,6 +351,8 @@ function activate(id) {
   wakeTab(tab);
   tab.hiddenAt = 0;
   if (activeTab && activeTab !== tab) {
+    // Switching away from a full-screen video: it leaves full screen, so it isn't full screen behind your back.
+    if (activeTab.fullscreen && activeTab.view) activeTab.view.webContents.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {});
     win.contentView.removeChildView(activeTab.view);
     popOut(activeTab);
   }
@@ -350,6 +378,9 @@ function closeTab(id) {
 }
 
 function openInTab(url, newTab) {
+  // Tabs put away during a game in performance mode come back first, and the link opens beside them (it used to
+  // replace them when it was opened from Home before the browser had been shown again).
+  if (suspendedTabs && restoreTabs({ allAsleep: true })) newTab = true;
   if (newTab || !activeTab || activeTab === discordTab) createTab(url); // links never replace Discord
   else activeTab.view.webContents.loadURL(toUrl(url));
 }
@@ -362,7 +393,7 @@ function layoutBrowser() {
   if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
   if (show) {
     const [w, h] = win.getContentSize();
-    activeTab.view.setBounds(htmlFullscreen ? { x: 0, y: 0, width: w, height: h } : browserBounds);
+    activeTab.view.setBounds(htmlFullscreen() ? { x: 0, y: 0, width: w, height: h } : browserBounds);
   }
 }
 
@@ -390,7 +421,10 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
-  win.on('resize', () => win.webContents.send('window:resized'));
+  win.on('resize', () => { noteLauncherDisplay(); win.webContents.send('window:resized'); });
+  win.on('move', noteLauncherDisplay);
+  win.on('show', noteLauncherDisplay);
+  win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
   win.on('focus', () => {
     exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
     // Coming back from a game: refocus whichever surface owns input.
@@ -619,7 +653,7 @@ ipcMain.handle('lib:launch', async (_e, id) => {
 // Windows often hands focus to Steam or the desktop when a game closes, and the controller only reaches the
 // launcher while it has focus. So we watch the game and pull the launcher back to the front when it ends.
 let gameSession = null;
-const pollEvery = () => (settings.performanceMode ? 5000 : 3000);
+const pollEvery = () => (extremeMode() ? 8000 : liteMode() ? 5000 : 3000);
 function watchGame(game, child) {
   const s = { game, started: Date.now(), seenRunning: false };
   gameSession = s;
@@ -667,14 +701,17 @@ let gameMode = null; // { at, lite }
 let suspendedTabs = null; // [{ url, ctlMode }] while unloaded
 function enterGameMode() {
   if (gameMode) return;
-  const lite = !!settings.performanceMode;
+  const lite = liteMode();
   gameMode = { at: Date.now(), lite };
   for (const t of tabs) popIn(t); // no mini player on top of the game
   if (win && !win.isDestroyed()) win.webContents.send('game:state', { running: true, lite });
   if (!lite) return;
   if (discordTab && win) { win.contentView.removeChildView(discordTab.view); if (activeTab === discordTab) activeTab = null; }
   if (tabs.length) {
-    suspendedTabs = { list: tabs.map((t) => ({ url: t.view ? t.view.webContents.getURL() : (t.sleep && t.sleep.url), ctlMode: t.ctlMode })), active: tabs.indexOf(activeTab) };
+    suspendedTabs = {
+      list: tabs.map((t) => ({ url: t.view ? t.view.webContents.getURL() : (t.sleep && t.sleep.url), title: t.view ? t.view.webContents.getTitle() : (t.sleep && t.sleep.title), favicon: t.favicon, ctlMode: t.ctlMode })),
+      active: tabs.indexOf(activeTab),
+    };
     for (const t of [...tabs]) {
       if (!t.view) continue;
       if (win) win.contentView.removeChildView(t.view);
@@ -695,17 +732,30 @@ function exitGameMode() {
     win.webContents.send('game:state', { running: false });
   }
 }
-function restoreTabs() {
+// Only the tab you were on loads again; the others come back asleep (title and icon kept) and load when you
+// switch to them, instead of every page loading at once the moment the browser opens after a game.
+// allAsleep: a link is about to open in a new tab in front, so none of them needs to load now.
+function restoreTabs({ allAsleep = false } = {}) {
   if (!suspendedTabs) return false;
   const { list, active } = suspendedTabs;
   suspendedTabs = null;
-  for (const t of list) {
-    if (!/^https?:/i.test(t.url || '')) continue;
-    createTab(t.url);
-    if (t.ctlMode) activeTab.ctlMode = t.ctlMode;
+  const keep = list.map((t, i) => ({ ...t, wasActive: i === active })).filter((t) => /^https?:/i.test(t.url || ''));
+  if (!keep.length) return false;
+  const front = keep.find((t) => t.wasActive) || keep[keep.length - 1];
+  const base = tabs.length;
+  for (const t of keep) {
+    if (t === front && !allAsleep) continue;
+    tabs.push({ id: nextTabId++, view: null, pinned: false, sleep: { url: t.url, title: t.title || '' }, favicon: t.favicon || null, ctlMode: t.ctlMode });
   }
-  if (tabs[active]) activate(tabs[active].id);
-  return tabs.length > 0;
+  if (allAsleep) { pushTabState(); return true; }
+  const tab = createTab(front.url);
+  if (front.ctlMode) tab.ctlMode = front.ctlMode;
+  // createTab adds the tab at the end; put it back where it was.
+  const at = keep.indexOf(front);
+  tabs.splice(tabs.indexOf(tab), 1);
+  tabs.splice(base + at, 0, tab);
+  pushTabState();
+  return true;
 }
 // Time played is counted from when we saw the game running until it closed (only for games we can watch).
 function recordPlaytime(s) {
@@ -748,10 +798,21 @@ function startHelper() {
 // The quick menu is its own small see-through window that floats over the game (or CouchDeck), so opening it
 // no longer pulls the whole launcher to the front.
 let quickWin = null;
-function createQuickWin() {
+// The quick menu opens on the screen CouchDeck itself is on (a TV that isn't the main display, say), not always on
+// the main display. While CouchDeck is minimized for a game, the last screen it was seen on is used.
+let launcherDisplayId = null;
+function noteLauncherDisplay() {
+  if (!win || win.isDestroyed() || win.isMinimized()) return;
+  try { launcherDisplayId = require('electron').screen.getDisplayMatching(win.getBounds()).id; } catch { /* keep the last one */ }
+}
+function quickArea() {
   const { screen } = require('electron');
+  const d = (launcherDisplayId != null && screen.getAllDisplays().find((x) => x.id === launcherDisplayId)) || screen.getPrimaryDisplay();
+  return d.bounds;
+}
+function createQuickWin() {
   // Covers the whole screen, like Steam's overlay: the game stays visible, dimmed, behind the menu.
-  const area = screen.getPrimaryDisplay().bounds;
+  const area = quickArea();
   quickWin = new BrowserWindow({
     x: area.x, y: area.y, width: area.width, height: area.height,
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
@@ -786,7 +847,8 @@ let quickTopTimer = null;
 let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
   if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
-  if (settings.quickMenuMode === 'launcher') {
+  // Extreme performance mode always uses this one: no second (see-through, full-screen) window to keep in memory.
+  if (settings.quickMenuMode === 'launcher' || extremeMode()) {
     // 0.2.3 style: bring the whole launcher forward with its own quick menu. Works over any game, including
     // exclusive fullscreen ones that no overlay window can cover; the game may minimize while it's open.
     launcherQuick = true;
@@ -797,7 +859,7 @@ async function openQuickMenu() {
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
   quickOpenedAt = Date.now();
   quickPrevWindow = null;
-  { const { screen } = require('electron'); const b = screen.getPrimaryDisplay().bounds; quickWin.setBounds(b); }
+  quickWin.setBounds(quickArea()); // screens or resolution may have changed since it was made
   quickWin.setAlwaysOnTop(true, 'screen-saver');
   quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
   // Windows refuses focus to a background app, so the helper hands it over (and remembers the game's window
@@ -859,7 +921,9 @@ ipcMain.on('quick:goto', (_e, view) => {
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
-ipcMain.handle('app:uninstall', () => { winhelper.stop(); discord.stop(); uninstaller.uninstall(); return true; });
+// The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
+// the Guide button dead until CouchDeck was restarted).
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); winhelper.stop(); discord.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
 ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) shell.openExternal(g.steamPage); return !!g; });
@@ -887,6 +951,15 @@ ipcMain.on('quick:resume', () => {
 });
 ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 
+// Exiting CouchDeck or turning the PC off while a game is still running: count the time played so far
+// (it used to be lost). The clock restarts, so the same minutes are never counted twice.
+function savePlaytimeNow() {
+  const s = gameSession;
+  if (!s || !s.runningSince) return;
+  if (Date.now() - s.runningSince < 20000) return; // too short to count yet: keep the clock running so it isn't lost
+  recordPlaytime(s);
+  s.runningSince = Date.now();
+}
 function returnToLauncher() {
   recordPlaytime(gameSession);
   gameSession = null;
@@ -910,6 +983,14 @@ ipcMain.handle('settings:set', (_e, patch) => {
   saveSettings();
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
   if ('startWithWindows' in patch) applyStartup(settings.startWithWindows);
+  // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
+  // it running unseen in the background.
+  if (!discordSectionOn() && discordTab) closeDiscord();
+  if (extremeMode()) {
+    // Extreme performance mode: the overlay quick menu window isn't used, and tabs you aren't looking at sleep now.
+    if (quickWin && !quickWin.isDestroyed() && !quickVisible()) quickWin.destroy();
+    for (const t of [...tabs]) if (t !== activeTab && t.view && !t.poppedOut && !t.view.webContents.isCurrentlyAudible()) sleepTab(t);
+  }
   return settings;
 });
 
@@ -963,6 +1044,9 @@ ipcMain.on('browser:show', async (_e, visible, leaving) => {
   if (visible && activeTab) popIn(activeTab);
   browserVisible = !!visible;
   if (browserVisible && !tabs.length && !(activeTab && activeTab === discordTab) && !restoreTabs()) createTab(settings.homePage);
+  // No tab in front (Discord was closed from Settings, or crashed, while it was showing): show the last web tab
+  // instead of an empty browser.
+  if (browserVisible && !activeTab && tabs.length) activate((tabs.includes(tabBeforeDiscord) ? tabBeforeDiscord : tabs[tabs.length - 1]).id);
   layoutBrowser();
   if (browserVisible && activeTab) activeTab.view.webContents.focus();
   else if (win) win.webContents.focus();
@@ -985,14 +1069,17 @@ ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
     case 'closeTab': closeTab(id || (activeTab && activeTab.id)); if (!tabs.length) sendUi('browser:empty'); break;
     case 'switchTab': activate(id); if (browserVisible && activeTab) activeTab.view.webContents.focus(); break;
     case 'cycleTab': {
-      if (!tabs.length) break;
+      // Tabs put away during a game come back on the tab you were on, rather than skipping past it.
+      if (!tabs.length) { if (restoreTabs() && browserVisible && activeTab) activeTab.view.webContents.focus(); break; }
       const i = tabs.indexOf(activeTab);
-      activate(tabs[(i + value + tabs.length) % tabs.length].id);
+      // From Discord (not in the tab strip): RT goes to the first tab, LT to the last, instead of skipping one.
+      const next = i < 0 ? (value > 0 ? 0 : tabs.length - 1) : (i + value + tabs.length) % tabs.length;
+      activate(tabs[next].id);
       if (browserVisible && activeTab) activeTab.view.webContents.focus();
       break;
     }
     case 'zoom': if (wc) wc.setZoomFactor(Math.min(3, Math.max(0.5, Math.round((wc.getZoomFactor() + value) * 10) / 10))); break;
-    case 'exitFullscreen': if (wc && htmlFullscreen) wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {}); break;
+    case 'exitFullscreen': if (wc && htmlFullscreen()) wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {}); break;
     case 'padMode': if (wc) wc.send('pad:mode', value); break;
     case 'ctlMode': if (wc) { activeTab.ctlMode = value; wc.send('pad:ctlmode', value); } break;
     case 'focusPage': if (wc) wc.focus(); break;
@@ -1168,13 +1255,14 @@ ipcMain.handle('sys:power', (_e, action) => {
     // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
     sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
   };
+  if (action === 'shutdown' || action === 'restart') savePlaytimeNow();
   if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
 });
 ipcMain.on('app:quit', () => app.quit());
 ipcMain.on('app:minimize', () => win && win.minimize());
 
-app.on('will-quit', () => { winhelper.stop(); discord.stop(); });
+app.on('will-quit', () => { savePlaytimeNow(); winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;

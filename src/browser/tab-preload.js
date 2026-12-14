@@ -131,12 +131,15 @@ ipcRenderer.on('osk:commit', (_e, { text, submit }) => {
   const el = lastField;
   if (!el || !el.isConnected) return;
   el.focus();
+  // The field can be inside a same-site frame (older rich text editors): work on that frame's own document.
+  const doc = el.ownerDocument || document;
+  const win = doc.defaultView || window;
   if (el.isContentEditable) {
-    document.execCommand('selectAll');
-    document.execCommand('insertText', false, text);
+    doc.execCommand('selectAll');
+    doc.execCommand('insertText', false, text);
   } else {
     // Use the native setter so React/Vue-style pages notice the change.
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -315,7 +318,11 @@ function poll(t, dt) {
   if (t - lastAlive > 400) { lastAlive = t; ipcRenderer.send('pad:alive'); }
   const now = pad.buttons.map((b) => b.pressed || b.value > 0.5);
   // Page just got focus back: ignore buttons still held from the press that moved focus here.
-  if (!padActive) { padActive = true; prev = now; }
+  // Directions still held start their repeat over, instead of firing at once from the earlier press.
+  if (!padActive) {
+    padActive = true; prev = now;
+    for (const k of ['up', 'down', 'left', 'right']) if (held[k]) held[k] = { since: t, last: t };
+  }
   if (ctlMode === 'pass' && mode === 'page') {
     // The page owns the controller. Holding View + Menu together for a second hands it back.
     if (now[8] && now[9]) {

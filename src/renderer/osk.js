@@ -64,6 +64,9 @@
   function build() {
     const layout = symbols ? SYMBOLS : LETTERS.map((r, i) => (i === 3 && opts.mode === 'url' ? URL_ROW4 : r));
     const keep = focused && focused.dataset.k;
+    // Where the focused key sat, so switching letters/symbols keeps focus on the key in the same spot.
+    const row = focused && focused.parentNode && focused.parentNode.parentNode === keysEl ? focused.parentNode : null;
+    const spot = row ? [[...keysEl.children].indexOf(row), [...row.children].indexOf(focused)] : null;
     keysEl.innerHTML = '';
     layout.forEach((row) => {
       const r = document.createElement('div');
@@ -85,8 +88,12 @@
     keysEl.appendChild(r);
     updateCase();
     if (keep) {
-      const again = keysEl.querySelector(`[data-k="${CSS.escape(keep)}"]`);
-      if (again) focus(again, true);
+      // The same key if it's on the same row (digits, Space, Done), else the key in the same spot ("w" on the
+      // symbols page becomes "@"). Focus used to stay on the removed key: nothing looked focused and A typed the old letter.
+      const r = spot && keysEl.children[spot[0]];
+      let again = r ? [...r.children].find((b) => b.dataset.k === keep) || r.children[spot[1]] || r.lastElementChild
+        : keysEl.querySelector(`[data-k="${CSS.escape(keep)}"]`);
+      focus(again || keysEl.querySelector('.key'), true);
     }
   }
 
@@ -185,7 +192,7 @@
       case 'rt': press('symbols'); break;
       case 'lb': press('left'); break;
       case 'rb': press('right'); break;
-      case 'select': text = ''; caret = 0; render(); break;
+      case 'select': text = ''; caret = 0; selected = false; render(); break;
     }
     return true;
   }

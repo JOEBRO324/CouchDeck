@@ -55,7 +55,9 @@ To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns 
 | | Guide / Home key | Jump to Home |
 | Game | A | Details (Play, guides, store page) |
 | | X | Play right away |
-| Library | View/Select | Sort A–Z or by recently played |
+| Library | View/Select | Sort A–Z, by recently played or by most played |
+| | LT / RT | Jump to the previous / next letter (A–Z), or a few rows at a time |
+| Settings | LT / RT | Jump several rows up / down |
 | Browser | Left stick | Move the cursor (gentle tilt = precise, full tilt = fast) |
 | | Right stick | Scroll whatever is under the cursor |
 | | D-pad | Jump the cursor to the next link or button in that direction |
@@ -109,7 +111,8 @@ The cost is memory: about 250–400 MB with a page or two open. To stay light, t
 interface is plain HTML/CSS/JS with no framework, every animation is GPU-only
 (transform and opacity), hidden tabs are throttled, at most 8 tabs are kept, and the launcher stops polling
 the controller and pauses its animations while a game has focus. "Performance mode" in Settings removes blur
-and glow effects for slower machines or 4K TVs.
+and glow effects for slower machines or 4K TVs, and its "Extreme" setting goes further for very weak PCs such as
+Intel Compute Sticks (see What's new in 0.4.5).
 
 Lighter options (Tauri, or a native C#/WPF app like Playnite) save memory but make the embedded browser
 much harder to get right, especially typing into web pages with a controller.
@@ -134,6 +137,89 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## What's new in 0.4.5
+
+Extreme performance mode, and lighter everywhere:
+- Settings > Performance mode now has three settings: Off, On and Extreme. Extreme is for very weak PCs that are
+  mostly meant to run a browser, like Intel Compute Sticks. Choosing it shows a warning that lists what it turns
+  off, with Cancel selected first. Home stays the same. On top of everything Performance mode does, Extreme turns off:
+  - the Discord section: Discord is closed instead of kept running, so voice chat doesn't stay connected in the
+    background or during games (Discord still opens as a normal web page from Home or the browser);
+  - every animation and moving background, and the game art behind Home;
+  - the startup intro video;
+  - the mini player (videos no longer pop out when you leave a tab);
+  - the see-through quick menu window over games: the Xbox button brings CouchDeck forward with its quick menu instead;
+  - keeping web tabs loaded: tabs you aren't looking at are unloaded after 1 minute and reload when you go back;
+  - smooth scrolling in web pages and instant Back (these two change the next time CouchDeck starts).
+  It also checks whether a game has closed every 8 seconds instead of every 5. The ad blocker stays on, since
+  blocking ads makes pages lighter.
+- Performance mode (On): tabs you aren't looking at sleep after 5 minutes instead of 15, and no GPU layers are kept
+  for backgrounds that no longer move.
+- After a game in performance mode, only the tab you were on loads again. The other tabs come back asleep (with
+  their titles) and load when you switch to them, instead of every page loading at once.
+- Everywhere: game cards no longer each keep their own GPU layer (this added up with a big library), the sound
+  effects engine rests when nothing is playing, and the intro video isn't read at all when it's turned off.
+- Fixed: after a game in performance mode, going to Discord first and then to the browser lost your tabs and
+  opened a blank home page. They come back now.
+- Fixed: turning off Settings > Discord section hid it from the top bar but left Discord running in the
+  background. It's closed now.
+- Fixed: after a game in performance mode, opening a game page or link from Home before the browser replaced your
+  tabs with that one page. Your tabs come back and the link opens in a new tab beside them.
+- Fixed: turning off the Discord section while Discord was on screen could leave the browser empty the next time
+  you opened it. It now shows your last web tab.
+- Fixed: time played was lost when you exited CouchDeck or turned the PC off (from CouchDeck or Windows) while a
+  game was still running. It's saved now.
+- Fixed: if the small Windows helper (Guide button, volume, battery) stopped, for example after the PC woke from
+  sleep, the Guide button stayed dead until CouchDeck was restarted, and could even show an error box. It now
+  restarts by itself.
+- Fixed: a failed uninstall or update could close CouchDeck without doing anything. It now stays open and says
+  what went wrong, and a failed uninstall no longer leaves the Guide button switched off.
+- Fixed: holding a direction while coming back to CouchDeck, a web page or the quick menu could make the
+  selection race ahead straight away. Held directions now wait before repeating, and the quick menu no longer
+  keeps repeating in the background after it closes.
+- Fixed: adding a game from Settings when games.json had a typo in it (from editing it by hand) quietly replaced
+  the file and erased every custom game you'd added. Now nothing is changed and CouchDeck says the file needs fixing.
+- Fixed: if there was no internet when CouchDeck started (for example right after Windows signs in) on a PC that
+  had never downloaded the ad block lists, ads weren't blocked until the next restart. It now tries again every
+  few minutes, and also refreshes old lists while CouchDeck stays open for days.
+- Fixed: game art looked up while offline was remembered as "no art found" for a week, so those games showed only
+  their icon. Art is now looked up again once you're back online, and an empty art cache file no longer stops the
+  Library from loading.
+- Fixed: the quick menu always opened on the main display, even when CouchDeck was on a TV that isn't the main
+  display. It now opens on the screen CouchDeck is on.
+- Fixed: leaving a full-screen video (for Home, or another tab) and then opening another page showed that page full
+  screen with no way back to the tab strip. Full screen now belongs to the video's own tab, and switching tabs takes
+  the video out of full screen.
+- Fixed: a game in your custom games list with a number as its name, or a cover that wasn't text, stopped the whole
+  Library (or all custom games) from loading, and launch options written as one line of text were ignored.
+- Fixed: a hand-edited settings.json with an empty value where a list belongs (for example recent games) broke the
+  Library every time.
+- Fixed: opening the quick menu, or going Home from it, while the on-screen keyboard was up left the keyboard open
+  and catching every button.
+- Fixed: exiting or turning off within 20 seconds of the last saved play time could lose those seconds. With the ad
+  blocker turned off, CouchDeck no longer keeps trying to download its lists.
+- Fixed: an update download on a nearly full drive (easy on a 32 GB compute stick) stopped at the same percentage
+  forever and could show a JavaScript error box. It now stops, deletes the half-downloaded file and says there
+  isn't enough free space.
+- Fixed: typing with the on-screen keyboard into a rich text box that sits inside a frame (some forums and older
+  sites) didn't put the text in the box.
+- Fixed: removing a custom game from its page, or picking a sound output from the quick menu inside CouchDeck
+  (which Extreme always uses), left the page or menu behind it stuck on screen. It now closes properly.
+- Fixed: switching the on-screen keyboard between letters and symbols with RT lost the highlighted key, and A
+  then typed the old letter. The key in the same spot is highlighted now.
+- Fixed: after removing the last web tile from Home, A opened the removed site again. The selection now moves to
+  your games.
+- Fixed: after running first-time setup again from Settings, nothing in Settings was selected. The row you came
+  from stays selected now. With Extreme on, setup no longer offers background and intro switches that did nothing.
+
+## What's new in 0.4.4
+
+Small fixes for getting around with the controller:
+- Home keeps your place. Coming back to CouchDeck (after a game, the quick menu or Alt+Tab) used to send the focus back to the first game every time; now the same game or web tile stays selected, and the Library keeps your place too. When nothing changed, the screen isn't redrawn at all.
+- Fixed: on Home, adding a game to favorites from its details moved the focus out of the details, so the next A press opened a different game. The focus now stays on the favorites button.
+- Library: LT / RT jump to the previous / next starting letter when sorted A–Z (the letter shows briefly), or a few rows at a time in the other sorts. In Settings they skip several rows.
+- Browser: from Discord, RT now goes to your first tab and LT to your last, instead of skipping one.
 
 ## What's new in 0.4.3
 

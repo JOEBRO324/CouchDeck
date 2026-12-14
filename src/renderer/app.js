@@ -55,8 +55,8 @@
         if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
         return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
       }
-      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['rb', 'Switch section']]);
-      case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['rb', 'Switch section']]);
+      case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['lt', ''], ['rt', state.libSort === 'name' ? 'Jump letter' : 'Jump'], ['rb', 'Switch section']]);
+      case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['lt', ''], ['rt', 'Jump'], ['rb', 'Switch section']]);
       case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
       case 'browser':
         if (state.browser.fullscreen) return setHints([['b', 'Exit fullscreen']]);
@@ -143,6 +143,8 @@
   // ---------- views ----------
   let browserShowTimer = null;
   // Discord is its own nav section, but on screen it's the browser showing CouchDeck's Discord tab (no tab strip).
+  // The Discord section: on unless turned off in Settings, and always off in extreme performance mode.
+  function discordSectionOn() { return state.settings.discordSection !== false && !state.settings.extremePerformance; }
   function navKey() { return state.view === 'browser' && state.discordMode ? 'discord' : state.view; }
   function setDiscordMode(on) {
     state.discordMode = !!on;
@@ -219,6 +221,7 @@
   }
   function setBackdrop(url) {
     if (!url || url === heroUrl) return;
+    if (state.settings.extremePerformance) return; // no full-screen game art behind Home: one less big picture to decode
     heroUrl = url;
     const img = new Image();
     img.onload = () => {
@@ -268,7 +271,8 @@
     setCardArt(c, g);
     markFavorite(c, g);
     if (g.stream) { const b = document.createElement('span'); b.className = 'stream-badge'; b.textContent = 'Stream'; c.querySelector('.cover').appendChild(b); }
-    c.addEventListener('click', () => { setFocus(c); openDetails(g); });
+    // The current copy of the game: a rescan that changes nothing keeps these cards but replaces the game list.
+    c.addEventListener('click', () => { setFocus(c); openDetails(gameById(g.id) || g); });
     return c;
   }
 
@@ -308,7 +312,38 @@
     if (g.favorite && !star) { star = document.createElement('span'); star.className = 'fav-star'; star.textContent = '★'; cardEl.querySelector('.cover').appendChild(star); }
     if (!g.favorite && star) star.remove();
   }
+  // What has focus in a view, described so it can be found again after the view is rebuilt.
+  function focusKey(view) {
+    const f = state.focus[view];
+    if (!f || !f.isConnected) return null;
+    const row = f.closest('#recent-track, #fav-track, #shortcuts, #grid, #lib-filters');
+    return { id: f.id || null, game: f.dataset.game || null, action: f.dataset.action || null, value: f.dataset.value || null, url: f.dataset.url || null,
+      row: row ? row.id : null, index: row ? [...row.children].indexOf(f) : -1 };
+  }
+  function findAgain(key, scope) {
+    if (!key) return null;
+    if (key.id) return document.getElementById(key.id);
+    const row = key.row && document.getElementById(key.row);
+    const items = row ? [...row.children] : $$('.focusable', scope);
+    const same = items.find((el) => (key.game ? el.dataset.game === key.game
+      : key.url ? el.dataset.url === key.url
+        : el.dataset.action === key.action && (el.dataset.value || null) === key.value));
+    if (same) return same;
+    // The game left that row: the card now in its place, else the row's last one.
+    return row && row.children.length ? row.children[Math.min(Math.max(key.index, 0), row.children.length - 1)] : null;
+  }
+  // Put a view's focus on el without stealing it from a menu or pop-up that's open over the view.
+  function placeFocus(view, el) {
+    if (!el) { state.focus[view] = null; return; }
+    if (state.view === view && !state.overlay) { setFocus(el, { silent: true }); return; }
+    const prev = state.focus[view];
+    if (prev && prev !== el) prev.classList.remove('focused');
+    el.classList.add('focused');
+    state.focus[view] = el;
+    if (state.view === view) onFocusChanged(el);
+  }
   function renderHome() {
+    const was = focusKey('home');
     const track = $('#recent-track');
     track.innerHTML = '';
     const recent = [...state.games].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 14);
@@ -328,8 +363,10 @@
     $('#view-home').classList.toggle('with-favs', favs.length > 0);
 
     renderTiles();
-    state.focus.home = null;
-    if (state.view === 'home') setFocus(track.firstElementChild, { silent: true });
+    // Stay where you were: the same game (or tile) keeps focus after the rows are rebuilt, instead of jumping back
+    // to the first card every time CouchDeck comes back to the front.
+    const back = findAgain(was, $('#view-home'));
+    placeFocus('home', back && back.isConnected ? back : track.firstElementChild);
   }
 
   // Only the web tiles row: reordering or renaming a tile must not rebuild (and flicker) the game rows.
@@ -383,10 +420,15 @@
   async function saveShortcuts(list, focusIdx) {
     state.settings = await deck.setSettings({ webShortcuts: list });
     renderTiles();
-    if (focusIdx !== undefined && state.view === 'home') {
-      const t = $$('#shortcuts .tile').find((x) => x.dataset.tile === String(focusIdx));
-      if (t) setFocus(t, { silent: true });
+    const tiles = $$('#shortcuts .tile');
+    let t = focusIdx !== undefined ? tiles.find((x) => x.dataset.tile === String(focusIdx)) : null;
+    // The tile that had focus is gone (the last one was removed): land on a tile still there, else the first game,
+    // instead of keeping focus on the removed tile (A then opened its site).
+    const cur = state.focus.home;
+    if (!t && cur && !cur.isConnected) {
+      t = (cur.dataset.url && tiles.find((x) => x.dataset.url === cur.dataset.url)) || tiles[Math.min(focusIdx || 0, tiles.length - 1)] || $('#recent-track').firstElementChild;
     }
+    if (t && (focusIdx !== undefined || cur !== t)) placeFocus('home', t);
   }
   async function moveTile(from, to) {
     const list = shortcuts();
@@ -548,7 +590,9 @@
     updateHints();
   }
 
-  function renderLibrary() {
+  // keep: after a rescan, stay on the same game; a new filter or sort starts at the top.
+  function renderLibrary({ keep } = {}) {
+    const was = keep ? focusKey('library') : null;
     const sources = ['All', ...new Set(state.games.map((g) => g.source))];
     const f = $('#lib-filters');
     f.innerHTML = '';
@@ -570,8 +614,10 @@
     list.forEach((g) => grid.appendChild(card(g)));
     $('#lib-count').textContent = list.length;
     $('#lib-empty').hidden = list.length > 0;
-    state.focus.library = null;
-    if (state.view === 'library') setFocus(grid.firstElementChild || f.firstElementChild, { silent: true });
+    const back = findAgain(was, $('#view-library'));
+    if (back && back.isConnected) placeFocus('library', back);
+    else if (state.view === 'library') placeFocus('library', grid.firstElementChild || f.firstElementChild);
+    else state.focus.library = null;
   }
 
   // ---------- details ----------
@@ -624,6 +670,16 @@
   function openOverlay(id, focusEl) {
     if (updateLocked && id !== 'menu') return; // the update progress pop-up stays until the download is done
     if (state.view === 'browser') deck.browser.show(false);
+    // A pop-up opened from another one (Remove on a game's page, Sound output in the quick menu) takes its place.
+    // The first one used to stay drawn underneath after the second closed, covering the screen with nothing in charge.
+    const before = state.overlay;
+    if (before && before !== id) {
+      if (permPending && before === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
+      const pe = $('#' + before);
+      pe.classList.remove('open');
+      pe.hidden = true;
+      if (state.overlayFocus) state.overlayFocus.classList.remove('focused');
+    }
     state.overlay = id;
     const el = $('#' + id);
     el.hidden = false;
@@ -654,6 +710,7 @@
   async function openQuick() {
     Object.assign(quick, await deck.quick.state());
     if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
+    if (window.OSK.isOpen) window.OSK.close(); // the keyboard would otherwise keep every button and the menu couldn't be used
     if (state.overlay && state.overlay !== 'quick') closeOverlay({ silent: true });
     renderQuick();
     openOverlay('quick', $('#quick-items .quick-item'));
@@ -722,7 +779,9 @@
   }
   // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
   deck.quick.onOpenLauncher(() => openQuick());
-  deck.quick.onGoto((view) => { if (state.overlay) closeOverlay({ silent: true }); showView(view); });
+  // Going Home or to Power from the quick menu also puts away the on-screen keyboard, which used to stay open over
+  // the new section and catch every button press.
+  deck.quick.onGoto((view) => { if (window.OSK.isOpen) window.OSK.close(); if (state.overlay) closeOverlay({ silent: true }); showView(view); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) quick.volume = a.volume;
     if (typeof a.mute === 'boolean') quick.mute = a.mute;
@@ -731,9 +790,24 @@
   });
   deck.quick.onBattery((b) => { quick.battery = b; if (state.overlay === 'quick') renderBattery(); });
 
-  // Generic menu: items = [{ label, run }]
-  function openMenu(title, items) {
+  // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
+  // choices, for warnings that need to say more than one line.
+  function openMenu(title, items, { body } = {}) {
     $('#menu-title').textContent = title;
+    const text = $('#menu-body');
+    text.textContent = '';
+    text.hidden = !body;
+    $('#menu .menu-panel').classList.toggle('wide', !!body);
+    if (body) {
+      const para = (t, cls) => { if (!t) return; const el = document.createElement('p'); if (cls) el.className = cls; el.textContent = t; text.appendChild(el); };
+      para(body.intro);
+      if (body.list && body.list.length) {
+        const ul = document.createElement('ul');
+        for (const line of body.list) { const li = document.createElement('li'); li.textContent = line; ul.appendChild(li); }
+        text.appendChild(ul);
+      }
+      para(body.outro, 'menu-note');
+    }
     const box = $('#menu-items');
     box.innerHTML = '';
     box.dataset.row = 'menu';
@@ -824,7 +898,7 @@
   // ---------- browser ----------
   function openWeb(urlOrQuery, newTab) {
     if (state.overlay) closeOverlay({ silent: true });
-    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && state.settings.discordSection !== false) { showView('discord'); return; }
+    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && discordSectionOn()) { showView('discord'); return; }
     if (urlOrQuery) deck.browser.open(urlOrQuery, newTab && state.browser.tabs.length > 0);
     showView('browser');
   }
@@ -1029,9 +1103,13 @@
       { label: 'Web search engine', value: ENGINES[s.searchEngine] || 'Google', run: () => cycleSetting('searchEngine', Object.keys(ENGINES)) },
       { label: 'Interface sounds', value: s.sounds ? 'On' : 'Off', run: () => toggleSetting('sounds') },
       { label: 'Style', desc: 'Change the whole look: colours, light or dark, monochrome and more', value: (THEMES.find((t) => t.id === (s.theme || 'midnight')) || THEMES[0]).name, run: () => chooseTheme() },
-      { label: 'Animated backgrounds', desc: 'Slow moving colour behind the menus (each style has its own)', value: s.animatedBackground !== false ? 'On' : 'Off', run: () => saveSetting({ animatedBackground: s.animatedBackground === false }) },
-      { label: 'Performance mode', desc: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle', value: s.performanceMode ? 'On' : 'Off', run: () => toggleSetting('performanceMode') },
-      { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
+      s.extremePerformance
+        ? { label: 'Animated backgrounds', desc: 'Off while extreme performance mode is on', value: 'Off', run: () => extremeNote() }
+        : { label: 'Animated backgrounds', desc: 'Slow moving colour behind the menus (each style has its own)', value: s.animatedBackground !== false ? 'On' : 'Off', run: () => saveSetting({ animatedBackground: s.animatedBackground === false }) },
+      { label: 'Performance mode', desc: PERF_DESC[perfLevel()], value: PERF_NAMES[perfLevel()], run: () => performanceMenu() },
+      s.extremePerformance
+        ? { label: 'Startup animation', desc: 'Off while extreme performance mode is on', value: 'Off', run: () => extremeNote() }
+        : { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
       { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
       { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
@@ -1053,13 +1131,63 @@
       { label: 'Run first-time setup again', desc: 'Style, stores and startup options in five quick steps', value: '›', run: () => openSetup() },
       { label: 'Edit custom games list', desc: 'Opens games.json (needs a keyboard)', value: '', run: () => deck.openGamesConfig() },
       { label: 'Power options', desc: 'Exit to desktop, sleep, restart, shut down', value: '›', run: () => showView('power') },
-      { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
+      s.extremePerformance
+        ? { label: 'Quick menu in games', desc: 'Extreme performance mode: the Xbox button brings CouchDeck forward with the quick menu (no extra overlay window)', value: 'Switch to CouchDeck', run: () => extremeNote() }
+        : { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
       { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with a Stream button (Steam Remote Play from your other PC). A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
-      { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
+      s.extremePerformance
+        ? { label: 'Discord section', desc: 'Off while extreme performance mode is on. Discord still opens as a normal web page', value: 'Off', run: () => extremeNote() }
+        : { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
       ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
   }
+  // ---------- performance mode: Off / On / Extreme ----------
+  const PERF_NAMES = { off: 'Off', on: 'On', extreme: 'Extreme' };
+  const PERF_DESC = {
+    off: 'Every effect on. Choose On or Extreme for slower PCs',
+    on: 'Fewer effects. While a game runs, CouchDeck unloads web tabs and goes almost idle',
+    extreme: 'For very weak PCs like compute sticks: Discord section, animations, backgrounds, intro, mini player and more are off',
+  };
+  function perfLevel() { const s = state.settings; return s.extremePerformance ? 'extreme' : s.performanceMode ? 'on' : 'off'; }
+  function performanceMenu() {
+    const cur = perfLevel();
+    const mark = (k) => (k === cur ? '✓  ' : '');
+    openMenu('Performance mode', [
+      { label: `${mark('off')}Off: every effect on`, run: () => setPerformance('off') },
+      { label: `${mark('on')}On: fewer effects, idles during games`, run: () => setPerformance('on') },
+      { label: `${mark('extreme')}Extreme: for compute sticks and very weak PCs…`, run: () => { if (cur !== 'extreme') setTimeout(extremeWarning, 250); } },
+    ]);
+    const now = $$('#menu-items .menu-item').find((b) => b.textContent.startsWith('✓'));
+    if (now) setFocus(now, { silent: true });
+  }
+  // Warning first, with Cancel focused, so a stray A press can't switch it on.
+  function extremeWarning() {
+    openMenu('Turn on extreme performance mode?', [
+      { label: 'Cancel', run: () => {} },
+      { label: 'Turn on extreme performance mode', run: () => setPerformance('extreme') },
+    ], { body: {
+      intro: 'For very weak PCs that are mostly meant to run a browser, like Intel Compute Sticks. Home stays the same, and everything from Performance mode stays on. This also turns off:',
+      list: [
+        "The Discord section. Discord is closed instead of kept running, so voice chat won't stay connected in the background or during games. Discord still opens as a normal web page",
+        'All animations and moving backgrounds, and the game art behind Home',
+        'The startup intro video',
+        'The mini player: videos no longer pop out into a small window when you leave a tab',
+        'The see-through quick menu over games. The Xbox button brings CouchDeck forward with the quick menu instead',
+        "Keeping web tabs loaded: tabs you aren't looking at are unloaded after 1 minute (instead of 15) and reload when you go back",
+        'Smooth scrolling in web pages, and instant Back to the previous page (from the next time CouchDeck starts)',
+      ],
+      outro: '⚠ Web pages and Discord take a little longer to come back. Settings > Performance mode turns it off again.',
+    } });
+  }
+  async function setPerformance(level) {
+    const wasExtreme = !!state.settings.extremePerformance;
+    await saveSetting({ performanceMode: level !== 'off', extremePerformance: level === 'extreme' });
+    if (level === 'extreme' && !wasExtreme) toast('Extreme performance mode is on. Smooth scrolling changes the next time CouchDeck starts', 4500);
+    else if (level !== 'extreme' && wasExtreme) toast('Extreme performance mode is off. Some changes finish the next time CouchDeck starts', 4000);
+  }
+  function extremeNote() { toast('Turned off by extreme performance mode (Settings > Performance mode)', 3200); }
+
   function renderSettings() {
     const list = $('#settings-list');
     const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
@@ -1079,7 +1207,9 @@
       list.appendChild(r);
     });
     state.focus.settings = null;
-    if (state.view === 'settings') setFocus($$('.setting', list)[Math.max(0, idx)], { silent: true });
+    // placeFocus: when first-time setup (run again from Settings) is on top, its own selection stays put. setFocus
+    // used to hand the setup's selection to a hidden Settings row, so after setup nothing in Settings was selected.
+    if (state.view === 'settings') placeFocus('settings', $$('.setting', list)[Math.max(0, idx)]);
   }
   async function toggleSetting(k) { await saveSetting({ [k]: !state.settings[k] }); }
   async function cycleSetting(k, opts) { const i = opts.indexOf(state.settings[k]); await saveSetting({ [k]: opts[(i + 1) % opts.length] }); }
@@ -1090,10 +1220,12 @@
   }
   function applySettings() {
     window.Sound.enabled = !!state.settings.sounds;
-    document.body.classList.toggle('perf', !!state.settings.performanceMode);
-    document.body.classList.toggle('still', state.settings.animatedBackground === false);
+    const extreme = !!state.settings.extremePerformance;
+    document.body.classList.toggle('perf', !!state.settings.performanceMode || extreme);
+    document.body.classList.toggle('extreme', extreme);
+    document.body.classList.toggle('still', state.settings.animatedBackground === false || extreme);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
-    $('#nav-discord').hidden = state.settings.discordSection === false;
+    $('#nav-discord').hidden = !discordSectionOn();
     requestAnimationFrame(moveNavIndicator);
   }
   const THEMES = [
@@ -1247,11 +1379,14 @@
       setupRow('Continue', '›', () => setupGo(3), { primary: true });
     } else if (setup.step === 3) {
       title('When CouchDeck starts', 'Pick what happens when the PC turns on.');
-      const toggle = (key, label, desc) => setupRow(label, onOff(key === 'introAnimation' ? s[key] !== false : s[key]), async () => {
+      const toggle = (key, label, desc) => (s.extremePerformance && (key === 'introAnimation' || key === 'animatedBackground')
+        // Extreme performance mode keeps these off whatever the setting says, so don't offer a switch that does nothing.
+        ? setupRow(label, 'Off', () => extremeNote(), { desc: 'Off while extreme performance mode is on' })
+        : setupRow(label, onOff(key === 'introAnimation' ? s[key] !== false : s[key]), async () => {
         const cur = key === 'introAnimation' ? s[key] !== false : !!s[key];
         await saveSetting({ [key]: !cur });
         renderSetup(); setFocus([...$$('#setup-items .setting')].find((x) => x.querySelector('.s-label').textContent === label), { silent: true });
-      }, { desc });
+      }, { desc }));
       toggle('startWithWindows', 'Start CouchDeck when the PC turns on', 'Opens fullscreen after you sign in to Windows');
       toggle('introAnimation', 'Startup animation', 'The short couch intro (any button skips it)');
       toggle('animatedBackground', 'Animated backgrounds', 'Slow moving colour behind the menus. Turn off on very slow PCs');
@@ -1338,7 +1473,7 @@
   async function refreshStream() {
     toast('Asking Steam for your games…', 3000);
     state.games = await deck.scan({ forceStream: true });
-    renderHome(); renderLibrary();
+    renderHome(); renderLibrary({ keep: true });
     const st = await deck.streamStatus();
     const n = state.games.filter((g) => g.stream).length;
     if (!st.account) toast('No Steam account found on this PC. Sign in to the Steam app first', 6000);
@@ -1348,7 +1483,7 @@
   async function rescan(announce) {
     state.games = await deck.scan();
     renderHome();
-    renderLibrary();
+    renderLibrary({ keep: true });
     if (announce) {
       const by = {};
       state.games.forEach((g) => { by[g.source] = (by[g.source] || 0) + 1; });
@@ -1472,7 +1607,7 @@
 
     if (state.overlay) {
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
-      if (n === 'a') return activate(state.overlayFocus);
+      if (n === 'a') return activate(state.overlayFocus && state.overlayFocus.isConnected ? state.overlayFocus : null);
       if (n === 'b' && state.overlay === 'setup') return setupBack();
       if (n === 'b') return closeOverlay();
       if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
@@ -1492,7 +1627,8 @@
       }
     }
     if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
-    const f = currentFocus();
+    const f0 = currentFocus();
+    const f = f0 && f0.isConnected ? f0 : null; // a card or tile that was redrawn away doesn't count
     switch (n) {
       case 'a': return activate(f);
       case 'x':
@@ -1502,6 +1638,7 @@
       case 'y': return openSearch();
       case 'lb': return cycleView(-1);
       case 'rb': return cycleView(1);
+      case 'lt': case 'rt': return jump(n === 'rt' ? 1 : -1);
       case 'b': if (state.view !== 'home') showView('home'); return;
       case 'select':
         if (state.view === 'library') { state.libSort = { name: 'recent', recent: 'played', played: 'name' }[state.libSort] || 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
@@ -1513,6 +1650,43 @@
         { label: 'Settings', run: () => showView('settings') },
         { label: 'Power options (exit, sleep, restart, shut down)', run: () => showView('power') },
       ]);
+    }
+  }
+
+  // Triggers skip through long lists: in the Library sorted A–Z, to the next (RT) or previous (LT) starting letter;
+  // otherwise a screenful at a time. Settings skip several rows.
+  const firstLetter = (g) => { const c = (g && g.name || '').trim().normalize('NFD').charAt(0).toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
+  function jump(d) {
+    const f = currentFocus();
+    if (state.view === 'library') {
+      const cards = $$('#grid .card');
+      if (!cards.length) return;
+      let i = cards.indexOf(f);
+      if (i < 0) { setFocus(cards[d > 0 ? 0 : cards.length - 1]); return; }
+      if (state.libSort === 'name') {
+        const at = firstLetter(gameById(cards[i].dataset.game));
+        let j = i;
+        if (d > 0) { while (j < cards.length && firstLetter(gameById(cards[j].dataset.game)) === at) j++; }
+        else {
+          // LT: the start of this letter, or of the previous letter when already at the start.
+          while (j > 0 && firstLetter(gameById(cards[j - 1].dataset.game)) === at) j--;
+          if (j === i && j > 0) { const prev = firstLetter(gameById(cards[j - 1].dataset.game)); j--; while (j > 0 && firstLetter(gameById(cards[j - 1].dataset.game)) === prev) j--; }
+        }
+        if (j >= cards.length || j === i) { window.Sound.play('error'); return; }
+        setFocus(cards[j]);
+        toast(firstLetter(gameById(cards[j].dataset.game)), 900);
+        return;
+      }
+      const perRow = Math.max(1, cards.filter((c) => c.offsetTop === cards[0].offsetTop).length);
+      const target = Math.max(0, Math.min(cards.length - 1, i + d * perRow * 3));
+      if (target !== i) setFocus(cards[target]);
+      return;
+    }
+    if (state.view === 'settings') {
+      const rows = $$('#settings-list .setting');
+      const i = rows.indexOf(f);
+      const target = Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + d * 6));
+      if (rows[target] && target !== i) setFocus(rows[target]);
     }
   }
 
@@ -1634,6 +1808,7 @@
     if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile')) { setFocus(f); activate(f); }
   });
 
+  const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0].join('|')).join('\n');
   deck.browser.onState(renderTabs);
   deck.browser.onEmpty(() => showView('home'));
   deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
@@ -1642,7 +1817,16 @@
     document.body.classList.toggle('inactive', !focused);
     // Back in front: pick up games installed or played meanwhile. Not before the first scan at start (that one is
     // already running), and a scan from the last minute is reused, so coming back from a game doesn't stall.
-    if (focused && state.booted) deck.scan({ maxAge: 60000 }).then((g) => { state.games = g; renderHome(); }).catch(() => {});
+    // Nothing changed (the usual case): leave the screen alone. Otherwise redraw Home and the Library in place.
+    if (focused && state.booted) {
+      deck.scan({ maxAge: 60000 }).then((g) => {
+        const changed = gamesSig(g) !== gamesSig(state.games);
+        // Keep cover art found in the background (Battle.net / Epic) for the cards that stay on screen.
+        for (const x of g) { const f = artFound[x.id]; if (f) Object.assign(x, { cover: x.cover || f.cover, hero: x.hero || f.hero, icon: x.icon || f.icon }); }
+        state.games = g;
+        if (changed) { renderHome(); renderLibrary({ keep: true }); }
+      }).catch(() => {});
+    }
   });
 
   (async function boot() {
@@ -1650,7 +1834,7 @@
     state.settings = info.settings;
     state.version = info.version;
     state.discord = await deck.discordAvailable();
-    if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false, state.settings.sounds !== false);
+    if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
     applySettings();
     state.games = await deck.scan();
     state.booted = true;
