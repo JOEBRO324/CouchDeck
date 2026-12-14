@@ -271,7 +271,8 @@
     setCardArt(c, g);
     markFavorite(c, g);
     if (g.stream) { const b = document.createElement('span'); b.className = 'stream-badge'; b.textContent = 'Stream'; c.querySelector('.cover').appendChild(b); }
-    c.addEventListener('click', () => { setFocus(c); openDetails(g); });
+    // The current copy of the game: a rescan that changes nothing keeps these cards but replaces the game list.
+    c.addEventListener('click', () => { setFocus(c); openDetails(gameById(g.id) || g); });
     return c;
   }
 

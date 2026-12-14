@@ -1069,7 +1069,8 @@ ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
     case 'closeTab': closeTab(id || (activeTab && activeTab.id)); if (!tabs.length) sendUi('browser:empty'); break;
     case 'switchTab': activate(id); if (browserVisible && activeTab) activeTab.view.webContents.focus(); break;
     case 'cycleTab': {
-      if (!tabs.length && !restoreTabs()) break;
+      // Tabs put away during a game come back on the tab you were on, rather than skipping past it.
+      if (!tabs.length) { if (restoreTabs() && browserVisible && activeTab) activeTab.view.webContents.focus(); break; }
       const i = tabs.indexOf(activeTab);
       // From Discord (not in the tab strip): RT goes to the first tab, LT to the last, instead of skipping one.
       const next = i < 0 ? (value > 0 ? 0 : tabs.length - 1) : (i + value + tabs.length) % tabs.length;
