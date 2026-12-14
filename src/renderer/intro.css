@@ -1,5 +1,10 @@
 /* Startup intro: a full-screen video on black. Any button, key or click skips it. */
 #intro { position: fixed; inset: 0; z-index: 9999; background: #000; overflow: hidden; }
+/* The page stays see-through (body opacity 0) until Home is drawn, and the intro is part of the page: without this the
+   video was invisible until the game scan finished, which on a small PC was halfway through it. */
+body.intro-on { opacity: 1; transition: none; }
+/* While it plays, nothing else on the page is drawn or animated behind it (themes, the moving background...). */
+body.intro-on > :not(#intro), body.intro-on > :not(#intro) * { visibility: hidden !important; animation-play-state: paused !important; }
 #intro.gone { opacity: 0; transition: opacity .45s ease; pointer-events: none; }
 #intro video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 #intro .skip { position: absolute; right: 2.2rem; bottom: 1.6rem; color: rgba(255,255,255,.45); font: 600 .95rem system-ui, sans-serif; letter-spacing: .02em; opacity: 0; animation: i-fade .4s 1s forwards; }

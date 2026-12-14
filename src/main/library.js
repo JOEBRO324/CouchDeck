@@ -509,7 +509,7 @@ function scanXbox() {
   if (process.platform !== 'win32') return Promise.resolve([]);
   const { execFile } = require('child_process');
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
+    const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
       { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
         if (err && !out) { log(`Xbox: couldn't list Store apps (${err.message.split('\n')[0]})`); return resolve([]); }
         let list = [];
@@ -529,6 +529,9 @@ function scanXbox() {
         log(`Xbox: ${games.length} game(s) found`);
         resolve(games);
       });
+    // Listing Store apps is slow, CPU-heavy work that nobody watches: on a small PC it gives way to the screen
+    // (the end of the startup intro, the launcher itself).
+    if (child && child.pid) try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already gone */ } // never without a pid: that would lower CouchDeck itself
   });
 }
 

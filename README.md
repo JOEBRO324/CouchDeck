@@ -166,7 +166,8 @@ Discord is on screen (its own section, or discord.com in a web tab). The log is 
 
 ## What's new in 0.4.8
 
-Three console features. Everything else works and looks as before.
+Three console features, and the startup intro shows in full on slower PCs. Everything else works and looks as
+before.
 
 - **Install and uninstall Steam games.** A Steam game you own but haven't installed (the ones with a Stream badge)
   now has **Install** on its page, and an installed Steam game has **Uninstall…** (Cancel is picked first). Steam
@@ -183,6 +184,11 @@ Three console features. Everything else works and looks as before.
   the desktop is **Power options > Exit to desktop**.
 - **Sleep from the controller.** Hold the Xbox button for a second: Power options open with Sleep picked, from a
   game, the quick menu or CouchDeck. A short press still opens the quick menu.
+- **The whole startup intro shows on slower PCs.** It used to stay invisible until the game list finished loading,
+  so on a PC like an EliteDesk it appeared halfway through. Now it plays from the start with the PC to itself: the
+  game scan, the Xbox button helper, the ad blocker and the update check wait until the CouchDeck title is up. If
+  loading isn't done by then, the title stays on screen until Home is ready and fades straight into it. Any button
+  still skips it, and Settings > Startup animation still turns it off.
 
 ### Windows settings for Turn on and play (optional, done by hand)
 

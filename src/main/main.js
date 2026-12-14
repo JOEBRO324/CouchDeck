@@ -201,6 +201,7 @@ let discordTab = null;
 let tabBeforeDiscord = null;
 const DISCORD_URL = (DEV && process.env.COUCHDECK_DISCORD_URL) || 'https://discord.com/app'; // test hook
 function createTab(url, { pinned = false } = {}) {
+  startupClear(); // web pages need the ad blocker
   if (!pinned && tabs.length >= MAX_TABS) closeTab(tabs[0].id);
   const tab = { id: pinned ? 'discord' : nextTabId++, view: null, pinned };
   buildTabView(tab);
@@ -1528,6 +1529,19 @@ ipcMain.handle('sys:power', (_e, action) => {
 ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
 ipcMain.on('app:minimize', () => { endStartGuard(); minimizedByUser = true; if (win) win.minimize(); });
 
+// Startup work that's heavy on a small PC (the Windows helper starts PowerShell and compiles C#, the ad blocker
+// reads its lists, the update check) waits until the launcher page says the intro has the screen to itself: its
+// title is up, or it was skipped or is turned off. On an EliteDesk's integrated graphics these used to eat the first
+// half of the intro video. Runs once; a web tab opening first (it needs the ad blocker) also starts it.
+let onStartupClear = null;
+let startupCleared = false;
+function startupClear() {
+  if (startupCleared || !onStartupClear) return;
+  startupCleared = true;
+  onStartupClear();
+}
+ipcMain.on('app:startupClear', () => startupClear());
+
 app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
@@ -1558,10 +1572,6 @@ app.whenReady().then(() => {
     const saved = (settings.sitePermissions || {})[originOf(requestingOrigin || details.securityOrigin)] || {};
     return saved[k] !== 'block';
   });
-  adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
-    enabled: settings.adBlock,
-    testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
-  });
   // Downloads go straight to the Downloads folder: the Windows "Save as" box can't be used with a controller.
   session.fromPartition('persist:web').on('will-download', (_e, item) => {
     const dir = app.getPath('downloads');
@@ -1574,7 +1584,6 @@ app.whenReady().then(() => {
     item.once('done', (_ev, state) => sendUi('toast', state === 'completed' ? `Saved to Downloads: ${path.basename(target)}` : `Download ${state}: ${path.basename(target)}`));
   });
   createWindow();
-  startHelper();
   if (consoleStartOn()) { bugreport.note('app', 'turn on and play is on'); startGuard(90000, 5); }
   // After sleep: back in front with the controller ready (unless a game is running or you minimized CouchDeck).
   const { powerMonitor } = require('electron');
@@ -1597,8 +1606,17 @@ app.whenReady().then(() => {
     if (gameSession) return;
     if (updateJob) return; try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
   };
-  setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
-  setInterval(autoCheck, 6 * 3600 * 1000);
+  // The heavy startup work waits until the intro has the screen (see startupClear).
+  onStartupClear = () => {
+    adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
+      enabled: settings.adBlock,
+      testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
+    });
+    startHelper();
+    setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
+    setInterval(autoCheck, 6 * 3600 * 1000);
+  };
+  setTimeout(startupClear, 20000); // the launcher page never said so: start anyway
   if (FAKEPAD) setupFakePad();
 });
 

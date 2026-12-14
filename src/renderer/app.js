@@ -2128,6 +2128,11 @@
     refreshBugWhere();
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
     applySettings();
+    // The intro gets the PC to itself: the game scan (and, in the main process, the Windows helper and the ad
+    // blocker) wait until its title is up, or it's skipped or turned off. On integrated graphics they used to eat
+    // the first half of the video.
+    if (window.Intro) await window.Intro.clear();
+    deck.startupClear();
     state.games = await deck.scan();
     state.booted = true;
     renderHome();
@@ -2138,6 +2143,6 @@
     paintGlyphs();
     tick();
     setInterval(tick, 10000);
-    requestAnimationFrame(() => document.body.classList.add('ready'));
+    requestAnimationFrame(() => { document.body.classList.add('ready'); if (window.Intro) window.Intro.loaded(); }); // a held intro title fades into Home
   })();
 })();
