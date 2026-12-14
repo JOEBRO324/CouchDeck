@@ -212,6 +212,9 @@ else works and looks as before.
   CouchDeck's GitHub page in the browser here, filled in with the note, the log and the screenshot, for you to
   check and send with Submit new issue. A full copy is still kept on this PC, and Settings > Bug reports can switch
   back to saving in a folder. See "Reporting a bug".
+- **Also in this release: the 0.4.7 fixes** (0.4.7 wasn't released on its own). Turning Extreme off no longer
+  brings back old game art, the Xbox button closes the quick menu again, Sound output goes back to the quick menu,
+  and a mouse click on a quick menu row works once. See "What's new in 0.4.7".
 
 ### Windows settings for Turn on and play (optional, done by hand)
 
