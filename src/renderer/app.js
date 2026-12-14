@@ -249,6 +249,13 @@
     img.onerror = () => { if (url.includes('library_hero')) setBackdrop(url.replace('library_hero.jpg', 'header.jpg')); };
     img.src = url;
   }
+  // Extreme performance mode hides the game art. Forget the picture too: turning Extreme off used to bring back the
+  // art of whatever game was selected before Extreme went on, until a new game was picked on Home.
+  function clearBackdrop() {
+    clearTimeout(heroTimer);
+    heroUrl = null;
+    $$('#backdrop .bg-layer').forEach((l) => { l.classList.remove('show'); l.style.backgroundImage = ''; });
+  }
   function metaLine(g) {
     const parts = [];
     if (g.playtime >= 60) parts.push(playtimeText(g.playtime) + ' played');
@@ -682,12 +689,13 @@
   }
 
   // ---------- overlays ----------
-  function openOverlay(id, focusEl) {
+  function openOverlay(id, focusEl, { silent } = {}) {
     if (updateLocked && id !== 'menu') return; // the update progress pop-up stays until the download is done
     if (state.view === 'browser') deck.browser.show(false);
     // A pop-up opened from another one (Remove on a game's page, Sound output in the quick menu) takes its place.
     // The first one used to stay drawn underneath after the second closed, covering the screen with nothing in charge.
     const before = state.overlay;
+    if (before === 'menu') menuBack = null;
     if (before && before !== id) {
       if (permPending && before === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
       if (bugAsk && before === 'menu') { const a = bugAsk; setTimeout(() => { if (bugAsk === a) a.dismiss(); }, 0); }
@@ -703,8 +711,9 @@
     requestAnimationFrame(() => el.classList.add('open'));
     state.overlayFocus = null;
     setFocus(focusEl || el.querySelector('.focusable'), { silent: true });
-    window.Sound.play('select');
+    if (!silent) window.Sound.play('select');
     updateHints();
+    syncQuickSoon();
   }
   function closeOverlay({ silent, force } = {}) {
     const id = state.overlay;
@@ -712,6 +721,7 @@
     if (updateLocked && !force) return;
     if (permPending && id === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
     if (bugAsk && id === 'menu') { const a = bugAsk; setTimeout(() => { if (bugAsk === a) a.dismiss(); }, 0); }
+    if (id === 'menu') menuBack = null;
     const el = $('#' + id);
     el.classList.remove('open');
     setTimeout(() => { if (state.overlay !== id) el.hidden = true; }, 200);
@@ -721,11 +731,31 @@
     if (!silent) window.Sound.play('back');
     if (state.view === 'browser') { deck.browser.show(true); state.browserFocus = 'page'; }
     updateHints();
+    syncQuickSoon();
   }
+  // A pop-up that B (or picking an item) leads back from, rather than closing everything: Sound output in the quick menu.
+  let menuBack = null;
 
   // ---------- Guide button quick menu ----------
   const quick = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false };
+  // Is the quick menu (or its Sound output list) showing? When it goes, CouchDeck's main process is told, so a later
+  // Guide press from inside CouchDeck isn't taken as "over the game" for Report a bug.
+  let quickOn = false;
+  function syncQuickSoon() {
+    setTimeout(() => {
+      const on = state.overlay === 'quick' || (state.overlay === 'menu' && menuBack === backToQuick);
+      if (quickOn && !on) { quickOn = false; deck.quick.launcherClosed(); }
+    }, 0);
+  }
+  // Back from the Sound output list to the quick menu, on the Sound output row (it used to drop you back on the
+  // screen you were on, with the quick menu gone).
+  function backToQuick() {
+    if (state.overlay) return; // something else has the screen now
+    renderQuick();
+    openOverlay('quick', $('#quick-items [data-q="output"]') || $('#quick-items .quick-item'), { silent: true });
+  }
   async function openQuick() {
+    quickOn = true;
     Object.assign(quick, await deck.quick.state());
     if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
     if (window.OSK.isOpen) window.OSK.close(); // the keyboard would otherwise keep every button and the menu couldn't be used
@@ -762,10 +792,15 @@
       vol.__run = () => { deck.quick.mute(!quick.mute); };
       add('mute', quick.mute ? 'Sound is muted' : 'Mute', quick.mute ? 'Unmute' : '', () => deck.quick.mute(!quick.mute));
       const cur = quick.outputs.find((o) => o.isDefault);
-      add('output', 'Sound output', cur ? cur.name : '…', () => openMenu('Play sound on', quick.outputs.map((o) => ({
+      add('output', 'Sound output', cur ? cur.name : '…', () => openMenu('Play sound on', quick.outputs.length ? quick.outputs.map((o) => ({
         label: (o.isDefault ? '✓  ' : '      ') + o.name,
-        run: () => { deck.quick.output(o.id); toast(`Sound now plays on ${o.name}`); },
-      }))));
+        run: () => {
+          deck.quick.output(o.id);
+          quick.outputs.forEach((x) => { x.isDefault = x === o; }); // shown straight away; Windows confirms a moment later
+          toast(`Sound now plays on ${o.name}`);
+          backToQuick();
+        },
+      })) : [{ label: 'No sound outputs found', run: () => backToQuick() }], { back: backToQuick }));
     }
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
@@ -797,7 +832,11 @@
     volTimer = setTimeout(() => deck.quick.volume(quick.volume), 60);
   }
   // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
-  deck.quick.onOpenLauncher(() => openQuick());
+  deck.quick.onOpenLauncher((p) => {
+    // Guide pressed while this quick menu is already up in front: close it, like B.
+    if (p && p.toggle && (state.overlay === 'quick' || (state.overlay === 'menu' && menuBack === backToQuick))) { closeOverlay(); return; }
+    openQuick();
+  });
   // Going Home or to Power from the quick menu also puts away the on-screen keyboard, which used to stay open over
   // the new section and catch every button press.
   deck.quick.onGoto((view) => { if (window.OSK.isOpen) window.OSK.close(); if (state.overlay) closeOverlay({ silent: true }); showView(view); });
@@ -913,7 +952,7 @@
 
   // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
   // choices, for warnings that need to say more than one line.
-  function openMenu(title, items, { body } = {}) {
+  function openMenu(title, items, { body, back } = {}) {
     step(`Pop-up: ${title}`);
     $('#menu-title').textContent = title;
     const text = $('#menu-body');
@@ -942,6 +981,7 @@
       box.appendChild(b);
     });
     openOverlay('menu', box.firstElementChild);
+    menuBack = back || null; // after openOverlay, which forgets the one from a menu it replaces
   }
   // Two separate "are you sure" steps, with Cancel focused first both times so a stray A press can't uninstall.
   function uninstallFlow() {
@@ -1344,6 +1384,7 @@
   function applySettings() {
     window.Sound.enabled = !!state.settings.sounds;
     const extreme = !!state.settings.extremePerformance;
+    if (extreme && !document.body.classList.contains('extreme')) clearBackdrop();
     document.body.classList.toggle('perf', !!state.settings.performanceMode || extreme);
     document.body.classList.toggle('extreme', extreme);
     document.body.classList.toggle('still', state.settings.animatedBackground === false || extreme);
@@ -1732,6 +1773,7 @@
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
       if (n === 'a') return activate(state.overlayFocus && state.overlayFocus.isConnected ? state.overlayFocus : null);
       if (n === 'b' && state.overlay === 'setup') return setupBack();
+      if (n === 'b' && state.overlay === 'menu' && menuBack) { const back = menuBack; closeOverlay({ silent: true }); window.Sound.play('back'); return back(); }
       if (n === 'b') return closeOverlay();
       if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
       if (n === 'x' && state.overlay === 'details') { const g = state.detailsGame; closeOverlay({ silent: true }); return launchGame(g); }

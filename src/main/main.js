@@ -860,6 +860,9 @@ let quickTopTimer = null;
 let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
   if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
+  // CouchDeck already in front (checked before it's brought forward): if its own quick menu is showing, the Guide
+  // button closes it, the same as B. It used to open it again instead.
+  const launcherInFront = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
   // For "Report a bug": was a game in front (rather than CouchDeck) when the quick menu was asked for?
   // (Pressing it again while the quick menu inside CouchDeck is up keeps the first answer: CouchDeck is in front by then.)
   const overNow = !!gameSession && !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible() || !win.isFocused());
@@ -871,7 +874,7 @@ async function openQuickMenu() {
     // exclusive fullscreen ones that no overlay window can cover; the game may minimize while it's open.
     launcherQuick = true;
     bringLauncherForward();
-    sendUi('quick:open-launcher');
+    sendUi('quick:open-launcher', { toggle: launcherInFront });
     return;
   }
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();

@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('deck', {
     close: () => ipcRenderer.send('quick:close'),
     goto: (view) => ipcRenderer.send('quick:goto', view),
     report: () => ipcRenderer.send('quick:report'),
+    launcherClosed: () => ipcRenderer.send('quick:launcher-closed'),
     onHide: (fn) => on('quick:hide', fn),
     onPad: (fn) => on('quick:pad', fn),
     onGoto: (fn) => on('quick:goto', fn),
