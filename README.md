@@ -5,11 +5,62 @@ and Steam Big Picture, with a web browser built in so you never have to leave fu
 
 ## Screenshots
 
-![Home](docs/screenshots/home.jpg)
+![Home](docs/screenshots/off/home.jpg)
 
-| Library | Quick menu (Xbox button, works over games) |
+### Performance mode Off (the default)
+
+| Library | Game page |
 | --- | --- |
-| ![Library](docs/screenshots/library.jpg) | ![Quick menu](docs/screenshots/quick-menu.jpg) |
+| ![Library](docs/screenshots/off/library.jpg) | ![Game page](docs/screenshots/off/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/off/search.jpg) | ![Browser menu](docs/screenshots/off/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/off/settings.jpg) | ![Power](docs/screenshots/off/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/off/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/bluetooth/list.jpg) |
+
+### Pair a Bluetooth device (new in 0.4.9)
+
+Over a game (the see-through quick menu) and inside CouchDeck, with a device that asks you to check a code.
+
+| Nearby devices | Check the code |
+| --- | --- |
+| ![Pair a Bluetooth device](docs/screenshots/bluetooth/list.jpg) | ![Check the code](docs/screenshots/bluetooth/code.jpg) |
+| ![Pair a Bluetooth device inside CouchDeck](docs/screenshots/bluetooth/launcher-list.jpg) | ![Check the code inside CouchDeck](docs/screenshots/bluetooth/launcher-code.jpg) |
+
+<details>
+<summary><b>Performance mode On</b></summary>
+
+![Home](docs/screenshots/on/home.jpg)
+
+| Library | Game page |
+| --- | --- |
+| ![Library](docs/screenshots/on/library.jpg) | ![Game page](docs/screenshots/on/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/on/search.jpg) | ![Browser menu](docs/screenshots/on/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/on/settings.jpg) | ![Power](docs/screenshots/on/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/on/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/on/bt.jpg) |
+
+</details>
+
+<details>
+<summary><b>Performance mode Extreme</b> (no game art behind Home, no Discord section, the quick menu opens inside CouchDeck)</summary>
+
+![Home](docs/screenshots/extreme/home.jpg)
+
+| Library | Game page |
+| --- | --- |
+| ![Library](docs/screenshots/extreme/library.jpg) | ![Game page](docs/screenshots/extreme/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/extreme/search.jpg) | ![Browser menu](docs/screenshots/extreme/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/extreme/settings.jpg) | ![Power](docs/screenshots/extreme/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/extreme/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/extreme/bt.jpg) |
+
+</details>
 
 ### Styles
 
@@ -25,7 +76,8 @@ A new install starts with five quick steps: controller check, style, which game 
 
 ![First-run setup](docs/screenshots/first-run-setup.jpg)
 
-*Screenshots use the built-in demo library (placeholder covers). Your own games show their real cover art.*
+*Screenshots use the built-in demo library (placeholder covers) and were taken without internet, so websites and the
+Discord section aren't shown. Your own games show their real cover art.*
 
 ## Run it on Windows
 
