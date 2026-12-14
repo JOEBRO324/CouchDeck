@@ -49,6 +49,30 @@ function steamRoots() {
   return [...new Set(candidates)].filter((p) => fs.existsSync(path.join(p, 'steamapps')));
 }
 
+// Is Steam running and signed in right now? Steam keeps its process id and the signed-in account under
+// HKCU\Software\Valve\Steam\ActiveProcess while it runs (both 0 once it has quit). The pid can be left behind
+// after a crash, so it also has to be a live process. Resolves to { running, signedIn }, or null when it can't
+// tell (not Windows, or reg failed): callers then behave as if Steam were up.
+function parseSteamActive(out) {
+  const num = (name) => { const m = new RegExp(`\\b${name}\\s+REG_DWORD\\s+0x([0-9a-f]+)`, 'i').exec(String(out || '')); return m ? parseInt(m[1], 16) : 0; };
+  return { pid: num('pid'), user: num('ActiveUser') };
+}
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+function steamActive() {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    require('child_process').execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess'], { encoding: 'utf8', windowsHide: true, timeout: 4000 }, (err, out) => {
+      if (err && !out) return resolve(err.code === 1 ? { running: false, signedIn: false } : null); // 1: key not there yet
+      const a = parseSteamActive(out);
+      const running = pidAlive(a.pid);
+      resolve({ running, signedIn: running && a.user > 0 });
+    });
+  });
+}
+
 // Steam's own app state bits, as it writes them in each appmanifest's StateFlags (Steamworks EAppState).
 const STEAM_STATE = { UPDATE_REQUIRED: 2, FULLY_INSTALLED: 4, UPDATE_PAUSED: 512, UPDATE_STARTED: 1024, UNINSTALLING: 2048 };
 // A Steam game that is still downloading for the first time, paused, or being removed, from its appmanifest.
@@ -680,4 +704,4 @@ async function launch(game) {
   });
 }
 
-module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots, steamInstallState };
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive };

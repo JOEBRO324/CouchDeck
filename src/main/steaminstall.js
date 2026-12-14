@@ -102,19 +102,32 @@ function progress(id) {
 
 // ---- Steam's Install / Uninstall box ----
 // result: 'started' (Steam began installing / removing), 'cancelled' (box closed without it), 'nobox' (Steam never
-// showed a box: not signed in, offline, or the game can't be installed here), 'busy' (another box is up).
+// showed a box: not signed in, offline, or the game can't be installed here), 'nosteam' (Steam didn't finish
+// starting), 'busy' (another box is up).
+//
+// When Steam is closed, steam://install starts it first, and on a slow PC (the EliteDesk) starting and signing in
+// can take longer than the whole wait for the box. So the wait for the box only starts counting once Steam is
+// running and signed in; until then Steam gets up to STEAM_START_MAX to get there.
+const BOX_WAIT = 45000;          // Steam is up: how long its box may take to show (with the helper)
+const BOX_WAIT_NO_HELPER = 120000;
+const STEAM_START_MAX = 150000;  // Steam was closed: how long it may take to start and sign in
+const RESEND_AFTER = 12000;      // Steam came up but no box yet: ask once more (a request sent while Steam was still
+                                 // starting can get lost)
+const BOX_MAX = 5 * 60000;
 function ask(kind, id, name) {
   const appid = appidOf(id);
   if (!appid) return Promise.resolve('nobox');
   if (box) return Promise.resolve('busy');
   return new Promise((resolve) => {
-    const b = { kind, appid, name, started: Date.now(), sawWindow: false, timers: [], gone: null, done: null };
+    // upAt: when Steam was known to be running and signed in (the box wait counts from there). null while unknown.
+    const b = { kind, appid, name, started: Date.now(), sawWindow: false, timers: [], gone: null, done: null, upAt: null, steamWasDown: false, resent: false, steamCheck: null };
     box = b;
     const finish = (result) => {
       if (b.done) return;
       b.done = result;
       b.timers.forEach(clearInterval);
       clearInterval(b.gone);
+      clearTimeout(b.steamCheck);
       if (box === b) box = null;
       deps.helper({ cmd: 'steambox', value: false });
       deps.log(`Steam ${kind} box for ${name || appid}: ${result}`);
@@ -128,17 +141,49 @@ function ask(kind, id, name) {
       return kind === 'install' ? s.present : (!s.present || (s.state && s.state.kind === 'uninstalling'));
     };
     if (kind === 'uninstall' && !status(appid).present) { box = null; resolve('cancelled'); return; }
-    const helperOn = deps.helper({ cmd: 'steambox', value: true });
-    deps.openUrl(`steam://${kind}/${appid}`);
+    const url = `steam://${kind}/${appid}`;
+    const helperOn = deps.helper({ cmd: 'steambox', value: true, kind, name: name || '' });
+    deps.openUrl(url);
     // Without the helper the box can't be brought forward, so step aside and let Windows show it.
     if (!helperOn) deps.stepAside();
+    // Is Steam up? Asked now, then every 1.5 seconds until it is (or a Steam window shows, which means it is).
+    const checkSteam = () => {
+      b.steamCheck = null;
+      if (b.done || b.upAt != null) return;
+      Promise.resolve().then(() => (deps.steamState ? deps.steamState() : null)).catch(() => null).then((st) => {
+        if (b.done || b.upAt != null) return;
+        if (!st || st.signedIn) {
+          // Up (or can't tell): if it was already up when the box was asked for, the wait counts from then.
+          b.upAt = b.steamWasDown ? Date.now() : b.started;
+          if (b.steamWasDown) deps.log(`Steam is up after ${Math.round((Date.now() - b.started) / 1000)} s; waiting for its ${kind} box`);
+          return;
+        }
+        if (!b.steamWasDown) {
+          b.steamWasDown = true;
+          deps.log(`Steam is ${st.running ? 'running but not signed in yet' : 'not running'}; waiting for it to start before timing the ${kind} box`);
+          if (deps.notify) deps.notify(`Steam is starting. Its ${kind} box comes up once Steam is ready, which can take a minute`);
+        }
+        b.steamCheck = setTimeout(checkSteam, 1500);
+      });
+    };
+    checkSteam();
     b.timers.push(setInterval(() => {
       // While the helper can see Steam's box, wait for it to close: Steam may write the game's file while the box
       // is still up (and then CouchDeck would jump in front of it). Without the helper, the file is all there is.
       if (!(helperOn && b.sawWindow) && begun()) return finish('started');
-      const age = Date.now() - b.started;
-      if (!b.sawWindow && age > (helperOn ? 45000 : 120000)) return finish(helperOn ? 'nobox' : 'cancelled');
-      if (age > 5 * 60000) finish(begun() ? 'started' : 'cancelled');
+      const now = Date.now();
+      const age = now - b.started;
+      if (!b.sawWindow) {
+        if (b.upAt == null) {
+          if (age > STEAM_START_MAX) return finish('nosteam');
+        } else {
+          const waited = now - b.upAt;
+          // Steam was closed and has just come up: the request may have been dropped while it started. Ask again, once.
+          if (b.steamWasDown && !b.resent && waited > RESEND_AFTER) { b.resent = true; deps.log(`no ${kind} box yet; asking Steam once more`); deps.openUrl(url); }
+          if (waited > (helperOn ? BOX_WAIT : BOX_WAIT_NO_HELPER)) return finish(helperOn ? 'nobox' : 'cancelled');
+        }
+      }
+      if (age > BOX_MAX) finish(begun() ? 'started' : 'cancelled');
     }, 700));
   });
 }
@@ -147,8 +192,11 @@ function helperEvent(msg) {
   const b = box;
   if (!b) return;
   if (msg.type === 'boxwin') {
-    // A (new) Steam window: the box, or the next one (Steam asks to sign in first, then shows Install).
+    // A (new) Steam window: the box, or the next one (Steam asks to sign in first, then shows Install). A Steam
+    // window means Steam is up, too.
+    if (!b.sawWindow || msg.title) deps.log(`Steam window for the ${b.kind} box: ${msg.title ? `"${msg.title}"` : '(no title)'}${msg.match ? ` (${msg.match})` : ''}`);
     b.sawWindow = true;
+    if (b.upAt == null) b.upAt = Date.now();
     clearInterval(b.gone); b.gone = null;
   } else if (msg.type === 'boxgone') {
     // Steam's windows closed. Steam writes the manifest a moment after Install is pressed, so look a few times
@@ -167,4 +215,4 @@ const boxOpen = () => !!box;
 // CouchDeck is quitting or uninstalling: stop following and let go of the controller.
 function stop() { if (box && box.finish) box.finish('cancelled'); tracked.clear(); clearTimeout(pollTimer); pollTimer = null; }
 
-module.exports = { init, ask, helperEvent, noteScan, status, progress, boxOpen, stop, appidOf, _poll: poll, _tracked: tracked };
+module.exports = { BOX_WAIT, STEAM_START_MAX, RESEND_AFTER, init, ask, helperEvent, noteScan, status, progress, boxOpen, stop, appidOf, _poll: poll, _tracked: tracked };

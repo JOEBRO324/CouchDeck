@@ -1,6 +1,7 @@
-// Bug reports: "Report a bug" in the quick menu saves a screenshot, the app's recent log and what was on screen into
-// a "Couch Deck bug reports" folder. With Google Drive for desktop installed, that folder sits in Google Drive, so
-// reports upload by themselves; without it they're kept on this PC.
+// Bug reports: "Report a bug" in the quick menu collects a screenshot, the app's recent log and what was on screen.
+// By default it opens a new issue on CouchDeck's GitHub page, filled in with all of that (githubIssue below), for you
+// to send with Submit; a full copy is kept on this PC too. Settings > Bug reports can save them to a folder instead
+// (a "Couch Deck bug reports" folder, in Google Drive when Google Drive for desktop is installed).
 //
 // Logging is kept cheap enough for extreme performance mode: a fixed-size list of short lines in memory, nothing
 // written to disk until a report is saved. Lines are cleaned before they're kept: web addresses shrink to the site
@@ -29,6 +30,8 @@ function scrub(text) {
   s = s.replace(/\b(bearer|basic)\s+[^\s"',;]+/gi, '$1 [hidden]');
   s = s.replace(/\b(authorization|token|access_token|refresh_token|id_token|password|passwd|pwd|secret|api[_-]?key|cookie|sessionid|session_id)("?\s*[:=]\s*)("?)[^\s"',;&]+/gi, '$1$2$3[hidden]');
   s = s.replace(/[A-Za-z0-9_\-]{32,}(?:\.[A-Za-z0-9_\-]{8,}){0,2}/g, '[hidden]');
+  s = s.replace(/\b([a-z]:[\\/](?:users|documents and settings)[\\/])[^\\/\s"'<>|]+/gi, '$1<you>'); // Windows user name in paths
+  s = s.replace(/(\/(?:home|Users)\/)[^/\s"'<>|]+/g, '$1<you>');
   s = s.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ');
   return s;
 }
@@ -168,10 +171,95 @@ async function write(r, dest, fallbackDir, ms = 15000) {
   }
 }
 
+// ---------- GitHub issue ----------
+// The report as a pre-filled "new issue" page: https://github.com/<repo>/issues/new?title=...&body=...
+// Nothing is sent by CouchDeck itself (it holds no GitHub key); you look it over and press Submit, signed in to GitHub
+// in CouchDeck's browser. A web address has a length limit (GitHub gives an error page past about 8,000
+// characters), so the oldest log lines are left out until it fits; the full report stays in report.md on this PC.
+// The screenshot can't travel in a web address: CouchDeck pastes it into the page after it opens (see main.js), and
+// the marker comment below is where it goes.
+const ISSUE_REPO = 'JOEBRO324/CouchDeck';
+const ISSUE_MAX_URL = 7600;
+const SHOT_MARK = '<!-- couchdeck-screenshot -->';
+const ISSUE_MARK = '<!-- Made by Couch Deck\'s Report a bug. -->';
+function issueTitle(r) {
+  const note = r.note ? scrub(r.note).replace(/\s+/g, ' ').trim() : '';
+  const what = note ? (note.length > 80 ? `${note.slice(0, 77)}...` : note) : `Bug report ${folderStamp(r.at).replace(/\./g, ':')}`;
+  return `[${r.version || '?'}] ${what}`;
+}
+function issueBody(r, logs, trimmed) {
+  const out = [ISSUE_MARK, ''];
+  out.push(`**What happened:** ${r.note ? scrub(r.note).slice(0, 1500) : '(no note)'}`, '');
+  out.push(`**When:** ${folderStamp(r.at).replace(/\./g, ':')} (the PC's time)`, '');
+  out.push('### Screenshot', '');
+  if (r.shot && r.shot.length) {
+    out.push(SHOT_MARK, '', '_If no picture is above this line, the screenshot is in the report folder on the PC (Settings > Bug reports > Open the bug reports folder)._', '');
+  } else out.push(`None (${scrub(r.shotNote || 'not taken')})`, '');
+  out.push('### What was on screen', '', ...(r.screen || []).map((x) => `- ${scrub(x)}`), '');
+  out.push('### App and PC', '', ...(r.app || []).map((x) => `- ${scrub(x)}`), '');
+  if (r.tabs && r.tabs.length) out.push('### Web tabs (sites only)', '', ...r.tabs.map((x) => `- ${scrub(x)}`), '');
+  out.push('### Logs', '');
+  if (trimmed) out.push('_Older log lines were left out to fit. The full log is in report.md in the report folder on the PC._', '');
+  for (const l of logs) {
+    out.push(`<details><summary>${l.title} (${l.rows.length} line${l.rows.length === 1 ? '' : 's'})</summary>`, '', '```', ...(l.rows.length ? l.rows : ['(nothing)']), '```', '', '</details>', '');
+  }
+  return out.join('\n');
+}
+// Spaces as +, the way browsers send forms (GitHub reads them back as spaces): a lot shorter than %20.
+const enc = (t) => encodeURIComponent(t).replace(/%20/g, '+');
+function issueUrlFor(repo, title, body) {
+  return `https://github.com/${repo}/issues/new?title=${enc(title)}&body=${enc(body)}`;
+}
+const encLen = (rows) => enc(rows.join('\n')).length;
+// r: the same report object buildText takes, plus version. Returns { url, title, body, trimmed }.
+// (GitHub turns the ``` of a log line into a fence of its own, so those are swapped for ''' first.)
+function githubIssue(r, { repo = ISSUE_REPO, maxUrl = ISSUE_MAX_URL } = {}) {
+  const clean = (rows) => (rows || []).map((x) => scrub(x).replace(/`{3,}/g, "'''"));
+  // weight: how readily a log gives up lines when the address is too long (the app log is kept longest).
+  const logs = [
+    { title: 'Last steps in Couch Deck (oldest first)', rows: clean(r.steps), weight: 1.2 },
+    { title: 'App log (oldest first)', rows: clean(r.log), weight: 1 },
+    { title: 'Controller helper log (last lines)', rows: clean(r.helper), weight: 1.5 },
+    { title: 'Last game scan (last lines)', rows: clean(r.scan), weight: 2 },
+  ];
+  const title = issueTitle(r);
+  let trimmed = false;
+  let body = issueBody(r, logs, trimmed);
+  let url = issueUrlFor(repo, title, body);
+  // Too long: drop the oldest lines of whichever log is longest (weighted), a few at a time, until it fits.
+  while (url.length > maxUrl) {
+    const biggest = logs.reduce((a, l) => (encLen(l.rows) * l.weight > encLen(a.rows) * a.weight ? l : a), logs[0]);
+    if (!biggest.rows.length) break;
+    if (!trimmed) { trimmed = true; body = issueBody(r, logs, trimmed); url = issueUrlFor(repo, title, body); continue; }
+    const over = url.length - maxUrl;
+    let cut = 0, n = 0;
+    while (n < biggest.rows.length && n < 5 && cut < over) cut += enc(`${biggest.rows[n++]}\n`).length;
+    biggest.rows.splice(0, Math.max(1, n));
+    body = issueBody(r, logs, trimmed);
+    url = issueUrlFor(repo, title, body);
+  }
+  // Still too long with every log empty (a very long note, say): cut the body itself.
+  if (url.length > maxUrl) {
+    let b = body;
+    while (b.length && issueUrlFor(repo, title, b).length > maxUrl) b = b.slice(0, Math.floor(b.length * 0.9));
+    body = b;
+    url = issueUrlFor(repo, title, body);
+    trimmed = true;
+  }
+  return { url, title, body, trimmed };
+}
+// Is this address the new-issue page githubIssue() opened? (Also after GitHub's sign-in page sends you back.)
+function isIssuePage(u, repo = ISSUE_REPO) {
+  try {
+    const x = new URL(u);
+    return x.hostname === 'github.com' && x.pathname.replace(/\/+$/, '').toLowerCase() === `/${repo.toLowerCase()}/issues/new`;
+  } catch { return false; }
+}
+
 function tail(text, n) { return String(text || '').split(/\r?\n/).filter(Boolean).slice(-n); }
 function uptime(ms) {
   const m = Math.round(ms / 60000);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-module.exports = { FOLDER_NAME, note, lines, scrub, hookConsole, destination, driveCandidates, write, buildText, folderStamp, tail, uptime, startedAt };
+module.exports = { ISSUE_REPO, ISSUE_MAX_URL, SHOT_MARK, githubIssue, isIssuePage, FOLDER_NAME, note, lines, scrub, hookConsole, destination, driveCandidates, write, buildText, folderStamp, tail, uptime, startedAt };

@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('deck', {
     where: () => ipcRenderer.invoke('bug:where'),
     open: () => ipcRenderer.invoke('bug:open'),
     pickFolder: () => ipcRenderer.invoke('bug:pickFolder'),
+    pasteShot: () => ipcRenderer.invoke('bug:pasteShot'),
+    onShotDone: (fn) => on('bug:shotDone', fn),
     onAsk: (fn) => on('bug:ask', fn),
   },
   onArt: (fn) => on('lib:art', fn),

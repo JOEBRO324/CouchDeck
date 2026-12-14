@@ -126,10 +126,12 @@ src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
-src/main/bugreport.js     Report a bug: the short in-memory log, finding Google Drive, writing reports
+src/main/bugreport.js     Report a bug: the short in-memory log, the GitHub issue page, finding Google Drive, writing reports
 src/main/preload.js       safe bridge between the UI and the main process
+src/main/steaminstall.js  installing and uninstalling Steam games through Steam's own box
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
+test/                     checks that run without Windows or Electron: `npm test` (Node 20 or newer)
 ```
 
 ## Controller modes in the browser
@@ -144,21 +146,32 @@ Browser menu > "Controller on this tab":
 
 Press the Xbox button (also works in a game) and choose **Report a bug**. CouchDeck puts the quick menu away,
 takes a screenshot of what was behind it, then asks what went wrong: pick one of the short answers, type a note
-with the on-screen keyboard, or save without a note. B cancels. If a game was in front, it goes back to the game
-afterwards.
+with the on-screen keyboard, or go on without a note. B cancels.
 
-Each report is a folder named after the date and time, with `screenshot.jpg` and `report.md` (the note, the
+Then CouchDeck opens a **new issue on this GitHub page** in its own browser, already filled in: the note, the
 screen you were on, performance mode, version, PC details, open web tabs as site names only, your last steps in
-CouchDeck, CouchDeck's recent log, and the last lines of the controller helper and game scan logs).
+CouchDeck, CouchDeck's recent log, and the last lines of the controller helper and game scan logs. Once the page is
+up, CouchDeck pastes the screenshot into it too (GitHub uploads it like any pasted picture). Look it over and press
+**Submit new issue** with the controller. Nothing is sent before that: CouchDeck holds no GitHub key.
+- The first time, GitHub may ask you to sign in, in CouchDeck's browser. It sends you back to the filled-in issue
+  afterwards, and the screenshot goes in then.
+- If the screenshot doesn't go in, press Start (the browser menu) and choose **Add the bug report screenshot**.
+  It uses the clipboard for a moment and puts back what was there.
+- A web address has a length limit, so the issue holds the newest log lines that fit. The full report is kept on
+  this PC too, in `%APPDATA%\couchdeck\bug-reports` (a folder per report with `screenshot.jpg` and `report.md`).
+  Settings > Bug reports opens that folder.
+- GitHub issues here are public, so the report leaves things out (see below), and your Windows user name is
+  replaced with `<you>` in file paths.
 
-Where reports go:
+Saving to a folder instead: Settings > Bug reports > **Save reports to a folder instead**, or **Save it in the bug
+reports folder instead** in the Report a bug question for just one report. Then reports go to:
 - **Google Drive**: with [Google Drive for desktop](https://www.google.com/drive/download/) installed and signed in,
-  reports go to a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by
-  default, or in your user folder) and upload by themselves.
-- **This PC**: without it, they're saved in `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message
-  saying so, when Google Drive is signed out, stuck, or its drive is full. Offline is fine: Google Drive keeps the
-  report and uploads it when the internet is back.
-- Settings > Bug reports can open the folder, or choose another one (needs a mouse).
+  a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by default, or in your
+  user folder), which uploads by itself.
+- **This PC**: without it, `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message saying so, when
+  Google Drive is signed out, stuck, or its drive is full.
+- Settings > Bug reports can open the folder, or choose another one (needs a mouse). If a game was in front, it
+  goes back to the game afterwards.
 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
@@ -166,8 +179,8 @@ Discord is on screen (its own section, or discord.com in a web tab). The log is 
 
 ## What's new in 0.4.8
 
-Three console features, and the startup intro shows in full on slower PCs. Everything else works and looks as
-before.
+Three console features, the startup intro shows in full on slower PCs, and bug reports go to GitHub. Everything
+else works and looks as before.
 
 - **Install and uninstall Steam games.** A Steam game you own but haven't installed (the ones with a Stream badge)
   now has **Install** on its page, and an installed Steam game has **Uninstall…** (Cancel is picked first). Steam
@@ -177,6 +190,12 @@ before.
   writes one, which it does only now and then), its page shows that instead of Play, and **Stop installing…** is
   there. When it's done you get "ready to play" and the page turns into Play. Downloads started in Steam itself
   show up the same way.
+  - If Steam was closed, CouchDeck says Steam is starting and waits for it to start and sign in (up to two and a
+    half minutes) before it starts waiting for the box, so a slow start no longer ends in "Steam didn't show its
+    box". If Steam doesn't finish starting, it says so.
+  - Steam's pop-ups (a friend coming online, store and news windows) are no longer taken for the Install box:
+    CouchDeck goes by the window's title (Install, Uninstall, the game's name or Steam's sign-in) and skips pop-up
+    windows. The helper log names each window it took.
 - **Turn on and play** (Settings, off unless you turn it on). CouchDeck starts as soon as Windows signs you in
   (it turns on "Start CouchDeck when the PC turns on" with it), keeps the screen for the first minute and a half if
   a startup app like Steam or an update pop-up covers it, and comes back in front when the PC wakes from sleep.
@@ -189,6 +208,10 @@ before.
   game scan, the Xbox button helper, the ad blocker and the update check wait until the CouchDeck title is up. If
   loading isn't done by then, the title stays on screen until Home is ready and fades straight into it. Any button
   still skips it, and Settings > Startup animation still turns it off.
+- **Report a bug opens a GitHub issue.** Instead of saving to Google Drive, Report a bug now opens a new issue on
+  CouchDeck's GitHub page in the browser here, filled in with the note, the log and the screenshot, for you to
+  check and send with Submit new issue. A full copy is still kept on this PC, and Settings > Bug reports can switch
+  back to saving in a folder. See "Reporting a bug".
 
 ### Windows settings for Turn on and play (optional, done by hand)
 

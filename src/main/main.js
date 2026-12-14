@@ -1041,7 +1041,18 @@ steaminstall.init({
   onChange: (c) => { bugreport.note('steam', `${c.name || c.appid}: ${c.kind}${c.pct != null ? ' ' + c.pct + '%' : ''}`); sendUi('steam:change', c); },
   pollEvery: () => (gameSession ? 15000 : extremeMode() ? 8000 : liteMode() ? 5000 : 3000),
   log: (t) => bugreport.note('steam', t),
+  // Is Steam running and signed in? (Test hook: COUCHDECK_FAKE_STEAM_UP=ms pretends Steam takes that long to start.)
+  steamState: () => {
+    if (DEV && process.env.COUCHDECK_FAKE_STEAM_UP) {
+      const t0 = fakeSteamStart || (fakeSteamStart = Date.now());
+      const up = Date.now() - t0 >= Number(process.env.COUCHDECK_FAKE_STEAM_UP);
+      return Promise.resolve({ running: up, signedIn: up });
+    }
+    return library.steamActive();
+  },
+  notify: (text) => sendUi('toast', { text, ms: 20000, pulse: true }),
 });
+let fakeSteamStart = 0;
 ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -1069,7 +1080,8 @@ ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 // ---------- bug reports ----------
 // "Report a bug" in the quick menu. The screenshot shows what was on screen before the quick menu opened: the menu
 // is put away first (over a game, the game comes back for a moment), then CouchDeck asks for an optional note and
-// saves everything into "Couch Deck bug reports" (in Google Drive when Google Drive for desktop is installed).
+// opens a filled-in GitHub issue (see "bug reports on GitHub" below), or, set in Settings > Bug reports, saves
+// everything into "Couch Deck bug reports" (in Google Drive when Google Drive for desktop is installed).
 // Nothing here runs until Report a bug is chosen, apart from the short in-memory log.
 let quickOverGame = false; // the quick menu was opened while a game, not CouchDeck, was in front
 let bugPending = null;     // what was captured, waiting for the note
@@ -1140,7 +1152,7 @@ async function startBugReport(from) {
     bugPending = p;
     if (overGame) bringLauncherForward();
     const dest = await destP;
-    sendUi('bug:ask', { overGame, screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
+    sendUi('bug:ask', { overGame, to: bugToGitHub() ? 'github' : 'folder', screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
   } finally { bugBusy = false; }
 }
 ipcMain.on('quick:report', () => { startBugReport('overlay'); });
@@ -1188,13 +1200,104 @@ ipcMain.handle('bug:save', async (_e, payload) => {
     helper,
     scan: library.scanLog.slice(-60),
   };
+  const localDir = path.join(USER_DATA(), 'bug-reports');
+  if (bugToGitHub(ui.to)) {
+    // A full copy on this PC first (the issue page only has room for the last lines of each log), then the issue.
+    let folder = null;
+    try { folder = (await bugreport.write(report, { kind: 'local', dir: localDir, label: localDir }, null)).folder; } catch (e) { bugreport.note('report', `couldn't keep a copy on this PC: ${e.code || e.message}`); }
+    const issue = bugreport.githubIssue({ ...report, version: app.getVersion() });
+    bugreport.note('report', `bug report opened as a GitHub issue page${issue.trimmed ? ' (older log lines left out to fit)' : ''}`);
+    endStartGuard();
+    openInTab(issue.url, true);
+    watchIssueTab(activeTab, report.shot);
+    return { kind: 'github', folder, place: localDir, screenshot: !!(report.shot && report.shot.length), trimmed: issue.trimmed };
+  }
   const dest = await bugDestination();
-  const res = await bugreport.write(report, dest, path.join(USER_DATA(), 'bug-reports'));
+  const res = await bugreport.write(report, dest, localDir);
   bugreport.note('report', `bug report saved (${res.kind})`);
   return { kind: res.kind, folder: res.folder, place: res.label, failed: res.failed || dest.missing || null, reason: res.reason || (dest.missing ? 'not found' : null) };
 });
-ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
-ipcMain.handle('bug:open', async () => { endStartGuard(); const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
+// Where Report a bug sends reports: a GitHub issue (the default) or a folder (Settings > Bug reports).
+// to: what the note question chose this time ('github' / 'folder'), else the setting.
+function bugToGitHub(to) { return to === 'github' || (to !== 'folder' && settings.bugReportTo !== 'folder'); }
+// ---------- bug reports on GitHub ----------
+// Report a bug (the default way) opens CouchDeck's "new issue" page on GitHub in a browser tab here, already filled
+// in. CouchDeck holds no GitHub key and posts nothing itself: you're signed in to GitHub in its browser, look the
+// issue over and press Submit. The screenshot can't go in the page's address, so once the page is up CouchDeck puts
+// it on the clipboard and pastes it into the issue's text box, where GitHub uploads it like any pasted picture.
+// If GitHub asks you to sign in first, it sends you back to the filled-in page afterwards, and the paste happens then.
+let issueShot = null; // { wc, jpeg, done, busy, stop }
+function watchIssueTab(tab, jpeg) {
+  if (issueShot) issueShot.stop();
+  if (!jpeg || !jpeg.length || !tab || !tab.view) return;
+  const wc = tab.view.webContents;
+  const s = { wc, jpeg, done: false, busy: false, timers: [] };
+  const onLoad = () => { if (!s.done && bugreport.isIssuePage(wc.getURL())) pasteIssueShot(s); };
+  s.stop = () => {
+    s.timers.forEach(clearTimeout);
+    try { wc.off('did-finish-load', onLoad); wc.off('did-navigate-in-page', onLoad); } catch { /* page gone */ }
+    if (issueShot === s) issueShot = null;
+  };
+  wc.on('did-finish-load', onLoad);
+  wc.on('did-navigate-in-page', onLoad);
+  wc.once('destroyed', s.stop);
+  s.timers.push(setTimeout(s.stop, 20 * 60000)); // signing in can take a while, but not forever
+  issueShot = s;
+}
+const ISSUE_FIND = (mark) => `(() => {
+  const mark = ${JSON.stringify(mark)};
+  const ta = [...document.querySelectorAll('textarea')].find((t) => t.value.includes(mark) && t.offsetParent !== null);
+  if (!ta) return 'notyet';
+  const i = ta.value.indexOf(mark) + mark.length;
+  ta.focus();
+  ta.setSelectionRange(i, i);
+  return 'ready';
+})()`;
+const ISSUE_CHECK = (mark) => `(() => {
+  const ta = [...document.querySelectorAll('textarea')].find((t) => t.value.includes(${JSON.stringify(mark)}));
+  if (!ta) return false;
+  const after = ta.value.slice(ta.value.indexOf(${JSON.stringify(mark)}), ta.value.indexOf('_If no picture'));
+  return /!\\[|<img/i.test(after);
+})()`;
+// manual: chosen from the browser menu (Add the bug report screenshot), so say how it went either way.
+async function pasteIssueShot(s, manual = false) {
+  if (!s || s.busy || (s.done && !manual)) return false;
+  s.busy = true;
+  const { clipboard, nativeImage } = require('electron');
+  const wc = s.wc;
+  try {
+    // GitHub draws the form a moment after the page loads: look for its text box for up to 20 seconds.
+    let found = 'notyet';
+    for (let i = 0; i < 28 && found !== 'ready'; i++) {
+      if (wc.isDestroyed() || !bugreport.isIssuePage(wc.getURL())) break;
+      found = await wc.executeJavaScript(ISSUE_FIND(bugreport.SHOT_MARK), true).catch(() => 'notyet');
+      if (found !== 'ready') await wait(700);
+    }
+    if (found !== 'ready') {
+      if (manual) sendUi('toast', 'Open the new GitHub issue page first (sign in to GitHub if it asks), then try again');
+      return false;
+    }
+    const before = clipboard.readText();
+    clipboard.writeImage(nativeImage.createFromBuffer(s.jpeg));
+    if (browserVisible && activeTab && activeTab.view && activeTab.view.webContents === wc) wc.focus();
+    wc.paste();
+    // Your clipboard back afterwards (GitHub has taken the picture by then).
+    setTimeout(() => { try { if (before) clipboard.writeText(before); else clipboard.clear(); } catch { /* ignore */ } }, 4000);
+    await wait(2500);
+    const ok = await wc.executeJavaScript(ISSUE_CHECK(bugreport.SHOT_MARK), true).catch(() => false);
+    s.done = true;
+    bugreport.note('report', ok ? 'screenshot pasted into the GitHub issue' : 'the screenshot paste into the GitHub issue did not show up');
+    if (ok) { sendUi('toast', { text: 'Screenshot added. Look the issue over, then press Submit new issue', ms: 6000 }); sendUi('bug:shotDone'); s.stop(); }
+    else sendUi('toast', { text: 'The screenshot didn\'t go in by itself. Press Start and choose Add the bug report screenshot, or find it in the bug reports folder', ms: 8000 });
+    return ok;
+  } finally { s.busy = false; }
+}
+ipcMain.handle('bug:pasteShot', async () => {
+  if (!issueShot) { sendUi('toast', 'No bug report screenshot is waiting'); return 'none'; }
+  return pasteIssueShot(issueShot, true);
+});
+ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '', to: bugToGitHub() ? 'github' : 'folder', local: path.join(USER_DATA(), 'bug-reports') }; });
+ipcMain.handle('bug:open', async () => { endStartGuard(); const d = bugToGitHub() ? { dir: path.join(USER_DATA(), 'bug-reports') } : await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
 ipcMain.handle('bug:pickFolder', async () => {
   const { dialog } = require('electron');
   endStartGuard();

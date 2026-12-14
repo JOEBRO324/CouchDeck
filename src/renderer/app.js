@@ -317,6 +317,7 @@
       await rescan();
     } else if (r === 'cancelled') toast(kind === 'install' ? 'Install cancelled' : 'Nothing was removed', 3000);
     else if (r === 'busy') toast('Steam\'s box is already open', 3000);
+    else if (r === 'nosteam') { window.Sound.play('error'); toast('Steam didn\'t finish starting. Wait until Steam is open and signed in, then pick Install again', 7000); }
     else { window.Sound.play('error'); toast('Steam didn\'t show its box. Check that Steam is open and signed in, then try again', 6000); }
   }
   // Progress and results from Steam (also for downloads started in Steam itself).
@@ -954,7 +955,8 @@
 
   // ---------- Report a bug ----------
   // Chosen in the quick menu. CouchDeck has already taken the screenshot of what was behind the menu; this asks
-  // for an optional note (one press, or typed), saves the report and, if a game was in front, goes back to it.
+  // for an optional note (one press, or typed), then opens a filled-in GitHub issue in the browser here (the default),
+  // or saves the report to a folder and, if a game was in front, goes back to it.
   const BUG_NOTES = [
     'Something froze or got stuck',
     'A button did the wrong thing, or nothing',
@@ -965,9 +967,9 @@
   ];
   let bugAsk = null; // { overGame } while the note question is up
   deck.bug.onAsk((info) => {
-    const ask = { overGame: !!info.overGame };
-    // An update is downloading and its progress pop-up can't be covered: save straight away, without a note.
-    if (updateLocked) { bugAsk = null; saveBug(ask, ''); return; }
+    const ask = { overGame: !!info.overGame, to: info.to === 'folder' ? 'folder' : 'github' };
+    // An update is downloading and its progress pop-up can't be covered: save straight away to a folder, without a note.
+    if (updateLocked) { bugAsk = null; ask.to = 'folder'; saveBug(ask, ''); return; }
     if (window.OSK.isOpen) window.OSK.close();
     if (state.overlay) closeOverlay({ silent: true });
     bugAsk = ask;
@@ -976,6 +978,18 @@
       ? `Your chosen folder (${info.missing}) isn't there right now, so it saves on this PC (${info.place})`
       : `Google Drive for desktop wasn't found, so it saves on this PC (${info.place}). Settings > Bug reports can change this`;
     const take = (fn) => () => { if (bugAsk !== ask) return; bugAsk = null; fn(); };
+    if (ask.to === 'github') {
+      const pic = info.screenshot ? ' CouchDeck adds the screenshot once the page is up.' : '';
+      openMenu('Report a bug: what went wrong?', [
+        { label: 'Open the GitHub issue without a note', run: take(() => saveBug(ask, '')) },
+        ...BUG_NOTES.map((n) => ({ label: n, run: take(() => saveBug(ask, n)) })),
+        { label: 'Type a note…', run: take(() => later(() => typeBugNote(ask, ''))) },
+        { label: 'Save it in the bug reports folder instead', run: take(() => { ask.to = 'folder'; saveBug(ask, ''); }) },
+        { label: 'Cancel, don\'t send', run: take(() => cancelBug(ask)) },
+      ], { body: { intro: `${shot} Pick what went wrong, or type a note. Both are optional.`, outro: `Opens a new issue on Couch Deck's GitHub page in the browser here, already filled in.${pic} Look it over and press Submit new issue (sign in to GitHub first if it asks). A copy is kept on this PC too.` } });
+      ask.dismiss = take(() => cancelBug(ask));
+      return;
+    }
     openMenu('Report a bug: what went wrong?', [
       { label: 'Save without a note', run: take(() => saveBug(ask, '')) },
       ...BUG_NOTES.map((n) => ({ label: n, run: take(() => saveBug(ask, n)) })),
@@ -984,10 +998,11 @@
     ], { body: { intro: `${shot} Pick what went wrong, or type a note. Both are optional.`, outro: where } });
     ask.dismiss = take(() => cancelBug(ask)); // B closes the question: nothing is saved
   });
+  deck.bug.onShotDone(() => { state.bugShotWaiting = false; });
   function typeBugNote(ask, value) {
     state.oskTarget = 'bug';
     window.OSK.open({
-      label: 'Bug report: what happened? (Start saves)',
+      label: ask.to === 'github' ? 'Bug report: what happened? (Start opens the GitHub issue)' : 'Bug report: what happened? (Start saves)',
       value,
       onDone: (v) => { state.oskTarget = null; saveBug(ask, v.trim()); },
       onCancel: () => { state.oskTarget = null; cancelBug(ask); },
@@ -1006,9 +1021,18 @@
     backToGame(ask, 900);
   }
   async function saveBug(ask, note) {
-    toast('Saving the bug report…', 8000, true);
+    toast(ask.to === 'github' ? 'Opening the GitHub issue…' : 'Saving the bug report…', 8000, true);
     try {
-      const r = await deck.bug.save({ note, screen: screenName(), pad: window.Input.padType || '', steps: uiSteps.slice() });
+      const r = await deck.bug.save({ note, to: ask.to, screen: screenName(), pad: window.Input.padType || '', steps: uiSteps.slice() });
+      if (r.kind === 'github') {
+        // The issue page is in a new browser tab: show it, and stay here rather than going back to the game.
+        state.bugShotWaiting = !!r.screenshot;
+        openWeb(null);
+        toast(r.screenshot ? 'Your bug report is filled in. The screenshot goes in once the page is up, then press Submit new issue' : 'Your bug report is filled in. Look it over and press Submit new issue', 7000);
+        window.Sound.play('select');
+        refreshBugWhere();
+        return;
+      }
       const msg = r.kind === 'local' && r.failed
         ? `Couldn't reach ${r.failed}${r.reason ? ` (${r.reason})` : ''}, so the bug report was saved on this PC: ${r.folder}`
         : r.kind === 'local' ? `Bug report saved on this PC: ${r.folder}` : 'Bug report saved to Google Drive, in Couch Deck bug reports';
@@ -1040,6 +1064,7 @@
   function bugWhereText() {
     const w = state.bugWhere;
     if (!w) return { value: '', desc: 'Report a bug is in the quick menu (Xbox button)' };
+    if (w.to === 'github') return { value: 'GitHub issue', desc: `Report a bug is in the quick menu (Xbox button). It opens a filled-in issue on Couch Deck's GitHub page for you to submit; a copy is kept in ${w.local}` };
     if (w.kind === 'drive') return { value: 'Google Drive', desc: `Report a bug is in the quick menu (Xbox button). Reports go to ${w.place}` };
     if (w.kind === 'custom') return { value: 'Chosen folder', desc: `Report a bug is in the quick menu (Xbox button). Reports go to ${w.place}` };
     if (w.missing) return { value: 'This PC', desc: `Your chosen folder (${w.missing}) isn't there right now, so reports are saved in ${w.place}` };
@@ -1047,7 +1072,16 @@
   }
   function bugReportsMenu() {
     const w = state.bugWhere || {};
+    const setTo = (to) => async () => { state.settings = await deck.setSettings({ bugReportTo: to }); refreshBugWhere(); toast(to === 'github' ? 'Bug reports now open a GitHub issue' : 'Bug reports are now saved to a folder', 3500); };
+    if (w.to === 'github') {
+      openMenu('Bug reports', [
+        { label: 'Open the bug reports folder (on the desktop)', run: async () => { const err = await deck.bug.open(); if (err) toast(`Couldn't open it: ${err}`, 4500); } },
+        { label: 'Save reports to a folder instead (Google Drive or this PC)', run: setTo('folder') },
+      ], { body: { intro: 'To report a bug from anywhere, even in a game: press the Xbox button and choose Report a bug. It opens a new issue on Couch Deck\'s GitHub page in the browser here, filled in with what was on screen, the recent log, an optional note and the screenshot. You press Submit new issue; nothing is sent before that.', outro: bugWhereText().desc } });
+      return;
+    }
     openMenu('Bug reports', [
+      { label: 'Send reports as GitHub issues instead', run: setTo('github') },
       { label: 'Open the bug reports folder (on the desktop)', run: async () => { const err = await deck.bug.open(); if (err) toast(`Couldn't open it: ${err}`, 4500); } },
       { label: 'Choose a folder (needs a mouse)', run: async () => { const f = await deck.bug.pickFolder(); if (f) toast(`Bug reports now go to ${f}`, 4000); refreshBugWhere(); } },
       ...(w.custom ? [{ label: 'Find Google Drive by itself again', run: async () => { state.settings = await deck.setSettings({ bugReportFolder: '' }); refreshBugWhere(); } }] : []),
@@ -1318,6 +1352,7 @@
     openMenu('Browser', [
       { label: 'Bookmarks  ›', run: () => later(bookmarksMenu) },
       { label: 'Browser settings: microphone, camera, ads, data  ›', run: () => later(browserSettingsMenu) },
+      ...(state.bugShotWaiting ? [{ label: 'Add the bug report screenshot to the GitHub issue', run: async () => { if (await deck.bug.pasteShot()) state.bugShotWaiting = false; } }] : []),
       { label: 'Save this site to Home', run: () => saveSite() },
       { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
       { label: 'New tab', run: () => { deck.browser.cmd('newTab'); editAddressSoon(); } },
@@ -2032,7 +2067,8 @@
   deck.browser.onPadAlive(() => { padAliveAt = performance.now(); });
   window.Input.fallback = (pressedAt) => !steamBox && state.view === 'browser' && !state.overlay && !window.OSK.isOpen &&
     performance.now() - padAliveAt > 1200 && (pressedAt === undefined || padAliveAt < pressedAt - 400);
-  deck.onToast((msg) => toast(msg, 3200));
+  // A plain message, or { text, ms, pulse } for one that should stay up longer (Steam starting, say).
+  deck.onToast((msg) => (msg && typeof msg === 'object' ? toast(String(msg.text || ''), Math.min(60000, Number(msg.ms) || 3200), !!msg.pulse) : toast(msg, 3200)));
   deck.onPlaytime(({ id, playtime }) => {
     const g = gameById(id);
     if (!g) return;

@@ -137,7 +137,8 @@ public static class CDWin {
   }
 }
 
-// Steam's own Install / Uninstall box (CouchDeck asked Steam for it). New Steam windows are brought to the front,
+// Steam's own Install / Uninstall box (CouchDeck asked Steam for it). The new Steam window that is the box (see Score:
+// not a notification pop-up, a friends or store window) is brought to the front,
 // and while a Steam window is in front the controller drives it: left stick (or D-pad) moves the mouse pointer,
 // A clicks, B is Escape (cancel), Menu is Enter (the box's main button). Nothing is sent to any other window.
 public static class CDBox {
@@ -156,6 +157,7 @@ public static class CDBox {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
   static Dictionary<uint, bool> steamPid = new Dictionary<uint, bool>();
   // (A Dictionary, not a HashSet: HashSet lives in System.Core, which Windows PowerShell's Add-Type may not load, and
   // one type that fails to compile stops the whole helper, Guide button included.)
@@ -163,31 +165,74 @@ public static class CDBox {
   static List<long> seen = new List<long>();
   static int prevB = -1; static double accX = 0, accY = 0;
   public static bool On = false;
+  // The game's name, to recognise the box by its title. (No unused fields here: Add-Type treats compiler warnings as
+  // errors, and the whole helper would stop.)
+  static string want = "";
+  // The window NewWindow() returned last: its title and why it was taken (for the log).
+  public static string LastTitle = ""; public static string LastMatch = "";
   static bool IsSteam(uint pid) {
     bool v; if (steamPid.TryGetValue(pid, out v)) return v;
     try { string n = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); v = n == "steam" || n == "steamwebhelper"; } catch { v = false; }
     steamPid[pid] = v; return v;
   }
-  // Steam's visible windows that could be a box: not the main Steam window or the friends list, not tiny.
+  static string Title(IntPtr h) { var sb = new System.Text.StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }
+  // Letters and digits only, lower case: "Portal 2" and "Portal(R) 2" both become "portal2".
+  static string Squash(string s) {
+    var sb = new System.Text.StringBuilder();
+    foreach (char c in (s ?? "").ToLowerInvariant()) if (char.IsLetterOrDigit(c) && c < 128) sb.Append(c);
+    return sb.ToString();
+  }
+  // Steam windows that are never the box: the main window, friends and chat, store and news pop-ups, Big Picture,
+  // and the notification pop-ups ("a friend is now online"), which Steam names notificationtoasts_...
+  static bool NeverBox(string t) {
+    string l = t.ToLowerInvariant();
+    return t == "Steam" || l.StartsWith("friends") || l.StartsWith("steam big picture") || l.StartsWith("notificationtoasts")
+      || l.Contains("notification") || l.Contains("toast") || l == "special offers" || l.StartsWith("steam - news") || l == "what's new"
+      || l.Contains("overlay") || l == "steam settings" || l.StartsWith("steamwebhelper");
+  }
+  // 2: surely the box (its title says Install / Uninstall, names the game, or it's Steam's sign-in);
+  // 1: a large, ordinary Steam window that might be the box (a different language, a title Steam changed);
+  // 0: not the box. Pop-ups are tool windows that don't take focus (no taskbar button), so those never count.
+  static int Score(IntPtr h, out string title) {
+    title = Title(h);
+    if (title.Length == 0 || NeverBox(title)) return 0;
+    int ex = GetWindowLong(h, -20); // GWL_EXSTYLE
+    if ((ex & 0x80) != 0 || (ex & 0x08000000) != 0) return 0; // WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE: pop-ups
+    RECT r; if (!GetWindowRect(h, out r)) return 0;
+    int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+    if (w < 150 || ht < 80) return 0;
+    string l = title.ToLowerInvariant(), sq = Squash(title), g = Squash(want);
+    if (l.StartsWith("install") || l.StartsWith("uninstall") || l.Contains("sign in") || l.Contains("steam guard") || l.Contains("login")) return 2;
+    if (g.Length >= 3 && sq.Contains(g)) return 2;
+    if (sq.Length >= 3 && g.Length >= 3 && g.Contains(sq)) return 2;
+    return (w >= 360 && ht >= 200) ? 1 : 0;
+  }
+  // Steam's visible windows that could be a box.
   public static List<long> Windows() {
     var list = new List<long>();
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h)) return true;
       uint pid; GetWindowThreadProcessId(h, out pid);
       if (pid == 0 || !IsSteam(pid)) return true;
-      var sb = new System.Text.StringBuilder(256); GetWindowText(h, sb, 256); string t = sb.ToString();
-      if (t.Length == 0 || t == "Steam" || t == "Friends List" || t.StartsWith("Steam Big Picture")) return true;
-      RECT r; if (!GetWindowRect(h, out r) || r.Right - r.Left < 150 || r.Bottom - r.Top < 80) return true;
+      string t; if (Score(h, out t) == 0) return true;
       list.Add(h.ToInt64()); return true;
     }, IntPtr.Zero);
     return list;
   }
-  public static void Start() { steamPid.Clear(); seen.Clear(); before.Clear(); foreach (long w in Windows()) before[w] = true; prevB = -1; accX = accY = 0; On = true; }
+  public static void Start(string name) { want = name ?? ""; steamPid.Clear(); seen.Clear(); before.Clear(); foreach (long w in Windows()) before[w] = true; prevB = -1; accX = accY = 0; LastTitle = ""; LastMatch = ""; On = true; }
   public static void Stop() { On = false; seen.Clear(); before.Clear(); }
-  // A Steam window that wasn't there when the box was asked for (0 if none yet).
+  // A Steam window that wasn't there when the box was asked for (0 if none yet). One whose title says it's the box
+  // wins over one that only might be.
   public static long NewWindow() {
-    foreach (long h in Windows()) if (!before.ContainsKey(h) && !seen.Contains(h)) { seen.Add(h); return h; }
-    return 0;
+    long best = 0; int bestScore = 0; string bestTitle = "";
+    foreach (long h in Windows()) {
+      if (before.ContainsKey(h) || seen.Contains(h)) continue;
+      string t; int sc = Score(new IntPtr(h), out t);
+      if (sc > bestScore) { best = h; bestScore = sc; bestTitle = t; }
+    }
+    if (best == 0) return 0;
+    seen.Add(best); LastTitle = bestTitle; LastMatch = bestScore == 2 ? "title matches" : "large Steam window";
+    return best;
   }
   public static int SeenCount() { return seen.Count; }
   public static bool AnyOpen() {
@@ -287,7 +332,7 @@ while ($true) {
         'battery' { $lastBattery = $null; $tick = 0 }
         'stream' { $stream = [bool]$cmd.value }
         'steambox' {
-          if ([bool]$cmd.value) { [CDBox]::Start(); $boxUntil = [DateTime]::UtcNow.Ticks + 3000000000; $boxGoneSaid = $false } else { [CDBox]::Stop() }
+          if ([bool]$cmd.value) { [CDBox]::Start([string]$cmd.name); $boxUntil = [DateTime]::UtcNow.Ticks + 3000000000; $boxGoneSaid = $false } else { [CDBox]::Stop() }
           Say @{ type = 'log'; message = "steam box $([bool]$cmd.value)" }
         }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
@@ -312,7 +357,7 @@ while ($true) {
         # A new Steam window: bring it forward. Else, if all of Steam's new windows closed: say so once, but keep watching
         # (Steam may show the next one, e.g. Install after signing in). CouchDeck tells the helper to stop once it knows.
         $w = [CDBox]::NewWindow()
-        if ($w -ne 0) { [CDWin]::Focus($w, $true) | Out-Null; [CDBox]::Center($w); $boxGoneSaid = $false; Say @{ type = 'boxwin' } }
+        if ($w -ne 0) { [CDWin]::Focus($w, $true) | Out-Null; [CDBox]::Center($w); $boxGoneSaid = $false; Say @{ type = 'boxwin'; title = [CDBox]::LastTitle; match = [CDBox]::LastMatch } }
         elseif (-not $boxGoneSaid -and [CDBox]::SeenCount() -gt 0 -and -not [CDBox]::AnyOpen()) { $boxGoneSaid = $true; Say @{ type = 'boxgone' } }
       }
       if ([CDBox]::On -and $b -ge 0) { $did = [CDBox]::Step(); if ($did) { Say @{ type = 'log'; message = "steam box: $did" } } }
@@ -405,7 +450,7 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'battery') return setTimeout(() => emit({ type: 'battery', value: '2:2' }), 30);
   if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
   if (cmd.cmd === 'steambox') { // test hook: Steam's box shows, then closes (COUCHDECK_FAKE_BOX=ms it stays up)
-    if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); fakeState.boxWin = setTimeout(() => emit({ type: 'boxwin' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
+    if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); fakeState.boxWin = setTimeout(() => emit({ type: 'boxwin', title: `Install - ${cmd.name || 'game'}`, match: 'title matches' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
     else { clearTimeout(fakeState.boxWin); clearTimeout(fakeState.box); }
     return;
   }
