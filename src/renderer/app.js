@@ -57,7 +57,7 @@
     if (state.overlay === 'details') return setHints([['a', 'Select'], ['b', 'Back']]);
     if (state.overlay === 'search') return setHints([['a', 'Open'], ['y', 'Edit search'], ['b', 'Close']]);
     if (state.overlay === 'menu' && updateLocked) return setHints([]);
-    if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', 'Close']]);
+    if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', menuBack ? 'Back' : 'Close']]);
     if (state.overlay === 'setup') return setHints(setup.step ? [['a', 'Select'], ['b', 'Back']] : [['a', 'Select']]);
     if (state.overlay === 'quick') return setHints([['a', 'Select'], ['dpad', 'Volume'], ['b', 'Close']]);
     switch (state.view) {
@@ -749,8 +749,9 @@
   }
   // Back from the Sound output list to the quick menu, on the Sound output row (it used to drop you back on the
   // screen you were on, with the quick menu gone).
+  // It takes the list's place directly (no close in between, which would flash a web page behind it for a moment).
   function backToQuick() {
-    if (state.overlay) return; // something else has the screen now
+    if (state.overlay && state.overlay !== 'menu') return; // something else has the screen now
     renderQuick();
     openOverlay('quick', $('#quick-items [data-q="output"]') || $('#quick-items .quick-item'), { silent: true });
   }
@@ -794,13 +795,14 @@
       const cur = quick.outputs.find((o) => o.isDefault);
       add('output', 'Sound output', cur ? cur.name : '…', () => openMenu('Play sound on', quick.outputs.length ? quick.outputs.map((o) => ({
         label: (o.isDefault ? '✓  ' : '      ') + o.name,
+        keep: true,
         run: () => {
           deck.quick.output(o.id);
           quick.outputs.forEach((x) => { x.isDefault = x === o; }); // shown straight away; Windows confirms a moment later
           toast(`Sound now plays on ${o.name}`);
           backToQuick();
         },
-      })) : [{ label: 'No sound outputs found', run: () => backToQuick() }], { back: backToQuick }));
+      })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick }));
     }
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
@@ -977,11 +979,13 @@
       b.className = 'menu-item focusable' + (it.danger ? ' danger' : '') + (it.cls ? ' ' + it.cls : '');
       b.textContent = it.label;
       b.__run = it.run;
+      b.__keep = !!it.keep; // the item replaces the menu itself (or must stay up)
       b.addEventListener('click', () => { if (!it.keep) closeOverlay({ silent: true }); it.run(); });
       box.appendChild(b);
     });
     openOverlay('menu', box.firstElementChild);
     menuBack = back || null; // after openOverlay, which forgets the one from a menu it replaces
+    if (menuBack) updateHints();
   }
   // Two separate "are you sure" steps, with Cancel focused first both times so a stray A press can't uninstall.
   function uninstallFlow() {
@@ -1690,7 +1694,7 @@
     if (!el) return;
     const a = el.dataset.action;
     if (el.dataset.game && !a) { openDetails(gameById(el.dataset.game)); return; }
-    if (el.__run) { if (state.overlay === 'menu') closeOverlay({ silent: true }); el.__run(); window.Sound.play('select'); return; }
+    if (el.__run) { if (state.overlay === 'menu' && !el.__keep) closeOverlay({ silent: true }); el.__run(); window.Sound.play('select'); return; }
     switch (a) {
       case 'search': openSearch(); break;
       case 'library': showView('library'); break;
@@ -1773,7 +1777,7 @@
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
       if (n === 'a') return activate(state.overlayFocus && state.overlayFocus.isConnected ? state.overlayFocus : null);
       if (n === 'b' && state.overlay === 'setup') return setupBack();
-      if (n === 'b' && state.overlay === 'menu' && menuBack) { const back = menuBack; closeOverlay({ silent: true }); window.Sound.play('back'); return back(); }
+      if (n === 'b' && state.overlay === 'menu' && menuBack) { window.Sound.play('back'); return menuBack(); }
       if (n === 'b') return closeOverlay();
       if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
       if (n === 'x' && state.overlay === 'details') { const g = state.detailsGame; closeOverlay({ silent: true }); return launchGame(g); }
@@ -1971,7 +1975,8 @@
   $$('.nav-item').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
   document.addEventListener('click', (e) => {
     const f = e.target.closest('.focusable');
-    if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile')) { setFocus(f); activate(f); }
+    // Quick menu rows have their own click handler too: a mouse click on Mute used to mute and unmute in one go.
+    if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile') && !f.closest('.quick-item')) { setFocus(f); activate(f); }
   });
 
   const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0].join('|')).join('\n');
