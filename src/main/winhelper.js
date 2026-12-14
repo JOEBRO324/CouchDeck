@@ -456,6 +456,12 @@ function fakeReply(cmd) {
   }
   setTimeout(() => emit({ type: 'audio', volume: f.volume, mute: f.mute, outputs: f.outputs.map((o) => ({ ...o, isDefault: o.id === f.out })) }), 30);
 }
+// Test hook: a new sound output appears (the fake Bluetooth headphones were just paired).
+function fakeAddOutput(o) {
+  if (!fakeState || fakeState.outputs.some((x) => x.id === o.id)) return;
+  fakeState.outputs.push(o);
+  emit({ type: 'audio', volume: fakeState.volume, mute: fakeState.mute, outputs: fakeState.outputs.map((x) => ({ ...x, isDefault: x.id === fakeState.out })) });
+}
 function send(cmd) {
   if (fakeState) { fakeReply(cmd); return true; }
   if (!proc || !ready) return false;
@@ -464,4 +470,4 @@ function send(cmd) {
 function stop() { stopping = true; if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; ready = false; } }
 function isReady() { return ready; }
 
-module.exports = { logPath, start, startFake, stop, on, send, isReady };
+module.exports = { logPath, start, startFake, fakeAddOutput, stop, on, send, isReady };

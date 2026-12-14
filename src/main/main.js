@@ -5,6 +5,7 @@ const fs = require('fs');
 const { exec, execFile } = require('child_process');
 const library = require('./library');
 const winhelper = require('./winhelper');
+const bluetooth = require('./bluetooth');
 const discord = require('./discord');
 const steamstream = require('./steamstream');
 const uninstaller = require('./uninstall');
@@ -573,7 +574,7 @@ function createWindow() {
 // ---------- IPC ----------
 function sendUi(ch, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(ch, payload);
-  if ((ch === 'quick:audio' || ch === 'quick:battery') && quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(ch, payload);
+  if ((ch === 'quick:audio' || ch === 'quick:battery' || ch === 'bt:update') && quickWin && !quickWin.isDestroyed()) quickWin.webContents.send(ch, payload);
 }
 function tabFromSender(sender) { return tabs.find((t) => t.view && t.view.webContents === sender) || (discordTab && discordTab.view.webContents === sender ? discordTab : undefined); }
 
@@ -845,7 +846,7 @@ function startHelper() {
       openPowerMenu();
     } else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
     else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
-    else if (msg.type === 'audio') sendUi('quick:audio', msg);
+    else if (msg.type === 'audio') { sendUi('quick:audio', msg); if (bt && msg.outputs) bt.audio(msg.outputs); }
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
     else if (msg.type === 'focused') {
       if (msg.previous && msg.previous !== '0' && !quickPrevWindow && quickWin && !quickWin.isDestroyed() && msg.previous !== nativeHandle(quickWin) && msg.previous !== nativeHandle(win)) {
@@ -857,6 +858,33 @@ function startHelper() {
   });
   if (DEV && process.env.COUCHDECK_FAKE_HELPER) winhelper.startFake(); else winhelper.start(USER_DATA());
 }
+
+// ---------- Bluetooth pairing (quick menu > Pair a Bluetooth device) ----------
+// Its own PowerShell process, started only for a quick "is there Bluetooth?" check and while the pairing screen is
+// open (see bluetooth.js). Device names stay out of the log: bug reports can end up on GitHub.
+let bt = null;
+function startBluetooth() {
+  if (bt) return;
+  const fake = DEV && !!process.env.COUCHDECK_FAKE_HELPER;
+  bt = bluetooth.create({
+    transport: fake ? bluetooth.fakeTransport({ addOutput: winhelper.fakeAddOutput }) : bluetooth.powershellTransport(USER_DATA(), (t) => bugreport.note('bluetooth', t)),
+    push: (snap) => sendUi('bt:update', snap),
+    askAudio: () => winhelper.send({ cmd: 'audio' }),
+    log: (t) => bugreport.note('bluetooth', t),
+    throttleMs: () => (extremeMode() ? 1500 : 500),
+  });
+  // Extreme performance mode: no background check; the quick menu asks the first time it opens.
+  if (!extremeMode()) setTimeout(() => { if (!gameSession) bt.check(); }, fake ? 500 : 45000);
+}
+ipcMain.handle('bt:state', () => (bt ? bt.snapshot() : null));
+ipcMain.on('bt:open', () => { startBluetooth(); bugreport.note('bluetooth', 'pairing screen opened'); bt.open(); });
+ipcMain.on('bt:close', () => { if (bt) bt.close(); });
+ipcMain.on('bt:pair', (_e, id) => { if (bt) bt.pair(String(id)); });
+ipcMain.on('bt:confirm', (_e, yes) => { if (bt) bt.confirm(!!yes); });
+ipcMain.on('bt:cancel', () => { if (bt) bt.cancel(); });
+ipcMain.on('bt:forget', (_e, id) => { if (bt) bt.forget(String(id)); });
+ipcMain.on('bt:radioOn', () => { if (bt) bt.radioOn(); });
+ipcMain.on('bt:dismiss', () => { if (bt) bt.dismiss(); });
 // The quick menu is its own small see-through window that floats over the game (or CouchDeck), so opening it
 // no longer pulls the whole launcher to the front.
 let quickWin = null;
@@ -1010,7 +1038,7 @@ function openPowerMenu() {
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
 // The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
 // the Guide button dead until CouchDeck was restarted).
-ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); return true; });
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
 ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) { endStartGuard(); shell.openExternal(g.steamPage); } return !!g; });
@@ -1053,7 +1081,14 @@ steaminstall.init({
   notify: (text) => sendUi('toast', { text, ms: 20000, pulse: true }),
 });
 let fakeSteamStart = 0;
-ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
+ipcMain.handle('quick:state', () => {
+  // A first answer, or a fresh look after a "no Bluetooth" (a USB adapter plugged in later). Extreme performance mode
+  // starts nothing extra while you play: the entry shows, and Bluetooth is looked at only when you open it.
+  let radio = bt ? bt.radio() : null;
+  if (bt && !extremeMode()) bt.check();
+  else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: radio };
+});
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
   try { return f ? require('fs').readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean) : []; } catch { return []; }
@@ -1652,7 +1687,7 @@ function startupClear() {
 }
 ipcMain.on('app:startupClear', () => startupClear());
 
-app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); });
+app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;
@@ -1723,6 +1758,7 @@ app.whenReady().then(() => {
       testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
     });
     startHelper();
+    startBluetooth();
     setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
     setInterval(autoCheck, 6 * 3600 * 1000);
   };

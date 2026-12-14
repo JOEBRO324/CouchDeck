@@ -834,27 +834,31 @@
   let menuBack = null;
 
   // ---------- Guide button quick menu ----------
-  const quick = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false };
+  const quick = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false, bt: null };
   // Is the quick menu (or its Sound output list) showing? When it goes, CouchDeck's main process is told, so a later
   // Guide press from inside CouchDeck isn't taken as "over the game" for Report a bug.
   let quickOn = false;
   function syncQuickSoon() {
     setTimeout(() => {
-      const on = state.overlay === 'quick' || (state.overlay === 'menu' && menuBack === backToQuick);
+      const inBt = state.overlay === 'menu' && menuBack === btBack;
+      const on = state.overlay === 'quick' || (state.overlay === 'menu' && (menuBack === backToQuick || inBt));
+      if (btOpen && !inBt) { btOpen = false; btUi = {}; deck.bt.close(); }
       if (quickOn && !on) { quickOn = false; deck.quick.launcherClosed(); }
     }, 0);
   }
   // Back from the Sound output list to the quick menu, on the Sound output row (it used to drop you back on the
   // screen you were on, with the quick menu gone).
   // It takes the list's place directly (no close in between, which would flash a web page behind it for a moment).
-  function backToQuick() {
+  function backToQuick(key = 'output') {
     if (state.overlay && state.overlay !== 'menu') return; // something else has the screen now
     renderQuick();
-    openOverlay('quick', $('#quick-items [data-q="output"]') || $('#quick-items .quick-item'), { silent: true });
+    openOverlay('quick', $(`#quick-items [data-q="${key}"]`) || $('#quick-items .quick-item'), { silent: true });
   }
   async function openQuick() {
     quickOn = true;
     Object.assign(quick, await deck.quick.state());
+    btState = await deck.bt.state();
+    if (btState && btState.radio) quick.bt = btState.radio;
     if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
     if (window.OSK.isOpen) window.OSK.close(); // the keyboard would otherwise keep every button and the menu couldn't be used
     if (state.overlay && state.overlay !== 'quick') closeOverlay({ silent: true });
@@ -901,6 +905,7 @@
         },
       })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick }));
     }
+    if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'off' ? 'Bluetooth off' : '', () => openBt());
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
@@ -933,7 +938,7 @@
   // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
   deck.quick.onOpenLauncher((p) => {
     // Guide pressed while this quick menu is already up in front: close it, like B.
-    if (p && p.toggle && (state.overlay === 'quick' || (state.overlay === 'menu' && menuBack === backToQuick))) { closeOverlay(); return; }
+    if (p && p.toggle && (state.overlay === 'quick' || (state.overlay === 'menu' && (menuBack === backToQuick || menuBack === btBack)))) { closeOverlay(); return; }
     openQuick();
   });
   // Going Home or to Power from the quick menu also puts away the on-screen keyboard, which used to stay open over
@@ -952,6 +957,98 @@
     if (state.overlay === 'quick') renderQuick();
   });
   deck.quick.onBattery((b) => { quick.battery = b; if (state.overlay === 'quick') renderBattery(); });
+
+  // ---------- Pair a Bluetooth device (from the quick menu) ----------
+  // Drawn in the pop-up menu from btview.js (the same screen as in the see-through quick menu); the state comes from
+  // the main process and the list is redrawn as devices show up, keeping the focus on the same row.
+  let btState = null;
+  let btUi = {};
+  let btOpen = false;
+  function openBt() {
+    btOpen = true; btUi = {};
+    deck.bt.open();
+    renderBt(true);
+  }
+  function btBack() { btAct(window.BtView.backAct(btState, btUi)); }
+  function btAct(act) {
+    switch (act.type) {
+      case 'back': btOpen = false; btUi = {}; deck.bt.close(); backToQuick('bt'); return;
+      case 'pair': btUi = {}; deck.bt.pair(act.id); break;
+      case 'confirm': deck.bt.confirm(act.yes); break;
+      case 'cancel': deck.bt.cancel(); break;
+      case 'radioOn': deck.bt.radioOn(); break;
+      case 'dismiss': deck.bt.dismiss(); break;
+      case 'forgetAsk': btUi = { forgetAsk: act.id }; renderBt(false, true); return;
+      case 'forgetCancel': btUi = {}; renderBt(false, true); return;
+      case 'forget': btUi = {}; deck.bt.forget(act.id); break;
+      case 'output':
+        deck.quick.output(act.id);
+        quick.outputs.forEach((x) => { x.isDefault = x.id === act.id; });
+        toast(`Sound now plays on ${act.name}`);
+        deck.bt.dismiss();
+        break;
+      default: return;
+    }
+    btFresh = true; // the next drawing starts on its first row
+    renderBt(false); // main answers with the new state right away; this covers the times it has nothing new to say
+  }
+  let btFresh = false;
+  // Has the focus been moved on the Bluetooth screen? Until then it stays on the first row as devices show up
+  // (it used to stay on Back, the only row while the search started).
+  let btMoved = false;
+  let btDrawing = false;
+  function renderBt(first, fresh) {
+    const v = window.BtView.view(btState, btUi);
+    const showing = state.overlay === 'menu' && menuBack === btBack;
+    if (!first && !showing) return;
+    let keep = !first && !fresh && !btFresh && state.overlayFocus && state.overlayFocus.dataset.bt;
+    if (keep === 'back' && !btMoved) keep = null;
+    if (first || fresh || btFresh) btMoved = false;
+    btFresh = false;
+    $('#menu-title').textContent = v.title;
+    const text = $('#menu-body');
+    text.textContent = '';
+    text.hidden = !v.note;
+    const p = document.createElement('p'); p.textContent = v.note; text.appendChild(p);
+    if (v.pin) { const pin = document.createElement('p'); pin.className = 'bt-pin'; pin.textContent = v.pin; text.appendChild(pin); }
+    $('#menu .menu-panel').classList.remove('wide');
+    const box = $('#menu-items');
+    box.innerHTML = '';
+    box.dataset.row = 'menu';
+    for (const r of v.rows) {
+      const b = document.createElement('button');
+      b.className = 'menu-item focusable' + (r.danger ? ' danger' : '') + (r.primary ? ' bt-primary' : '');
+      b.dataset.bt = r.key;
+      if (r.icon) { const ic = document.createElement('span'); ic.className = 'bt-icon'; ic.textContent = r.icon; b.appendChild(ic); }
+      const l = document.createElement('span'); l.className = 'bt-label'; l.textContent = r.label; b.appendChild(l);
+      if (r.value) { const val = document.createElement('span'); val.className = 'bt-value'; val.textContent = r.value; b.appendChild(val); }
+      b.__run = () => btAct(r.act);
+      b.__keep = true;
+      b.__onFocus = () => { if (!btDrawing) btMoved = true; b.scrollIntoView({ block: 'nearest' }); };
+      b.addEventListener('click', () => { if (state.overlayFocus !== b) setFocus(b, { silent: true }); btAct(r.act); });
+      box.appendChild(b);
+    }
+    $('#menu-items').classList.add('bt-list');
+    btDrawing = true;
+    try {
+      if (!showing) {
+        step(`Pop-up: ${v.title}`);
+        openOverlay('menu', box.firstElementChild);
+        menuBack = btBack; // after openOverlay, which forgets the one from a menu it replaces
+        updateHints();
+      } else {
+        const again = keep && [...box.children].find((el) => el.dataset.bt === keep);
+        setFocus(again || box.firstElementChild || box, { silent: true });
+      }
+    } finally { btDrawing = false; }
+  }
+  deck.bt.onUpdate((st) => {
+    btState = st;
+    const had = window.BtView.available(quick.bt);
+    quick.bt = st && st.radio ? st.radio : quick.bt;
+    if (btOpen) renderBt(false);
+    else if (state.overlay === 'quick' && had !== window.BtView.available(quick.bt)) renderQuick();
+  });
 
   // ---------- Report a bug ----------
   // Chosen in the quick menu. CouchDeck has already taken the screenshot of what was behind the menu; this asks
@@ -1110,6 +1207,7 @@
     const box = $('#menu-items');
     box.innerHTML = '';
     box.dataset.row = 'menu';
+    box.classList.remove('bt-list');
     items.forEach((it) => {
       const b = document.createElement('button');
       b.className = 'menu-item focusable' + (it.danger ? ' danger' : '') + (it.cls ? ' ' + it.cls : '');

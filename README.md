@@ -5,11 +5,62 @@ and Steam Big Picture, with a web browser built in so you never have to leave fu
 
 ## Screenshots
 
-![Home](docs/screenshots/home.jpg)
+![Home](docs/screenshots/off/home.jpg)
 
-| Library | Quick menu (Xbox button, works over games) |
+### Performance mode Off (the default)
+
+| Library | Game page |
 | --- | --- |
-| ![Library](docs/screenshots/library.jpg) | ![Quick menu](docs/screenshots/quick-menu.jpg) |
+| ![Library](docs/screenshots/off/library.jpg) | ![Game page](docs/screenshots/off/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/off/search.jpg) | ![Browser menu](docs/screenshots/off/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/off/settings.jpg) | ![Power](docs/screenshots/off/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/off/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/bluetooth/list.jpg) |
+
+### Pair a Bluetooth device (new in 0.4.9)
+
+Over a game (the see-through quick menu) and inside CouchDeck, with a device that asks you to check a code.
+
+| Nearby devices | Check the code |
+| --- | --- |
+| ![Pair a Bluetooth device](docs/screenshots/bluetooth/list.jpg) | ![Check the code](docs/screenshots/bluetooth/code.jpg) |
+| ![Pair a Bluetooth device inside CouchDeck](docs/screenshots/bluetooth/launcher-list.jpg) | ![Check the code inside CouchDeck](docs/screenshots/bluetooth/launcher-code.jpg) |
+
+<details>
+<summary><b>Performance mode On</b></summary>
+
+![Home](docs/screenshots/on/home.jpg)
+
+| Library | Game page |
+| --- | --- |
+| ![Library](docs/screenshots/on/library.jpg) | ![Game page](docs/screenshots/on/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/on/search.jpg) | ![Browser menu](docs/screenshots/on/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/on/settings.jpg) | ![Power](docs/screenshots/on/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/on/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/on/bt.jpg) |
+
+</details>
+
+<details>
+<summary><b>Performance mode Extreme</b> (no game art behind Home, no Discord section, the quick menu opens inside CouchDeck)</summary>
+
+![Home](docs/screenshots/extreme/home.jpg)
+
+| Library | Game page |
+| --- | --- |
+| ![Library](docs/screenshots/extreme/library.jpg) | ![Game page](docs/screenshots/extreme/details.jpg) |
+| **Search** | **Browser menu** |
+| ![Search](docs/screenshots/extreme/search.jpg) | ![Browser menu](docs/screenshots/extreme/browser.jpg) |
+| **Settings** | **Power** |
+| ![Settings](docs/screenshots/extreme/settings.jpg) | ![Power](docs/screenshots/extreme/power.jpg) |
+| **Quick menu (Xbox button)** | **Pair a Bluetooth device** |
+| ![Quick menu](docs/screenshots/extreme/quick.jpg) | ![Pair a Bluetooth device](docs/screenshots/extreme/bt.jpg) |
+
+</details>
 
 ### Styles
 
@@ -25,7 +76,8 @@ A new install starts with five quick steps: controller check, style, which game 
 
 ![First-run setup](docs/screenshots/first-run-setup.jpg)
 
-*Screenshots use the built-in demo library (placeholder covers). Your own games show their real cover art.*
+*Screenshots use the built-in demo library (placeholder covers) and were taken without internet, so websites and the
+Discord section aren't shown. Your own games show their real cover art.*
 
 ## Run it on Windows
 
@@ -176,6 +228,28 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.9
+
+Pair Bluetooth controllers and headphones from the quick menu, without a mouse or Windows Settings. Everything else
+works and looks as before.
+
+- **Pair a Bluetooth device** (quick menu, in a game or in CouchDeck). Press Guide, pick **Pair a Bluetooth device**
+  and CouchDeck lists the nearby devices that are ready to pair, with an icon for each kind (controller, headphones,
+  speaker, keyboard, mouse). The list keeps itself up to date while it's open. A pairs the picked device, B goes back.
+  - Put the device in pairing mode first. For an Xbox controller, hold the small pair button on its top until the
+    Xbox button flashes fast. To pair a controller you need another controller (wired or already paired) to drive
+    the menu.
+  - If the device shows a code, CouchDeck shows it too and asks you to check it matches before it pairs. Devices
+    that ask you to type a PIN get 0000 tried, which is what most headsets use.
+  - After headphones or a speaker pair, CouchDeck offers to switch the sound to them.
+  - Devices already paired are listed under the nearby ones with **Forget…** (Cancel is picked first).
+  - If Bluetooth is off, the entry says so and offers to turn it on. On a PC with no Bluetooth the entry isn't shown.
+  - Failures and timeouts say what happened and offer Try again. Device names stay out of bug reports. If pairing
+    misbehaves, bluetooth-log.txt in CouchDeck's settings folder has the details.
+  - Bluetooth runs in its own small helper that starts when the menu opens and stops soon after it closes, so the
+    Guide button keeps working whatever happens there. In Extreme performance mode nothing about Bluetooth runs
+    until you open the entry, and the list refreshes less often.
 
 ## What's new in 0.4.8
 
