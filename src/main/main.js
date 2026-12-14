@@ -15,6 +15,7 @@ const adblock = require('./adblock');
 const artwork = require('./artwork');
 const bugreport = require('./bugreport');
 const steaminstall = require('./steaminstall');
+const styles = require('../renderer/stylelist'); // Settings > Style ids
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
 
@@ -113,6 +114,7 @@ function loadSettings() {
     settings.tilesV2 = true;
   }
   if (DEV && process.env.COUCHDECK_HOME) settings.homePage = process.env.COUCHDECK_HOME; // test hook
+  settings.theme = styles.valid(settings.theme); // a style this version doesn't have (e.g. after a downgrade): Midnight
   if (DEV && process.env.COUCHDECK_THEME) settings.theme = process.env.COUCHDECK_THEME; // test hook (screenshots)
 }
 // Home web tiles come from the renderer: keep only plain web links with short names.
@@ -1463,6 +1465,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
     return ['boolean', 'number'].includes(typeof v) || (typeof v === 'string' && v.length < 30 && !/folder|page/i.test(k)) ? `${k}=${v}` : k;
   }).join(', '));
   settings = { ...settings, ...patch };
+  if ('theme' in patch) settings.theme = styles.valid(patch.theme);
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
   // "Turn on and play" needs CouchDeck to start with Windows, so turning it on turns that on too.
   if (patch.consoleStart === true) settings.startWithWindows = true;

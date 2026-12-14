@@ -274,7 +274,7 @@ body.web-fullscreen #topbar, body.web-fullscreen #hints { opacity: 0; }
 .menu-body { margin: -.4rem .4rem 1.1rem; color: var(--text-2); font-size: 1.05rem; line-height: 1.45; }
 .menu-body p { margin: 0 0 .6rem; }
 /* Pair a Bluetooth device (quick menu) */
-#menu-items.bt-list { max-height: 52vh; overflow-y: auto; scrollbar-width: none; }
+#menu-items.bt-list { max-height: 52vh; overflow-y: auto; scrollbar-width: none; padding: .5rem; margin: -.5rem; } /* room for the focus ring */
 #menu-items.bt-list::-webkit-scrollbar { display: none; }
 .bt-list .menu-item { display: flex; align-items: center; gap: .9rem; flex: 0 0 auto; }
 .bt-list .bt-icon { width: 1.6rem; text-align: center; flex: 0 0 auto; }
@@ -428,6 +428,7 @@ body.still #ambient *, body.perf #ambient * , body.still #ambient::before, body.
 .setup-items { display: flex; flex-direction: column; gap: .5rem; overflow: hidden; }
 .setup-items .setting.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--on-accent); }
 .setup-items .setting.primary .s-value, .setup-items .setting.primary .s-desc { color: var(--on-accent); opacity: .85; }
-.setup-items.grid2 { display: grid; grid-template-columns: 1fr 1fr; }
-.setup-items.grid2 .setting { padding: .75rem 1.1rem; }
-.setup-items.grid2 .setting.focused { transform: scale(1.02); }
+.setup-panel.wide { width: 66rem; }
+.setup-items.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.setup-items.grid3 .setting { padding: .75rem 1.1rem; gap: 1rem; }
+.setup-items.grid3 .setting.focused { transform: scale(1.02); }

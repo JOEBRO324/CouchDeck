@@ -208,3 +208,282 @@ body.perf::after { animation: none !important; }
 :root[data-theme="crt"] .hero-info h1, :root[data-theme="crt"] .lib-head h2, :root[data-theme="crt"] #view-settings h2, :root[data-theme="crt"] .brand {
   text-transform: uppercase; text-shadow: -.08rem 0 rgba(255, 60, 0, .6), .08rem 0 rgba(0, 200, 255, .35), 0 0 .8rem rgba(255, 176, 0, .6); }
 :root[data-theme="crt"] .card .cover, :root[data-theme="crt"] .bg-layer { filter: sepia(1) saturate(2.2) hue-rotate(-12deg) brightness(.9) contrast(1.1); }
+
+/* ===================== 0.4.10 styles =====================
+   Seven more looks. Five are light (static or the shared slow colour drift only). Hyperion Cobalt and Arcade
+   Cabinet '86 are the heavy ones, for strong graphics cards: several moving layers, blur, blend modes and animated
+   glows. Performance mode (On and Extreme) turns every extra layer and animation off and leaves a static version of
+   the same look; Settings > Animated backgrounds stops the background motion. Everything still pauses while a game
+   runs or CouchDeck isn't in front (body.bg-idle). */
+
+/* Text on accent-coloured buttons: these accents are bright, so dark text reads better than white. */
+:root:is([data-theme="swiss-console"], [data-theme="amber-vfd"], [data-theme="fjord-dusk"], [data-theme="hyperion-cobalt"],
+  [data-theme="terracotta-loft"], [data-theme="arcade-cabinet-86"], [data-theme="e-ink-ledger"]) :is(.btn.primary, .quick-item.primary, .key.primary) { color: var(--on-accent); }
+
+/* ---------- Swiss Console: graphite, one signal orange, square corners, a 12-column grid, bold flush-left type, no glow. ---------- */
+:root[data-theme="swiss-console"] {
+  --bg: #121316; --bg-rgb: 18, 19, 22; --panel: rgba(31, 34, 41, .92); --panel-solid: #181A1F;
+  --ink: 244, 244, 240; --accent: #FF5A1F; --accent2: #FF5A1F; --accent-rgb: 255, 90, 31; --glow: #121316;
+  --text: #F4F4F0; --muted: #9AA0AC; --text-2: #CDD0D6; --ring: #FF5A1F; --on-accent: #121316; --ok: #7BD88F;
+  --surface: #1F2229; --surface-2: #262A33; --deep: #0E0F12; --line: #2B2F38;
+  --r-card: 0; --r-tile: 0; --r-item: 0; --r-panel: 0; --r-pill: 0; --amb-opacity: 0;
+}
+:root[data-theme="swiss-console"] #backdrop { background: repeating-linear-gradient(90deg, rgba(244, 244, 240, .035) 0 1px, transparent 1px 10rem), var(--bg); }
+:root[data-theme="swiss-console"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; letter-spacing: -.035em; }
+:root[data-theme="swiss-console"] .row-label { color: var(--text); letter-spacing: .06em; }
+:root[data-theme="swiss-console"] .row-label::before { content: ""; display: inline-block; width: .6rem; height: .6rem; margin-right: .6rem; background: var(--accent); }
+:root[data-theme="swiss-console"] #topbar { border-bottom: 1px solid var(--line); }
+:root[data-theme="swiss-console"] .brand-mark { background: var(--accent); border-radius: 0; box-shadow: none; }
+:root[data-theme="swiss-console"] .nav-indicator { background: var(--accent); box-shadow: none; border-radius: 0; height: .3rem; }
+:root[data-theme="swiss-console"] :is(.nav-item, .tab, .address, .icon-btn, .hero-source, .tile-icon, .key, .osk-panel, .osk-field, .menu-panel, .quick-item, .result, .r-icon, .r-art, #browser-viewport) { border-radius: 0; }
+:root[data-theme="swiss-console"] .focusable::after { box-shadow: 0 0 0 .22rem var(--ring); }
+:root[data-theme="swiss-console"] .card .cover { box-shadow: none; }
+:root[data-theme="swiss-console"] .card.focused .cover { box-shadow: .45rem .45rem 0 var(--accent); }
+:root[data-theme="swiss-console"] .setting { background: var(--surface); }
+:root[data-theme="swiss-console"] .setting.focused { background: var(--surface-2); box-shadow: inset .35rem 0 0 var(--accent); }
+:root[data-theme="swiss-console"] .tile { background: color-mix(in srgb, var(--c) 42%, var(--surface)); border: 0; }
+:root[data-theme="swiss-console"] :is(.btn.primary, .chip.on, .quick-item.primary, .key.primary, .setup-items .setting.primary, .r-icon) { background: var(--accent); }
+:root[data-theme="swiss-console"] .hero-info h1 { text-shadow: 0 .2rem 1.2rem rgba(0, 0, 0, .55); }
+
+/* ---------- Amber VFD: a vacuum-fluorescent readout behind dark glass: amber segments, a fine dot mesh, glowing capitals. ---------- */
+:root[data-theme="amber-vfd"] {
+  --bg: #090806; --bg-rgb: 9, 8, 6; --panel: rgba(27, 22, 14, .88); --panel-solid: #120F0A;
+  --ink: 255, 176, 32; --accent: #FF7A1A; --accent2: #FFB020; --accent-rgb: 255, 122, 26; --glow: #1F1408;
+  --text: #FFB020; --muted: #B88228; --text-2: #E39B22; --ring: #FFB020; --on-accent: #090806; --ok: #FFD36B;
+  --surface: #1B160E; --surface-2: #241D12; --deep: #060504; --line: #362914;
+  --r-card: .15rem; --r-tile: .15rem; --r-item: .1rem; --r-panel: .2rem; --r-pill: .15rem;
+  --amb1: rgba(255, 140, 20, .16); --amb2: rgba(255, 176, 32, .09); --amb3: rgba(255, 100, 0, .08); --amb-opacity: .6;
+}
+:root[data-theme="amber-vfd"] body { font-family: "Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI", "Noto Sans", sans-serif; }
+:root[data-theme="amber-vfd"] :is(.hero-meta, #clock, .s-value, .r-src, .quick-clock, #lib-count, .p-desc) { font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace; font-variant-numeric: tabular-nums; }
+:root[data-theme="amber-vfd"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) {
+  text-transform: uppercase; letter-spacing: .12em; font-weight: 600; text-shadow: 0 0 .35rem rgba(255, 176, 32, .65), 0 .2rem 1.4rem rgba(0, 0, 0, .7); }
+:root[data-theme="amber-vfd"] .row-label { color: var(--text-2); letter-spacing: .2em; }
+:root[data-theme="amber-vfd"] .row-label::before { content: "\25B8  "; color: var(--accent); }
+:root[data-theme="amber-vfd"] .nav-item.active { text-shadow: 0 0 .5rem rgba(255, 176, 32, .7); }
+/* the mesh in front of a VFD's glass, over the backdrop and game art (static) */
+:root[data-theme="amber-vfd"] .bg-shade::before { content: ""; position: absolute; inset: 0; z-index: 1;
+  background: radial-gradient(circle, rgba(0, 0, 0, .5) .06rem, transparent .08rem) 0 0 / .25rem .25rem; }
+:root[data-theme="amber-vfd"] .brand-mark { border-radius: .1rem; height: .8rem; background: var(--accent2); box-shadow: 0 0 .8rem rgba(255, 176, 32, .8); }
+:root[data-theme="amber-vfd"] .nav-indicator { border-radius: 0; background: repeating-linear-gradient(90deg, var(--accent2) 0 .45rem, transparent .45rem .65rem); box-shadow: 0 0 .6rem rgba(255, 176, 32, .55); }
+:root[data-theme="amber-vfd"] .q-slider b { background: repeating-linear-gradient(90deg, var(--text) 0 .4rem, transparent .4rem .55rem); border-radius: 0; }
+:root[data-theme="amber-vfd"] .focusable::after { box-shadow: 0 0 0 .16rem var(--ring), 0 0 1.2rem rgba(255, 176, 32, .45); }
+:root[data-theme="amber-vfd"] .card.focused .cover { box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, .6), 0 0 1.6rem rgba(255, 140, 20, .4); }
+
+/* ---------- Fjord Dusk: low glare. Muted blue and teal, soft 14px corners, light type, a mountain ridge on the horizon. ---------- */
+:root[data-theme="fjord-dusk"] {
+  --bg: #101720; --bg-rgb: 16, 23, 32; --panel: rgba(30, 43, 59, .8); --panel-solid: #16202C;
+  --ink: 230, 238, 245; --accent: #68B5C8; --accent2: #8E9FD6; --accent-rgb: 104, 181, 200; --glow: #1B2B3F;
+  --text: #E6EEF5; --muted: #8FA3B8; --text-2: #C3D1DE; --ring: #A9DDEA; --on-accent: #101720; --ok: #7FD1A8;
+  --surface: #1E2B3B; --surface-2: #263548; --deep: #0C121A; --line: #293A4E;
+  --r-card: .875rem; --r-tile: .875rem; --r-item: .75rem; --r-panel: 1.1rem; --r-pill: 2rem;
+  --amb1: rgba(104, 181, 200, .22); --amb2: rgba(142, 159, 214, .2); --amb3: rgba(40, 70, 110, .35); --amb-opacity: .55;
+}
+:root[data-theme="fjord-dusk"] #ambient::before, :root[data-theme="fjord-dusk"] #ambient::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; }
+:root[data-theme="fjord-dusk"] #ambient::before { height: 42vh; opacity: .6; background: linear-gradient(180deg, #2B3F58, #16202C 75%);
+  clip-path: polygon(0 62%, 9% 40%, 17% 52%, 27% 18%, 36% 44%, 44% 34%, 55% 58%, 63% 26%, 72% 46%, 81% 30%, 90% 50%, 100% 36%, 100% 100%, 0 100%); }
+:root[data-theme="fjord-dusk"] #ambient::after { height: 24vh; background: linear-gradient(180deg, #131D29, #0C121A);
+  clip-path: polygon(0 42%, 12% 64%, 21% 30%, 30% 56%, 41% 22%, 52% 60%, 60% 44%, 70% 70%, 79% 38%, 88% 58%, 100% 28%, 100% 100%, 0 100%); }
+:root[data-theme="fjord-dusk"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2) { font-weight: 300; letter-spacing: -.005em; }
+:root[data-theme="fjord-dusk"] .hero-info h1 { text-shadow: 0 .2rem 1.4rem rgba(0, 0, 0, .45); }
+:root[data-theme="fjord-dusk"] .row-label { text-transform: none; letter-spacing: .02em; font-size: 1.05rem; font-weight: 600; color: var(--text-2); }
+:root[data-theme="fjord-dusk"] .focusable::after { box-shadow: 0 0 0 .18rem var(--ring), 0 0 1.4rem rgba(104, 181, 200, .28); }
+:root[data-theme="fjord-dusk"] .card.focused .cover { box-shadow: 0 1rem 2.4rem rgba(0, 0, 0, .5), 0 0 1.6rem rgba(104, 181, 200, .25); }
+:root[data-theme="fjord-dusk"] :is(.brand-mark, .nav-indicator) { box-shadow: 0 0 .6rem rgba(104, 181, 200, .45); }
+:root[data-theme="fjord-dusk"] .quick-item { border-radius: .75rem; }
+
+/* ---------- Terracotta Loft: warm clay, plaster and lamplight. Serif headings, arched tiles and power buttons. ---------- */
+:root[data-theme="terracotta-loft"] {
+  --bg: #1A1412; --bg-rgb: 26, 20, 18; --panel: rgba(46, 36, 32, .84); --panel-solid: #241C19;
+  --ink: 247, 239, 234; --accent: #E06D53; --accent2: #D99A5B; --accent-rgb: 224, 109, 83; --glow: #3A2219;
+  --text: #F7EFEA; --muted: #B7A49B; --text-2: #DCCBC2; --ring: #F7EFEA; --on-accent: #1A1412; --ok: #A3C98F;
+  --surface: #2E2420; --surface-2: #382C27; --deep: #130F0D; --line: #42342E;
+  --r-card: .7rem; --r-tile: 2.3rem 2.3rem .6rem .6rem; --r-item: .6rem; --r-panel: 7.5rem 7.5rem 1rem 1rem; --r-pill: 2rem;
+  --amb1: rgba(224, 109, 83, .26); --amb2: rgba(217, 154, 91, .2); --amb3: rgba(120, 60, 40, .3); --amb-opacity: .55;
+}
+/* plaster grain and a lamp's warm pool in the top corner (both static) */
+:root[data-theme="terracotta-loft"] #ambient { background-image: radial-gradient(rgba(247, 239, 234, .05) .06rem, transparent .1rem), radial-gradient(rgba(0, 0, 0, .18) .06rem, transparent .1rem);
+  background-size: .9rem .9rem, 1.3rem 1.3rem; background-position: 0 0, .4rem .7rem; }
+:root[data-theme="terracotta-loft"] #ambient::before { content: ""; position: absolute; left: -12vw; top: -25vh; width: 62vw; height: 75vh;
+  background: radial-gradient(closest-side, rgba(255, 176, 120, .24), transparent); }
+:root[data-theme="terracotta-loft"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) {
+  font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; font-weight: 700; letter-spacing: 0; }
+:root[data-theme="terracotta-loft"] .row-label { font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; text-transform: none; font-variant: small-caps;
+  font-size: 1.15rem; letter-spacing: .08em; color: var(--accent2); }
+:root[data-theme="terracotta-loft"] .focusable::after { box-shadow: 0 0 0 .18rem var(--ring), 0 0 0 .4rem rgba(224, 109, 83, .5); }
+:root[data-theme="terracotta-loft"] .card .cover { box-shadow: 0 .8rem 1.6rem rgba(10, 5, 3, .55); }
+:root[data-theme="terracotta-loft"] .card.focused .cover { box-shadow: 0 1rem 2.4rem rgba(10, 5, 3, .6), 0 0 1.6rem rgba(224, 109, 83, .35); }
+:root[data-theme="terracotta-loft"] .tile { background: linear-gradient(160deg, color-mix(in srgb, var(--c) 40%, #3A2C26), color-mix(in srgb, var(--c) 14%, #241C19)); }
+:root[data-theme="terracotta-loft"] .brand-mark { border-radius: .8rem .8rem .2rem .2rem; box-shadow: 0 0 1rem rgba(224, 109, 83, .45); }
+:root[data-theme="terracotta-loft"] .nav-indicator { box-shadow: 0 0 .6rem rgba(224, 109, 83, .5); }
+:root[data-theme="terracotta-loft"] .quick-item { border-radius: .6rem; }
+
+/* ---------- E-Ink Ledger: ink on grey paper-like screen. Serif headings, monospace figures, ruled rows, no colour or glow.
+   Game art is greyscale until it's selected. The focus ring is a thick double line so it stands out without colour. ---------- */
+:root[data-theme="e-ink-ledger"] {
+  --bg: #141414; --bg-rgb: 20, 20, 20; --panel: rgba(36, 36, 36, .94); --panel-solid: #1C1C1C;
+  --ink: 239, 239, 239; --accent: #E5E5E5; --accent2: #BDBDBD; --accent-rgb: 229, 229, 229; --glow: #141414;
+  --text: #EFEFEF; --muted: #9E9E9E; --text-2: #C9C9C9; --ring: #EFEFEF; --on-accent: #141414; --ok: #EFEFEF;
+  --surface: #242424; --surface-2: #2C2C2C; --deep: #101010; --line: #333333;
+  --r-card: 0; --r-tile: 0; --r-item: 0; --r-panel: 0; --r-pill: 0; --amb-opacity: 0;
+}
+:root[data-theme="e-ink-ledger"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) {
+  font-family: Cambria, "Times New Roman", Georgia, serif; font-weight: 700; letter-spacing: -.005em; }
+:root[data-theme="e-ink-ledger"] :is(.row-label, .hero-source, .hero-meta, .s-value, .r-src, #clock, #lib-count, .chip, .p-desc, .quick-clock, .card-title) {
+  font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace; font-variant-numeric: tabular-nums; }
+:root[data-theme="e-ink-ledger"] .row-label { display: flex; align-items: center; gap: .8rem; letter-spacing: .1em; color: var(--text-2); }
+:root[data-theme="e-ink-ledger"] .row-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+:root[data-theme="e-ink-ledger"] :is(.nav-item, .tab, .address, .icon-btn, .hero-source, .tile-icon, .key, .osk-panel, .osk-field, .menu-panel, .quick-item, .result, .r-icon, .r-art, .btn, #browser-viewport) { border-radius: 0; }
+:root[data-theme="e-ink-ledger"] .hero-source { background: transparent; border-color: var(--text-2); }
+:root[data-theme="e-ink-ledger"] .setting { background: transparent; border-width: 0 0 1px; }
+:root[data-theme="e-ink-ledger"] .setting.focused { background: rgba(239, 239, 239, .07); }
+:root[data-theme="e-ink-ledger"] .focusable::after { box-shadow: 0 0 0 .12rem var(--bg), 0 0 0 .34rem var(--ring); }
+:root[data-theme="e-ink-ledger"] :is(.card .cover, .card.focused .cover, .brand-mark, .nav-indicator) { box-shadow: none; }
+:root[data-theme="e-ink-ledger"] .brand-mark { background: var(--text); border-radius: 0; }
+:root[data-theme="e-ink-ledger"] .nav-indicator { background: var(--text); border-radius: 0; height: .16rem; }
+:root[data-theme="e-ink-ledger"] :is(.card .cover img, .noart, .bg-layer, .details-art, .r-art) { filter: grayscale(1) contrast(1.05); }
+:root[data-theme="e-ink-ledger"] .card.focused .cover img { filter: none; }
+:root[data-theme="e-ink-ledger"] .tile { background: var(--surface); border: 1px solid var(--line); }
+:root[data-theme="e-ink-ledger"] .tile-icon { background: transparent; border: 1px solid var(--line); }
+:root[data-theme="e-ink-ledger"] :is(.btn.primary, .chip.on, .quick-item.primary, .key.primary, .setup-items .setting.primary, .r-icon, .bt-list .menu-item.bt-primary, .setup-dots i.on) { background: var(--text); color: var(--on-accent); }
+
+/* ---------- Hyperion Cobalt (heavy effects): an avionics / telemetry display. A HUD grid, a rotating radar sweep with
+   glow, rising data particles, a scan beam blended over everything, a glint running along the top bar, frosted panels,
+   and focus brackets that lock on and pulse. ---------- */
+:root[data-theme="hyperion-cobalt"] {
+  --bg: #0B101B; --bg-rgb: 11, 16, 27; --panel: rgba(23, 34, 56, .72); --panel-solid: #11192A;
+  --ink: 238, 244, 255; --accent: #38BDF8; --accent2: #5B7CFA; --accent-rgb: 56, 189, 248; --glow: #14264A;
+  --text: #EEF4FF; --muted: #8DA2C4; --text-2: #C5D4EC; --ring: #7DD6FB; --on-accent: #0B101B; --ok: #4ADE80;
+  --surface: #172238; --surface-2: #1E2C48; --deep: #070B13; --line: #253756;
+  --r-card: .3rem; --r-tile: .3rem; --r-item: .2rem; --r-panel: .4rem; --r-pill: .3rem;
+  --amb1: rgba(56, 189, 248, .3); --amb2: rgba(91, 124, 250, .32); --amb3: rgba(20, 60, 140, .45); --amb-opacity: .85;
+}
+:root[data-theme="hyperion-cobalt"] #ambient { background-image: linear-gradient(rgba(56, 189, 248, .07) 1px, transparent 1px), linear-gradient(90deg, rgba(56, 189, 248, .07) 1px, transparent 1px);
+  background-size: 4rem 4rem; }
+/* radar: range rings and a sweep whose bright edge leads */
+:root[data-theme="hyperion-cobalt"] #ambient::before { content: ""; position: absolute; right: -16vh; bottom: -16vh; width: 86vh; height: 86vh; border-radius: 50%;
+  background: conic-gradient(transparent 0 70%, rgba(56, 189, 248, .1) 86%, rgba(125, 214, 251, .6) 99.5%, transparent 99.6%),
+    repeating-radial-gradient(circle, transparent 0 5.4vh, rgba(56, 189, 248, .18) 5.4vh calc(5.4vh + 1px), transparent calc(5.4vh + 2px));
+  filter: drop-shadow(0 0 1.2rem rgba(56, 189, 248, .55)); will-change: transform; animation: hy-sweep 6s linear infinite; }
+@keyframes hy-sweep { to { transform: rotate(360deg); } }
+/* data particles drifting up (the tiles divide 100vh, so the loop is seamless) */
+:root[data-theme="hyperion-cobalt"] #ambient::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 200vh; opacity: .8;
+  background-image: radial-gradient(circle, rgba(125, 214, 251, .9) .08rem, transparent .14rem), radial-gradient(circle, rgba(91, 124, 250, .8) .1rem, transparent .18rem),
+    radial-gradient(circle, rgba(238, 244, 255, .7) .06rem, transparent .1rem);
+  background-size: 23vw 25vh, 37vw 20vh, 13vw 12.5vh; background-position: 3vw 4vh, 19vw 11vh, 7vw 2vh;
+  filter: blur(.03rem) drop-shadow(0 0 .3rem rgba(56, 189, 248, .7)); will-change: transform; animation: hy-rise 30s linear infinite; }
+@keyframes hy-rise { to { transform: translateY(-100vh); } }
+/* scan beam blended over the art and the layers above */
+:root[data-theme="hyperion-cobalt"] #backdrop::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 18vh; pointer-events: none; mix-blend-mode: screen;
+  background: linear-gradient(180deg, transparent, rgba(56, 189, 248, .08) 80%, rgba(125, 214, 251, .32) 99%, transparent);
+  will-change: transform; animation: hy-scan 7s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes hy-scan { from { transform: translateY(-20vh); } to { transform: translateY(105vh); } }
+:root[data-theme="hyperion-cobalt"] #topbar { backdrop-filter: blur(14px) saturate(1.3); background: rgba(11, 16, 27, .45); border-bottom: 1px solid var(--line); }
+:root[data-theme="hyperion-cobalt"] #topbar::before { content: ""; position: absolute; left: 0; bottom: -1px; width: 14rem; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--ring), transparent); box-shadow: 0 0 .8rem rgba(56, 189, 248, .8); animation: hy-glint 5s ease-in-out infinite; }
+@keyframes hy-glint { from { transform: translateX(-14rem); } to { transform: translateX(120rem); } }
+:root[data-theme="hyperion-cobalt"] :is(.setting, .menu-panel, .power-tile, .chip) { backdrop-filter: blur(16px) saturate(1.3); }
+:root[data-theme="hyperion-cobalt"] .setting { background: rgba(23, 34, 56, .5); }
+:root[data-theme="hyperion-cobalt"] .setting.focused { background: rgba(56, 189, 248, .14); }
+:root[data-theme="hyperion-cobalt"] body { font-family: "Bahnschrift", "Segoe UI", "Noto Sans", sans-serif; }
+:root[data-theme="hyperion-cobalt"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) {
+  text-transform: uppercase; letter-spacing: .06em; font-weight: 600; text-shadow: 0 0 1rem rgba(56, 189, 248, .45), 0 .2rem 1.6rem rgba(0, 0, 0, .7); }
+:root[data-theme="hyperion-cobalt"] :is(.hero-meta, #clock, .s-value, #lib-count, .r-src, .quick-clock) { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+:root[data-theme="hyperion-cobalt"] .row-label { color: var(--accent); letter-spacing: .22em; }
+:root[data-theme="hyperion-cobalt"] .row-label::before { content: ""; display: inline-block; width: 1.4rem; height: .14rem; margin-right: .6rem; vertical-align: .25rem; background: var(--accent); }
+:root[data-theme="hyperion-cobalt"] .brand-mark { border-radius: 0; clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+:root[data-theme="hyperion-cobalt"] .nav-indicator { border-radius: 0; }
+:root[data-theme="hyperion-cobalt"] .card .cover { box-shadow: 0 0 0 1px rgba(56, 189, 248, .25), 0 .6rem 1.6rem rgba(0, 0, 0, .5); }
+:root[data-theme="hyperion-cobalt"] .card.focused .cover { box-shadow: 0 0 0 1px rgba(125, 214, 251, .6), 0 1rem 2.4rem rgba(0, 0, 0, .6), 0 0 2.2rem rgba(56, 189, 248, .5); }
+/* focus: four corner brackets that close in on the selection, a faint box and a glow, pulsing */
+:root[data-theme="hyperion-cobalt"] .focusable::after { inset: -.45rem; border-radius: 0; transform: scale(1.08);
+  background: linear-gradient(var(--ring), var(--ring)) 0 0 / 1.1rem .18rem, linear-gradient(var(--ring), var(--ring)) 0 0 / .18rem 1.1rem,
+    linear-gradient(var(--ring), var(--ring)) 100% 0 / 1.1rem .18rem, linear-gradient(var(--ring), var(--ring)) 100% 0 / .18rem 1.1rem,
+    linear-gradient(var(--ring), var(--ring)) 0 100% / 1.1rem .18rem, linear-gradient(var(--ring), var(--ring)) 0 100% / .18rem 1.1rem,
+    linear-gradient(var(--ring), var(--ring)) 100% 100% / 1.1rem .18rem, linear-gradient(var(--ring), var(--ring)) 100% 100% / .18rem 1.1rem;
+  background-repeat: no-repeat; box-shadow: inset 0 0 0 1px rgba(125, 214, 251, .55), 0 0 1.4rem rgba(56, 189, 248, .35); }
+:root[data-theme="hyperion-cobalt"] .focusable.focused::after { transform: none; animation: hy-lock 1.6s ease-in-out infinite; }
+@keyframes hy-lock { 50% { opacity: .65; } }
+
+/* ---------- Arcade Cabinet '86 (heavy effects): the cabinet around the screen. A lit bezel with scanlines, chasing
+   marquee bulbs, a two-layer starfield scrolling like a shooter, chrome titles with a running shine, a focus ring that
+   cycles pink and cyan, and a blinking INSERT COIN. ---------- */
+:root[data-theme="arcade-cabinet-86"] {
+  --bg: #0B0918; --bg-rgb: 11, 9, 24; --panel: rgba(28, 23, 54, .84); --panel-solid: #131026;
+  --ink: 248, 247, 255; --accent: #FF2E93; --accent2: #8A5CFF; --accent-rgb: 255, 46, 147; --glow: #251046;
+  --text: #F8F7FF; --muted: #A59EC9; --text-2: #D8D3F2; --ring: #FF4FA6; --on-accent: #0B0918; --ok: #3DFFB0;
+  --surface: #1C1736; --surface-2: #26204A; --deep: #07060F; --line: #2E2654;
+  --r-card: .5rem; --r-tile: .5rem; --r-item: .35rem; --r-panel: .6rem; --r-pill: .5rem;
+  --amb1: rgba(255, 46, 147, .26); --amb2: rgba(138, 92, 255, .3); --amb3: rgba(46, 230, 255, .14); --amb-opacity: .8;
+}
+:root[data-theme="arcade-cabinet-86"] #ambient { background: radial-gradient(120% 55% at 50% 112%, rgba(255, 46, 147, .38), transparent 62%); }
+/* starfield: far stars slow, near stars fast with a glow (tiles divide 100vh, so the loop is seamless) */
+:root[data-theme="arcade-cabinet-86"] #ambient::before, :root[data-theme="arcade-cabinet-86"] #ambient::after { content: ""; position: absolute; left: 0; right: 0; top: -100vh; height: 200vh; will-change: transform; }
+:root[data-theme="arcade-cabinet-86"] #ambient::before {
+  background-image: radial-gradient(circle, rgba(255, 255, 255, .75) .06rem, transparent .1rem), radial-gradient(circle, rgba(165, 158, 201, .8) .06rem, transparent .1rem);
+  background-size: 11vw 12.5vh, 17vw 20vh; background-position: 2vw 3vh, 9vw 11vh; animation: cab-stars 26s linear infinite; }
+:root[data-theme="arcade-cabinet-86"] #ambient::after {
+  background-image: radial-gradient(circle, #fff .1rem, transparent .16rem), radial-gradient(.12rem 1.4rem at 50% 50%, rgba(46, 230, 255, .9), transparent),
+    radial-gradient(circle, rgba(255, 46, 147, .95) .09rem, transparent .15rem);
+  background-size: 29vw 25vh, 41vw 50vh, 23vw 33.334vh; background-position: 13vw 6vh, 30vw 20vh, 5vw 15vh;
+  filter: drop-shadow(0 0 .35rem rgba(255, 255, 255, .7)); animation: cab-stars 9s linear infinite; }
+@keyframes cab-stars { to { transform: translateY(100vh); } }
+/* the bezel: dark frame, pink T-molding, inner shadow and scanlines, glowing gently */
+:root[data-theme="arcade-cabinet-86"] #backdrop::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .22) 0 1px, transparent 1px 3px);
+  box-shadow: inset 0 0 0 .55rem #17122E, inset 0 0 0 .72rem rgba(255, 46, 147, .85), inset 0 0 2.4rem .8rem rgba(255, 46, 147, .35), inset 0 0 9rem rgba(0, 0, 0, .85);
+  animation: cab-bezel 3.2s ease-in-out infinite alternate; }
+@keyframes cab-bezel { from { opacity: .8; } to { opacity: 1; } }
+/* marquee bulbs along the top, chasing */
+:root[data-theme="arcade-cabinet-86"] #topbar::before { content: ""; position: absolute; left: 1.2rem; right: 1.2rem; top: .45rem; height: .5rem; pointer-events: none;
+  background: radial-gradient(circle, #FFE14D 0 .14rem, rgba(255, 225, 77, .35) .18rem, transparent .28rem) 0 50% / 1.6rem .5rem repeat-x,
+    radial-gradient(circle, #FF2E93 0 .14rem, rgba(255, 46, 147, .35) .18rem, transparent .28rem) .8rem 50% / 1.6rem .5rem repeat-x;
+  animation: cab-chase .9s steps(1) infinite; }
+@keyframes cab-chase { 50% { background-position: .8rem 50%, 0 50%; } }
+:root[data-theme="arcade-cabinet-86"] #hints::before { content: "INSERT COIN"; margin-right: auto; font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-size: .9rem;
+  letter-spacing: .22em; color: #FFE14D; text-shadow: 0 0 .6rem rgba(255, 225, 77, .7); animation: cab-blink 1.2s steps(1) infinite; }
+@keyframes cab-blink { 50% { opacity: 0; } }
+/* chrome titles: gradient-filled capitals with a cyan offset and a shine that runs across every few seconds */
+:root[data-theme="arcade-cabinet-86"] :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2) {
+  font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: .01em;
+  background: linear-gradient(100deg, transparent 40%, rgba(255, 255, 255, .95) 50%, transparent 60%) -100% 0 / 50% 100% no-repeat,
+    linear-gradient(180deg, #FFFFFF 0%, #FFE6F4 42%, #FF2E93 54%, #FFB0D8 72%, #B89CFF 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none;
+  filter: drop-shadow(.16rem .16rem 0 #2EE6FF) drop-shadow(0 .3rem .8rem rgba(0, 0, 0, .75)); animation: cab-shine 5s ease-in-out infinite; }
+@keyframes cab-shine { 0%, 55% { background-position: -100% 0, 0 0; } 100% { background-position: 250% 0, 0 0; } }
+:root[data-theme="arcade-cabinet-86"] :is(.menu-title, .brand) { font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-style: italic; text-transform: uppercase; letter-spacing: .03em; }
+:root[data-theme="arcade-cabinet-86"] .row-label { color: #2EE6FF; letter-spacing: .2em; text-shadow: 0 0 .6rem rgba(46, 230, 255, .6); }
+:root[data-theme="arcade-cabinet-86"] .row-label::before { content: "\25BA  "; color: var(--accent); }
+:root[data-theme="arcade-cabinet-86"] .brand-mark { border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFB0D8, #FF2E93 45%, #8A0A4A 78%); box-shadow: 0 0 1rem rgba(255, 46, 147, .8); }
+:root[data-theme="arcade-cabinet-86"] .nav-indicator { box-shadow: 0 0 .9rem rgba(255, 46, 147, .9); }
+:root[data-theme="arcade-cabinet-86"] .card .cover { box-shadow: 0 0 0 .15rem #2E2654, 0 .8rem 1.8rem rgba(0, 0, 0, .6); }
+:root[data-theme="arcade-cabinet-86"] .card.focused .cover { box-shadow: 0 0 0 .15rem var(--accent), 0 0 2.4rem rgba(255, 46, 147, .55), 0 1rem 2.4rem rgba(0, 0, 0, .6); }
+:root[data-theme="arcade-cabinet-86"] .tile { box-shadow: 0 0 0 .12rem color-mix(in srgb, var(--c) 70%, #fff), 0 0 1rem color-mix(in srgb, var(--c) 55%, transparent); }
+:root[data-theme="arcade-cabinet-86"] .focusable::after { box-shadow: 0 0 0 .22rem var(--ring), 0 0 1.6rem .3rem rgba(255, 46, 147, .6); }
+:root[data-theme="arcade-cabinet-86"] .focusable.focused::after { animation: cab-ring 1.4s ease-in-out infinite alternate; }
+@keyframes cab-ring { to { box-shadow: 0 0 0 .22rem #2EE6FF, 0 0 2rem .4rem rgba(46, 230, 255, .6); } }
+
+/* ---------- Performance mode (On and Extreme) and Animated backgrounds off, for the two heavy styles ----------
+   On/Extreme: the extra layers go (scan beam, glint, starfield glow, radar glow) and nothing loops; what's left is a
+   static picture of the same style with a plain, solid focus ring. Animated backgrounds off: the background stops. */
+:root:is([data-theme="hyperion-cobalt"], [data-theme="arcade-cabinet-86"]) body:is(.perf, .still) #backdrop::after,
+:root:is([data-theme="hyperion-cobalt"], [data-theme="arcade-cabinet-86"]) body:is(.perf, .still) #topbar::before { animation: none; }
+:root[data-theme="hyperion-cobalt"] body:is(.perf, .still) #backdrop::after { display: none; }
+:root[data-theme="hyperion-cobalt"] body:is(.perf, .still) #topbar::before { display: none; }
+:root[data-theme="hyperion-cobalt"] body.perf #ambient::before, :root[data-theme="hyperion-cobalt"] body.perf #ambient::after { filter: none; will-change: auto; }
+:root[data-theme="hyperion-cobalt"] body.perf #topbar { background: rgba(11, 16, 27, .85); }
+:root[data-theme="hyperion-cobalt"] body.perf .setting { background: rgba(23, 34, 56, .85); }
+:root[data-theme="hyperion-cobalt"] body.perf .setting.focused { background: #1E3354; }
+:root[data-theme="hyperion-cobalt"] body.perf .focusable::after { box-shadow: inset 0 0 0 1px rgba(125, 214, 251, .7); }
+:root[data-theme="hyperion-cobalt"] body.perf :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2, .menu-title, .brand) { text-shadow: 0 .2rem 1.2rem rgba(0, 0, 0, .7); }
+:root[data-theme="arcade-cabinet-86"] body.perf #ambient::after { filter: none; }
+:root[data-theme="arcade-cabinet-86"] body.perf #ambient::before, :root[data-theme="arcade-cabinet-86"] body.perf #ambient::after { will-change: auto; }
+:root[data-theme="arcade-cabinet-86"] body.perf #hints::before,
+:root[data-theme="arcade-cabinet-86"] body.perf :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2) { animation: none; }
+:root[data-theme="arcade-cabinet-86"] body.perf :is(.hero-info h1, .lib-head h2, #view-settings h2, #view-power h2, .details-body h1, .setup-panel h2) {
+  filter: drop-shadow(.16rem .16rem 0 #2EE6FF) drop-shadow(.3rem .3rem 0 #0B0918); }
+:root[data-theme="arcade-cabinet-86"] body.perf #backdrop::after { box-shadow: inset 0 0 0 .55rem #17122E, inset 0 0 0 .72rem rgba(255, 46, 147, .85), inset 0 0 9rem rgba(0, 0, 0, .85); }
+:root[data-theme="arcade-cabinet-86"] body.perf .focusable::after { box-shadow: 0 0 0 .22rem var(--ring); }
+:root[data-theme="arcade-cabinet-86"] body.perf .tile { box-shadow: 0 0 0 .12rem color-mix(in srgb, var(--c) 70%, #fff); }
+:root[data-theme="arcade-cabinet-86"] body.extreme #backdrop::after { background: none; box-shadow: inset 0 0 0 .55rem #17122E, inset 0 0 0 .72rem var(--accent); }

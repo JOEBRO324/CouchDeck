@@ -1198,14 +1198,14 @@
 
   // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
   // choices, for warnings that need to say more than one line.
-  function openMenu(title, items, { body, back, scroll } = {}) {
+  function openMenu(title, items, { body, back, scroll, start, wide } = {}) {
     step(`Pop-up: ${title}`);
     delete $('#menu').dataset.wake; // a new menu in its place ends a "Waking your PC" wait (see wakeFlow)
     $('#menu-title').textContent = title;
     const text = $('#menu-body');
     text.textContent = '';
     text.hidden = !body;
-    $('#menu .menu-panel').classList.toggle('wide', !!body);
+    $('#menu .menu-panel').classList.toggle('wide', !!body || !!wide);
     if (body) {
       const para = (t, cls) => { if (!t) return; const el = document.createElement('p'); if (cls) el.className = cls; el.textContent = t; text.appendChild(el); };
       para(body.intro);
@@ -1226,10 +1226,11 @@
       b.textContent = it.label;
       b.__run = it.run;
       b.__keep = !!it.keep; // the item replaces the menu itself (or must stay up)
+      if (scroll) b.__onFocus = () => b.scrollIntoView({ block: 'nearest' }); // keep the focused row in view
       b.addEventListener('click', () => { if (!it.keep) closeOverlay({ silent: true }); it.run(); });
       box.appendChild(b);
     });
-    openOverlay('menu', box.firstElementChild);
+    openOverlay('menu', box.children[start] || box.firstElementChild);
     menuBack = back || null; // after openOverlay, which forgets the one from a menu it replaces
     if (menuBack) updateHints();
   }
@@ -1658,21 +1659,8 @@
     $('#nav-discord').hidden = !discordSectionOn();
     requestAnimationFrame(moveNavIndicator);
   }
-  const THEMES = [
-    { id: 'midnight', name: 'Midnight', desc: 'Blue and violet glow on dark (default)' },
-    { id: 'glass', name: 'Glass', desc: 'Frosted panels floating over bright colour' },
-    { id: 'mono', name: 'Monochrome', desc: 'Black, white and greys, sharp and minimal' },
-    { id: 'paper', name: 'Paper', desc: 'Warm paper and ink, flat and calm' },
-    { id: 'daylight', name: 'Daylight', desc: 'Light and airy, for bright rooms' },
-    { id: 'sunset', name: 'Sunset', desc: 'Coral and pink with a glowing horizon' },
-    { id: 'forest', name: 'Forest', desc: 'Moss and lime, leaf-shaped corners' },
-    { id: 'ocean', name: 'Ocean', desc: 'Teal and blue with rolling waves' },
-    { id: 'synthwave', name: 'Synthwave', desc: 'Neon grid and a striped sun' },
-    { id: 'arcade', name: 'Neon Arcade', desc: 'Everything glows, pulsing highlights' },
-    { id: 'crimson', name: 'Crimson', desc: 'Red and amber, cut corners, embers' },
-    { id: 'crt', name: 'Retro CRT', desc: 'Amber screen with scanlines and flicker' },
-    { id: 'terminal', name: 'Terminal', desc: 'Green phosphor, monospace' },
-  ];
+  // Settings > Style list (stylelist.js). Heavy ones say so in the picker, for people on weaker PCs.
+  const THEMES = window.CouchDeckStyles.STYLES.map((t) => (t.heavy ? { ...t, desc: `Heavy effects: ${t.desc[0].toLowerCase()}${t.desc.slice(1)}` } : t));
   async function storesMenu() {
     const counts = await deck.sources();
     const hidden = new Set(state.settings.hiddenSources || []);
@@ -1691,10 +1679,11 @@
   }
   function chooseTheme() {
     const cur = state.settings.theme || 'midnight';
+    // 20 styles are taller than the pop-up, so the list scrolls and opens on the current one.
     openMenu('Style', THEMES.map((t) => ({
       label: `${t.id === cur ? '✓  ' : '      '}${t.name}  ·  ${t.desc}`,
       run: () => saveSetting({ theme: t.id }),
-    })));
+    })), { scroll: true, wide: true, start: Math.max(0, THEMES.findIndex((t) => t.id === cur)) });
   }
   // Add any program: pick it with the Windows file box (mouse), then name it and add launch options with the keyboard.
   async function addGameFlow() {
@@ -1772,7 +1761,8 @@
     const s = state.settings;
     const box = $('#setup-items');
     box.innerHTML = '';
-    box.classList.toggle('grid2', setup.step === 1); // 13 styles fit as two columns
+    box.classList.toggle('grid3', setup.step === 1); // 20 styles fit as three columns in a wider panel
+    $('#setup .setup-panel').classList.toggle('wide', setup.step === 1);
     const dots = $('#setup-dots');
     dots.innerHTML = '';
     for (let i = 0; i < 5; i++) { const d = document.createElement('i'); if (i <= setup.step) d.className = 'on'; dots.appendChild(d); }
