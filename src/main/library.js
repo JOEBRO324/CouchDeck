@@ -520,8 +520,12 @@ function splitArgs(str) {
 function addManual(userData, { name, path: target, args }) {
   const p = manualGamesPath(userData);
   loadManual(userData); // creates the file if needed
-  let j = {};
-  try { j = JSON.parse(readSafe(p)) || {}; } catch { j = {}; }
+  // A hand edit with a typo must not cost the person every game they added: refuse rather than overwrite the file.
+  let j = null;
+  try { j = JSON.parse(readSafe(p)); } catch { j = null; }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || ('games' in j && !Array.isArray(j.games))) {
+    throw new Error('Your custom games list (games.json) has a mistake in it, so nothing was added. Fix it with Edit custom games list in Settings.');
+  }
   j.games = Array.isArray(j.games) ? j.games : [];
   const clean = String(name || '').trim().slice(0, 80) || path.basename(target, path.extname(target));
   if (j.games.some((g) => g && g.name === clean)) throw new Error(`There is already a game called ${clean}`);
@@ -531,10 +535,11 @@ function addManual(userData, { name, path: target, args }) {
 }
 function removeManual(userData, id) {
   const p = manualGamesPath(userData);
-  let j = {};
-  try { j = JSON.parse(readSafe(p)) || {}; } catch { return false; }
-  const before = (j.games || []).length;
-  j.games = (j.games || []).filter((g) => !g || `manual:${g.name}` !== id);
+  let j = null;
+  try { j = JSON.parse(readSafe(p)); } catch { return false; }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.games)) return false;
+  const before = j.games.length;
+  j.games = j.games.filter((g) => !g || `manual:${g.name}` !== id);
   if (j.games.length === before) return false;
   fs.writeFileSync(p, JSON.stringify(j, null, 2));
   return true;

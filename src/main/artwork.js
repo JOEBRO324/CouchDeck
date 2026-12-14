@@ -42,7 +42,8 @@ const pending = new Set();
 function loadCache(userData) {
   if (cache) return;
   cacheFile = path.join(userData, 'art-cache.json');
-  try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { cache = {}; }
+  try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { cache = null; }
+  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) cache = {};
 }
 function saveCache() { try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch { /* not important */ } }
 
@@ -78,9 +79,12 @@ async function resolve(g) {
   const key = g.artKey || '';
   if (STEAM[key]) return steamArt(STEAM[key]);
   if (g.source === 'Custom') return null; // your own programs and emulators: just their icon (a name like "Dolphin" would find the animal)
-  try { const s = await steamSearch(g.name); if (s) return s; } catch { /* offline or blocked: try Wikipedia */ }
+  let failed = 0;
+  try { const s = await steamSearch(g.name); if (s) return s; } catch { failed += 1; /* offline or blocked: try Wikipedia */ }
   const title = WIKI[key] || g.name.replace(/[®™]/g, '').trim().replace(/\s+/g, '_');
-  try { return await wikiImage(title); } catch { return null; }
+  try { const w = await wikiImage(title); if (w) return w; } catch { failed += 1; }
+  // Both lookups failed to connect (no internet yet, e.g. at Windows startup): not a real miss, so don't remember it.
+  return failed === 2 ? { offline: true } : null;
 }
 
 // Fills in art we already know right away; looks up the rest in the background and reports each find via onFound.
@@ -94,12 +98,16 @@ function apply(games, userData, onFound) {
     if (!stale || pending.has(g.id)) continue;
     pending.add(g.id);
     (async () => {
-      const found = (await resolve(g)) || {};
-      const icon = found.cover ? null : await iconOf(g.iconPath);
-      cache[g.id] = { cover: found.cover || null, hero: found.hero || null, icon, at: Date.now(), v: CACHE_VERSION };
-      saveCache();
-      pending.delete(g.id);
-      if (found.cover || icon) onFound({ id: g.id, cover: found.cover || null, hero: found.hero || null, icon });
+      try {
+        const found = (await resolve(g)) || {};
+        const icon = found.cover ? null : await iconOf(g.iconPath);
+        // Offline: show the icon for now but look again next time, instead of caching a miss for a week.
+        if (!found.offline) {
+          cache[g.id] = { cover: found.cover || null, hero: found.hero || null, icon, at: Date.now(), v: CACHE_VERSION };
+          saveCache();
+        }
+        if (found.cover || icon) onFound({ id: g.id, cover: found.cover || null, hero: found.hero || null, icon });
+      } catch (e) { console.error('artwork', e); } finally { pending.delete(g.id); }
     })();
   }
 }

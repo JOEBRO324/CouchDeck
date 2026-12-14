@@ -410,7 +410,9 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
-  win.on('resize', () => win.webContents.send('window:resized'));
+  win.on('resize', () => { noteLauncherDisplay(); win.webContents.send('window:resized'); });
+  win.on('move', noteLauncherDisplay);
+  win.on('show', noteLauncherDisplay);
   win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
   win.on('focus', () => {
     exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
@@ -785,10 +787,21 @@ function startHelper() {
 // The quick menu is its own small see-through window that floats over the game (or CouchDeck), so opening it
 // no longer pulls the whole launcher to the front.
 let quickWin = null;
-function createQuickWin() {
+// The quick menu opens on the screen CouchDeck itself is on (a TV that isn't the main display, say), not always on
+// the main display. While CouchDeck is minimized for a game, the last screen it was seen on is used.
+let launcherDisplayId = null;
+function noteLauncherDisplay() {
+  if (!win || win.isDestroyed() || win.isMinimized()) return;
+  try { launcherDisplayId = require('electron').screen.getDisplayMatching(win.getBounds()).id; } catch { /* keep the last one */ }
+}
+function quickArea() {
   const { screen } = require('electron');
+  const d = (launcherDisplayId != null && screen.getAllDisplays().find((x) => x.id === launcherDisplayId)) || screen.getPrimaryDisplay();
+  return d.bounds;
+}
+function createQuickWin() {
   // Covers the whole screen, like Steam's overlay: the game stays visible, dimmed, behind the menu.
-  const area = screen.getPrimaryDisplay().bounds;
+  const area = quickArea();
   quickWin = new BrowserWindow({
     x: area.x, y: area.y, width: area.width, height: area.height,
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
@@ -835,7 +848,7 @@ async function openQuickMenu() {
   if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
   quickOpenedAt = Date.now();
   quickPrevWindow = null;
-  { const { screen } = require('electron'); const b = screen.getPrimaryDisplay().bounds; quickWin.setBounds(b); }
+  quickWin.setBounds(quickArea()); // screens or resolution may have changed since it was made
   quickWin.setAlwaysOnTop(true, 'screen-saver');
   quickWin.show(); quickWin.moveTop(); quickWin.focus(); quickWin.webContents.focus();
   // Windows refuses focus to a background app, so the helper hands it over (and remembers the game's window

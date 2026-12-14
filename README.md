@@ -178,6 +178,16 @@ Extreme performance mode, and lighter everywhere:
 - Fixed: holding a direction while coming back to CouchDeck, a web page or the quick menu could make the
   selection race ahead straight away. Held directions now wait before repeating, and the quick menu no longer
   keeps repeating in the background after it closes.
+- Fixed: adding a game from Settings when games.json had a typo in it (from editing it by hand) quietly replaced
+  the file and erased every custom game you'd added. Now nothing is changed and CouchDeck says the file needs fixing.
+- Fixed: if there was no internet when CouchDeck started (for example right after Windows signs in) on a PC that
+  had never downloaded the ad block lists, ads weren't blocked until the next restart. It now tries again every
+  few minutes, and also refreshes old lists while CouchDeck stays open for days.
+- Fixed: game art looked up while offline was remembered as "no art found" for a week, so those games showed only
+  their icon. Art is now looked up again once you're back online, and an empty art cache file no longer stops the
+  Library from loading.
+- Fixed: the quick menu always opened on the main display, even when CouchDeck was on a TV that isn't the main
+  display. It now opens on the screen CouchDeck is on.
 
 ## What's new in 0.4.4
 

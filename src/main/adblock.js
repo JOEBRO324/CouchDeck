@@ -28,8 +28,29 @@ function load(userData) {
   try {
     const p = cachePath(userData);
     const st = fs.statSync(p);
-    return { engine: ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(p))), fresh: Date.now() - st.mtimeMs < MAX_AGE };
+    const age = Math.max(0, Date.now() - st.mtimeMs);
+    return { engine: ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(p))), fresh: age < MAX_AGE, age };
   } catch { return null; } // no cache yet, or it's from an older engine version
+}
+
+// Lists are fetched again when they get old, even if Couch Deck stays open for days, and a failed download (no
+// internet yet at Windows startup, say) is tried again instead of leaving the browser unprotected all session.
+const RETRY_UNPROTECTED = 2 * 60 * 1000; // no lists at all: try again soon
+const RETRY_STALE = 60 * 60 * 1000; // old lists still working: no hurry
+let timer = null;
+function scheduleRefresh(userData, ms) {
+  clearTimeout(timer);
+  timer = setTimeout(() => refresh(userData), ms);
+  if (timer.unref) timer.unref();
+}
+async function refresh(userData) {
+  try {
+    swap(await build(userData));
+    scheduleRefresh(userData, MAX_AGE);
+  } catch (e) {
+    console.error('Ad blocker lists could not be downloaded:', e.message);
+    scheduleRefresh(userData, blocker ? RETRY_STALE : RETRY_UNPROTECTED);
+  }
 }
 
 function apply() {
@@ -48,11 +69,14 @@ function swap(next) {
 async function start(ses, userData, { enabled, testFilters }) {
   session = ses;
   wanted = !!enabled;
-  const cached = testFilters ? null : load(userData);
-  if (cached) swap(cached.engine);
-  if (!cached || !cached.fresh) {
-    try { swap(await build(userData, testFilters)); } catch (e) { console.error('Ad blocker lists could not be downloaded:', e.message); }
+  if (testFilters) {
+    try { swap(await build(userData, testFilters)); } catch (e) { console.error('Ad blocker test filters:', e.message); }
+    return;
   }
+  const cached = load(userData);
+  if (cached) swap(cached.engine);
+  if (cached && cached.fresh) scheduleRefresh(userData, MAX_AGE - cached.age);
+  else await refresh(userData);
 }
 
 function setEnabled(on) { wanted = !!on; apply(); }
