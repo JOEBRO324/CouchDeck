@@ -5,6 +5,7 @@ const on = (ch, fn) => ipcRenderer.on(ch, (_e, p) => fn(p));
 
 contextBridge.exposeInMainWorld('deck', {
   init: () => ipcRenderer.invoke('app:init'),
+  startupClear: () => ipcRenderer.send('app:startupClear'), // the intro has the screen: the heavy startup work can begin
   scan: (opts) => ipcRenderer.invoke('lib:scan', opts || {}),
   streamStatus: () => ipcRenderer.invoke('stream:status'),
   steamPage: (id) => ipcRenderer.invoke('lib:steamPage', id),
@@ -24,6 +25,10 @@ contextBridge.exposeInMainWorld('deck', {
     onProgress: (fn) => on('update:progress', fn),
   },
   launch: (id) => ipcRenderer.invoke('lib:launch', id),
+  steam: {
+    box: (kind, id) => ipcRenderer.invoke('steam:box', kind, id), // 'install' | 'uninstall'
+    onChange: (fn) => on('steam:change', fn),
+  },
   openGamesConfig: () => ipcRenderer.invoke('lib:openConfig'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   power: (action) => ipcRenderer.invoke('sys:power', action),
@@ -63,6 +68,7 @@ contextBridge.exposeInMainWorld('deck', {
     close: () => ipcRenderer.send('quick:close'),
     goto: (view) => ipcRenderer.send('quick:goto', view),
     report: () => ipcRenderer.send('quick:report'),
+    launcherClosed: () => ipcRenderer.send('quick:launcher-closed'),
     onHide: (fn) => on('quick:hide', fn),
     onPad: (fn) => on('quick:pad', fn),
     onGoto: (fn) => on('quick:goto', fn),
@@ -78,6 +84,8 @@ contextBridge.exposeInMainWorld('deck', {
     where: () => ipcRenderer.invoke('bug:where'),
     open: () => ipcRenderer.invoke('bug:open'),
     pickFolder: () => ipcRenderer.invoke('bug:pickFolder'),
+    pasteShot: () => ipcRenderer.invoke('bug:pasteShot'),
+    onShotDone: (fn) => on('bug:shotDone', fn),
     onAsk: (fn) => on('bug:ask', fn),
   },
   onArt: (fn) => on('lib:art', fn),

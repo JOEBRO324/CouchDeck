@@ -1,10 +1,11 @@
 {
   "name": "couchdeck",
-  "version": "0.4.6",
+  "version": "0.4.8",
   "description": "Fullscreen, controller-first game launcher with a built-in web browser",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/*.test.js",
     "windowed": "electron . --windowed",
     "dist": "electron-builder --win"
   },

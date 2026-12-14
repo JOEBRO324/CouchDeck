@@ -49,6 +49,53 @@ function steamRoots() {
   return [...new Set(candidates)].filter((p) => fs.existsSync(path.join(p, 'steamapps')));
 }
 
+// Is Steam running and signed in right now? Steam keeps its process id and the signed-in account under
+// HKCU\Software\Valve\Steam\ActiveProcess while it runs (both 0 once it has quit). The pid can be left behind
+// after a crash, so it also has to be a live process. Resolves to { running, signedIn }, or null when it can't
+// tell (not Windows, or reg failed): callers then behave as if Steam were up.
+function parseSteamActive(out) {
+  const num = (name) => { const m = new RegExp(`\\b${name}\\s+REG_DWORD\\s+0x([0-9a-f]+)`, 'i').exec(String(out || '')); return m ? parseInt(m[1], 16) : 0; };
+  return { pid: num('pid'), user: num('ActiveUser') };
+}
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+function steamActive() {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    require('child_process').execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess'], { encoding: 'utf8', windowsHide: true, timeout: 4000 }, (err, out) => {
+      if (err && !out) return resolve(err.code === 1 ? { running: false, signedIn: false } : null); // 1: key not there yet
+      const a = parseSteamActive(out);
+      const running = pidAlive(a.pid);
+      resolve({ running, signedIn: running && a.user > 0 });
+    });
+  });
+}
+
+// Steam's own app state bits, as it writes them in each appmanifest's StateFlags (Steamworks EAppState).
+const STEAM_STATE = { UPDATE_REQUIRED: 2, FULLY_INSTALLED: 4, UPDATE_PAUSED: 512, UPDATE_STARTED: 1024, UNINSTALLING: 2048 };
+// A Steam game that is still downloading for the first time, paused, or being removed, from its appmanifest.
+// null = a normal installed game (also for odd or missing StateFlags, so those behave exactly as before).
+// Steam only rewrites the download counters now and then, so pct is the best it has said so far, or null.
+function steamInstallState(st) {
+  const flags = Number(st && st.StateFlags);
+  if (!Number.isFinite(flags) || flags <= 0) return null;
+  if (flags & STEAM_STATE.UNINSTALLING) return { kind: 'uninstalling', pct: null };
+  if (flags & STEAM_STATE.FULLY_INSTALLED) return null; // installed (an update may be due, Steam handles that on Play)
+  if (!(flags & (STEAM_STATE.UPDATE_REQUIRED | STEAM_STATE.UPDATE_STARTED))) return null;
+  // An installed game getting an update can lose the "fully installed" bit while Steam downloads it. Its buildid is
+  // the build already on the PC (a first install has 0 until it's done), so it stays a normal installed game: no
+  // "Installing" card, and no "Stop installing…", which would have removed the whole game.
+  if (Number(st.buildid) > 0) return null;
+  const frac = (a, b) => (Number(b) > 0 && Number(a) > 0 ? Math.min(1, Number(a) / Number(b)) : 0);
+  const f = Math.max(frac(st.BytesDownloaded, st.BytesToDownload), frac(st.BytesStaged, st.BytesToStage));
+  return {
+    kind: flags & STEAM_STATE.UPDATE_PAUSED ? 'paused' : 'installing',
+    pct: f > 0 ? Math.min(99, Math.floor(f * 100)) : null, // 100 only once Steam says it's installed
+  };
+}
+
 // Tools/runtimes that show up as "apps" but aren't games.
 const STEAM_SKIP = /^(Steamworks Common Redistributables|Steam Linux Runtime|Proton|SteamVR|Steam Controller Configs)/i;
 
@@ -89,6 +136,7 @@ function scanSteam() {
         const st = parseVdf(readSafe(path.join(dir, f)) || '').AppState;
         if (!st || !st.appid || !st.name || STEAM_SKIP.test(st.name)) continue;
         const id = st.appid;
+        const install = steamInstallState(st);
         const cache = path.join(root, 'appcache', 'librarycache', id);
         games.push({
           id: `steam:${id}`,
@@ -104,6 +152,7 @@ function scanSteam() {
             `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
           logo: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/logo.png`,
           launch: { type: 'url', url: `steam://rungameid/${id}` },
+          ...(install ? { install } : {}),
         });
       }
     }
@@ -484,7 +533,7 @@ function scanXbox() {
   if (process.platform !== 'win32') return Promise.resolve([]);
   const { execFile } = require('child_process');
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
+    const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
       { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
         if (err && !out) { log(`Xbox: couldn't list Store apps (${err.message.split('\n')[0]})`); return resolve([]); }
         let list = [];
@@ -504,6 +553,9 @@ function scanXbox() {
         log(`Xbox: ${games.length} game(s) found`);
         resolve(games);
       });
+    // Listing Store apps is slow, CPU-heavy work that nobody watches: on a small PC it gives way to the screen
+    // (the end of the startup intro, the launcher itself).
+    if (child && child.pid) try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already gone */ } // never without a pid: that would lower CouchDeck itself
   });
 }
 
@@ -652,4 +704,4 @@ async function launch(game) {
   });
 }
 
-module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots };
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive };

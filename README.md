@@ -53,7 +53,8 @@ To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns 
 | | LB / RB | Switch section (Home, Library, Browser, Settings) |
 | | Y | Search games or the web |
 | | Guide / Home key | Jump to Home |
-| Game | A | Details (Play, guides, store page) |
+| | Hold Guide (1 s) | Power options, with Sleep picked |
+| Game | A | Details (Play, guides, store page, Install / Uninstall for Steam games) |
 | | X | Play right away |
 | Library | View/Select | Sort A–Z, by recently played or by most played |
 | | LT / RT | Jump to the previous / next letter (A–Z), or a few rows at a time |
@@ -125,10 +126,12 @@ src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
-src/main/bugreport.js     Report a bug: the short in-memory log, finding Google Drive, writing reports
+src/main/bugreport.js     Report a bug: the short in-memory log, the GitHub issue page, finding Google Drive, writing reports
 src/main/preload.js       safe bridge between the UI and the main process
+src/main/steaminstall.js  installing and uninstalling Steam games through Steam's own box
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
+test/                     checks that run without Windows or Electron: `npm test` (Node 20 or newer)
 ```
 
 ## Controller modes in the browser
@@ -143,25 +146,110 @@ Browser menu > "Controller on this tab":
 
 Press the Xbox button (also works in a game) and choose **Report a bug**. CouchDeck puts the quick menu away,
 takes a screenshot of what was behind it, then asks what went wrong: pick one of the short answers, type a note
-with the on-screen keyboard, or save without a note. B cancels. If a game was in front, it goes back to the game
-afterwards.
+with the on-screen keyboard, or go on without a note. B cancels.
 
-Each report is a folder named after the date and time, with `screenshot.jpg` and `report.md` (the note, the
+Then CouchDeck opens a **new issue on this GitHub page** in its own browser, already filled in: the note, the
 screen you were on, performance mode, version, PC details, open web tabs as site names only, your last steps in
-CouchDeck, CouchDeck's recent log, and the last lines of the controller helper and game scan logs).
+CouchDeck, CouchDeck's recent log, and the last lines of the controller helper and game scan logs. Once the page is
+up, CouchDeck pastes the screenshot into it too (GitHub uploads it like any pasted picture). Look it over and press
+**Submit new issue** with the controller. Nothing is sent before that: CouchDeck holds no GitHub key.
+- The first time, GitHub may ask you to sign in, in CouchDeck's browser. It sends you back to the filled-in issue
+  afterwards, and the screenshot goes in then.
+- If the screenshot doesn't go in, press Start (the browser menu) and choose **Add the bug report screenshot**.
+  It uses the clipboard for a moment and puts back what was there.
+- A web address has a length limit, so the issue holds the newest log lines that fit. The full report is kept on
+  this PC too, in `%APPDATA%\couchdeck\bug-reports` (a folder per report with `screenshot.jpg` and `report.md`).
+  Settings > Bug reports opens that folder.
+- GitHub issues here are public, so the report leaves things out (see below), and your Windows user name is
+  replaced with `<you>` in file paths.
 
-Where reports go:
+Saving to a folder instead: Settings > Bug reports > **Save reports to a folder instead**, or **Save it in the bug
+reports folder instead** in the Report a bug question for just one report. Then reports go to:
 - **Google Drive**: with [Google Drive for desktop](https://www.google.com/drive/download/) installed and signed in,
-  reports go to a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by
-  default, or in your user folder) and upload by themselves.
-- **This PC**: without it, they're saved in `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message
-  saying so, when Google Drive is signed out, stuck, or its drive is full. Offline is fine: Google Drive keeps the
-  report and uploads it when the internet is back.
-- Settings > Bug reports can open the folder, or choose another one (needs a mouse).
+  a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by default, or in your
+  user folder), which uploads by itself.
+- **This PC**: without it, `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message saying so, when
+  Google Drive is signed out, stuck, or its drive is full.
+- Settings > Bug reports can open the folder, or choose another one (needs a mouse). If a game was in front, it
+  goes back to the game afterwards.
 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.8
+
+Three console features, the startup intro shows in full on slower PCs, and bug reports go to GitHub. Everything
+else works and looks as before.
+
+- **Install and uninstall Steam games.** A Steam game you own but haven't installed (the ones with a Stream badge)
+  now has **Install** on its page, and an installed Steam game has **Uninstall…** (Cancel is picked first). Steam
+  shows its own small Install or Uninstall box over CouchDeck, and while it's up the controller works there:
+  left stick or D-pad moves the pointer, A clicks, Menu presses the box's main button, B cancels. CouchDeck comes
+  back when the box closes. While Steam downloads a game, its card says Installing (with a percentage when Steam
+  writes one, which it does only now and then), its page shows that instead of Play, and **Stop installing…** is
+  there. When it's done you get "ready to play" and the page turns into Play. Downloads started in Steam itself
+  show up the same way.
+  - If Steam was closed, CouchDeck says Steam is starting and waits for it to start and sign in (up to two and a
+    half minutes) before it starts waiting for the box, so a slow start no longer ends in "Steam didn't show its
+    box". If Steam doesn't finish starting, it says so.
+  - Steam's pop-ups (a friend coming online, store and news windows) are no longer taken for the Install box:
+    CouchDeck goes by the window's title (Install, Uninstall, the game's name or Steam's sign-in) and skips pop-up
+    windows. The helper log names each window it took.
+- **Turn on and play** (Settings, off unless you turn it on). CouchDeck starts as soon as Windows signs you in
+  (it turns on "Start CouchDeck when the PC turns on" with it), keeps the screen for the first minute and a half if
+  a startup app like Steam or an update pop-up covers it, and comes back in front when the PC wakes from sleep.
+  Anything you start yourself (a game, Steam's box, Minimize, Exit to desktop) ends that at once. The way back to
+  the desktop is **Power options > Exit to desktop**.
+- **Sleep from the controller.** Hold the Xbox button for a second: Power options open with Sleep picked, from a
+  game, the quick menu or CouchDeck. A short press still opens the quick menu.
+- **The whole startup intro shows on slower PCs.** It used to stay invisible until the game list finished loading,
+  so on a PC like an EliteDesk it appeared halfway through. Now it plays from the start with the PC to itself: the
+  game scan, the Xbox button helper, the ad blocker and the update check wait until the CouchDeck title is up. If
+  loading isn't done by then, the title stays on screen until Home is ready and fades straight into it. Any button
+  still skips it, and Settings > Startup animation still turns it off.
+- **Report a bug opens a GitHub issue.** Instead of saving to Google Drive, Report a bug now opens a new issue on
+  CouchDeck's GitHub page in the browser here, filled in with the note, the log and the screenshot, for you to
+  check and send with Submit new issue. A full copy is still kept on this PC, and Settings > Bug reports can switch
+  back to saving in a folder. See "Reporting a bug".
+- **Also in this release: the 0.4.7 fixes** (0.4.7 wasn't released on its own). Turning Extreme off no longer
+  brings back old game art, the Xbox button closes the quick menu again, Sound output goes back to the quick menu,
+  and a mouse click on a quick menu row works once. See "What's new in 0.4.7".
+
+### Windows settings for Turn on and play (optional, done by hand)
+
+CouchDeck can't change these for you. Each one is a normal Windows setting you can undo the same way.
+
+1. **No password at start:** Settings > Accounts > Sign-in options: turn off "For improved security, only allow
+   Windows Hello sign-in". Then press Windows + R, type `netplwiz`, untick "Users must enter a user name and
+   password to use this computer", press OK and type your password once. (Only on a PC that stays at home.)
+2. **No password after sleep:** Settings > Accounts > Sign-in options > "If you've been away, when should Windows
+   require you to sign in again?": Never.
+3. **Faster start (optional):** Windows waits a few seconds before starting apps after sign-in. To skip the wait,
+   in `regedit` go to `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer`, add a key named
+   `Serialize`, and in it a DWORD value `StartupDelayInMSec` set to 0.
+
+### Waking the PC with the controller
+
+This depends on the PC, not on CouchDeck:
+- A controller can't turn on a PC that is shut down, only wake one that is asleep. So use Sleep, not Shut down.
+- A **wired** USB controller can usually wake the PC: in Device Manager, open the controller (under "Xbox
+  Peripherals" or "Human Interface Devices") and its USB Root Hub, and on the Power Management tab tick "Allow this
+  device to wake the computer". Some PCs also need USB wake turned on in the BIOS.
+- The **Xbox Wireless Adapter** and most **Bluetooth** controllers can't wake a PC. The power button, a keyboard or
+  a wired controller can.
+
+## What's new in 0.4.7
+
+Small fixes, mostly for the quick menu inside CouchDeck (always used in Extreme performance mode, or with Quick menu
+in games: Switch to CouchDeck). Nothing else changes.
+
+- Turning Extreme off no longer brings back the game art from before Extreme went on. Home shows the game you have
+  selected.
+- Pressing the Xbox button again closes the quick menu, like B. It used to open it again.
+- Sound output: picking a device, or pressing B, goes back to the quick menu, with the new device shown. It used to
+  drop you back on the screen you were on.
+- A mouse click on a quick menu row works once. Clicking Mute used to mute and unmute in one go.
 
 ## What's new in 0.4.6
 

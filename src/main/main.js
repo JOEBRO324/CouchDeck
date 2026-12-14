@@ -12,6 +12,7 @@ const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
 const bugreport = require('./bugreport');
+const steaminstall = require('./steaminstall');
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
 
@@ -210,6 +211,7 @@ function createTab(url, { pinned = false } = {}) {
 }
 // The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
 function buildTabView(tab) {
+  startupClear(); // web pages need the ad blocker (new tabs, and asleep ones waking up)
   const pinned = tab.pinned;
   const view = new WebContentsView({
     webPreferences: {
@@ -407,6 +409,44 @@ function layoutBrowser() {
   }
 }
 
+// ---------- "Turn on and play" ----------
+// With it on, CouchDeck starts with Windows (the same startup list as "Start CouchDeck when the PC turns on"),
+// and for the first 90 seconds it takes the screen back if something else that starts with Windows covers it
+// (Steam's window, another launcher, an update pop-up). After the PC wakes from sleep it comes back in front too.
+// Anything you start yourself (a game, Steam's install box, Exit to desktop, Minimize) ends this at once.
+let startGuardUntil = 0;
+let startGuardLeft = 0;
+let startGuardTimer = null;
+let minimizedByUser = false;
+function endStartGuard() { startGuardUntil = 0; clearInterval(startGuardTimer); startGuardTimer = null; }
+function startGuard(ms, takes) {
+  endStartGuard();
+  startGuardUntil = Date.now() + ms;
+  startGuardLeft = takes;
+  let behind = 0;
+  let tried = 0; // takes so far in this guard
+  startGuardTimer = setInterval(() => {
+    if (Date.now() > startGuardUntil || startGuardLeft <= 0 || !win || win.isDestroyed()) return endStartGuard();
+    const busy = gameSession || steaminstall.boxOpen() || quickVisible() || bugPending || minimizedByUser;
+    if (busy) { behind = 0; return; }
+    if (win.isFocused()) { behind = 0; return; }
+    if (++behind < 2) return; // covered for two checks in a row, not just a window flashing past
+    behind = 0;
+    startGuardLeft--;
+    tried++;
+    bugreport.note('app', 'turn on and play: another window covered CouchDeck, taking the screen back');
+    // Windows may only hand the controller back through the helper. If something still covers CouchDeck after one
+    // plain try, before the intro's title is up, the helper hasn't started yet: start it now (the intro is covered
+    // anyway), so the next check can really give CouchDeck the controller. Not on the first try, so a window that
+    // only took focus for a moment doesn't start the heavy work over the intro.
+    if (tried > 1 && !winhelper.isReady()) startupClear();
+    if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
+    bringLauncherForward();
+    if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+  }, 2000);
+}
+const consoleStartOn = () => !!settings.consoleStart && readStartup();
+
 // ---------- window ----------
 function createWindow() {
   win = new BrowserWindow({
@@ -437,6 +477,7 @@ function createWindow() {
   win.on('show', noteLauncherDisplay);
   win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
   win.on('focus', () => {
+    minimizedByUser = false;
     exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
     // Coming back from a game: refocus whichever surface owns input.
     if (browserVisible && activeTab) activeTab.view.webContents.focus();
@@ -598,10 +639,12 @@ ipcMain.handle('lib:scan', async (_e, opts = {}) => {
     g.favorite = (settings.favorites || []).includes(g.id);
   }
   artwork.apply(games, USER_DATA(), (found) => sendUi('lib:art', found)); // Battle.net / Epic covers
+  steaminstall.noteScan(games); // Steam downloads in progress: follow them for the progress shown on the cards
   return games;
 });
 ipcMain.handle('lib:pickProgram', async () => {
   const { dialog } = require('electron');
+  endStartGuard();
   const r = await dialog.showOpenDialog(win, {
     title: 'Choose a game or emulator',
     properties: ['openFile'],
@@ -652,6 +695,8 @@ ipcMain.handle('lib:scanLog', () => [...library.scanLog]);
 ipcMain.handle('lib:launch', async (_e, id) => {
   const g = games.find((x) => x.id === id);
   if (!g) throw new Error('Game not found');
+  if (g.install) throw new Error(g.install.kind === 'uninstalling' ? 'Steam is removing it' : 'Steam is still installing it');
+  endStartGuard();
   const child = await library.launch(g); // rejects with a readable message if the game can't start
   settings.recent[id] = Date.now();
   saveSettings();
@@ -794,7 +839,12 @@ function startHelper() {
     } else if (msg.type === 'chord') {
       // View + Menu held: only while a game (or anything else) is in front; inside CouchDeck the Menu button has it.
       if (win && !win.isDestroyed() && !win.isFocused()) openQuickMenu();
-    } else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
+    } else if (msg.type === 'guidehold') {
+      // Guide held for a second: Power options with Sleep picked, like a console's power menu.
+      bugreport.note('quick', 'Guide button held: power options');
+      openPowerMenu();
+    } else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
+    else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') sendUi('quick:audio', msg);
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
     else if (msg.type === 'focused') {
@@ -860,21 +910,30 @@ let quickTopTimer = null;
 let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
   if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
+  // CouchDeck already in front (checked before it's brought forward): if its own quick menu is showing, the Guide
+  // button closes it, the same as B. It used to open it again instead.
+  const launcherInFront = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
   // For "Report a bug": was a game in front (rather than CouchDeck) when the quick menu was asked for?
   // (Pressing it again while the quick menu inside CouchDeck is up keeps the first answer: CouchDeck is in front by then.)
   const overNow = !!gameSession && !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible() || !win.isFocused());
   quickOverGame = overNow || (launcherQuick && quickOverGame && !!gameSession);
-  bugreport.note('quick', `quick menu opened${quickOverGame ? ' over ' + gameSession.game.name : ''}`);
+  const closing = launcherQuick && launcherInFront && (settings.quickMenuMode === 'launcher' || extremeMode());
+  bugreport.note('quick', closing ? 'Guide button: closing the quick menu' : `quick menu opened${quickOverGame ? ' over ' + gameSession.game.name : ''}`);
   // Extreme performance mode always uses this one: no second (see-through, full-screen) window to keep in memory.
   if (settings.quickMenuMode === 'launcher' || extremeMode()) {
     // 0.2.3 style: bring the whole launcher forward with its own quick menu. Works over any game, including
     // exclusive fullscreen ones that no overlay window can cover; the game may minimize while it's open.
     launcherQuick = true;
     bringLauncherForward();
-    sendUi('quick:open-launcher');
+    sendUi('quick:open-launcher', { toggle: launcherInFront });
     return;
   }
-  if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
+  if (!quickWin || quickWin.isDestroyed()) {
+    const askedAt = Date.now();
+    await createQuickWin();
+    // Guide held while the menu window was still being made (first use on a slow PC): Power options won.
+    if (powerAskedAt >= askedAt) return;
+  }
   quickOpenedAt = Date.now();
   quickPrevWindow = null;
   quickWin.setBounds(quickArea()); // screens or resolution may have changed since it was made
@@ -938,13 +997,62 @@ ipcMain.on('quick:goto', (_e, view) => {
   bringLauncherForward();
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
+// Power options from the controller (Guide held), from anywhere: over a game, the quick menu or CouchDeck itself.
+let powerAskedAt = 0;
+function openPowerMenu() {
+  powerAskedAt = Date.now();
+  if (quickVisible()) { quickPrevWindow = null; quickWin.hide(); }
+  launcherQuick = false;
+  endStartGuard();
+  bringLauncherForward();
+  sendUi('quick:goto', 'power-sleep');
+}
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
 // The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
 // the Guide button dead until CouchDeck was restarted).
-ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); winhelper.stop(); discord.stop(); return true; });
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
-ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) shell.openExternal(g.steamPage); return !!g; });
+ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) { endStartGuard(); shell.openExternal(g.steamPage); } return !!g; });
+// Install / uninstall a Steam game: Steam's own box, driven with the controller (see steaminstall.js).
+ipcMain.handle('steam:box', async (_e, kind, id) => {
+  if (kind !== 'install' && kind !== 'uninstall') return 'nobox';
+  const g = games.find((x) => x.id === id);
+  if (!g || !steaminstall.appidOf(id)) return 'nobox';
+  if (kind === 'install' && !g.stream) return 'nobox'; // only games Steam says you own and aren't on this PC
+  if (kind === 'uninstall' && (g.source !== 'Steam' || g.stream || (g.install && g.install.kind === 'uninstalling'))) return 'nobox';
+  endStartGuard();
+  bugreport.note('steam', `${kind} ${g.name}`);
+  return steaminstall.ask(kind, id, g.name);
+});
+steaminstall.init({
+  helper: (cmd) => winhelper.send(cmd),
+  openUrl: (url) => {
+    if (DEV && process.env.COUCHDECK_FAKE_STEAM_URL) { console.log('STEAMURL', url); return; } // test hook: no real Steam
+    shell.openExternal(url).catch(() => {});
+  },
+  stepAside: () => { if (win && !win.isDestroyed()) win.minimize(); },
+  // The box closed: CouchDeck back in front (Steam may have opened its main window behind the box).
+  comeBack: () => {
+    if (!win || win.isDestroyed()) return;
+    bringLauncherForward();
+    if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+  },
+  onChange: (c) => { bugreport.note('steam', `${c.name || c.appid}: ${c.kind}${c.pct != null ? ' ' + c.pct + '%' : ''}`); sendUi('steam:change', c); },
+  pollEvery: () => (gameSession ? 15000 : extremeMode() ? 8000 : liteMode() ? 5000 : 3000),
+  log: (t) => bugreport.note('steam', t),
+  // Is Steam running and signed in? (Test hook: COUCHDECK_FAKE_STEAM_UP=ms pretends Steam takes that long to start.)
+  steamState: () => {
+    if (DEV && process.env.COUCHDECK_FAKE_STEAM_UP) {
+      const t0 = fakeSteamStart || (fakeSteamStart = Date.now());
+      const up = Date.now() - t0 >= Number(process.env.COUCHDECK_FAKE_STEAM_UP);
+      return Promise.resolve({ running: up, signedIn: up });
+    }
+    return library.steamActive();
+  },
+  notify: (text) => sendUi('toast', { text, ms: 20000, pulse: true }),
+});
+let fakeSteamStart = 0;
 ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -972,7 +1080,8 @@ ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 // ---------- bug reports ----------
 // "Report a bug" in the quick menu. The screenshot shows what was on screen before the quick menu opened: the menu
 // is put away first (over a game, the game comes back for a moment), then CouchDeck asks for an optional note and
-// saves everything into "Couch Deck bug reports" (in Google Drive when Google Drive for desktop is installed).
+// opens a filled-in GitHub issue (see "bug reports on GitHub" below), or, set in Settings > Bug reports, saves
+// everything into "Couch Deck bug reports" (in Google Drive when Google Drive for desktop is installed).
 // Nothing here runs until Report a bug is chosen, apart from the short in-memory log.
 let quickOverGame = false; // the quick menu was opened while a game, not CouchDeck, was in front
 let bugPending = null;     // what was captured, waiting for the note
@@ -1043,7 +1152,7 @@ async function startBugReport(from) {
     bugPending = p;
     if (overGame) bringLauncherForward();
     const dest = await destP;
-    sendUi('bug:ask', { overGame, screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
+    sendUi('bug:ask', { overGame, to: bugToGitHub() ? 'github' : 'folder', screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
   } finally { bugBusy = false; }
 }
 ipcMain.on('quick:report', () => { startBugReport('overlay'); });
@@ -1091,15 +1200,107 @@ ipcMain.handle('bug:save', async (_e, payload) => {
     helper,
     scan: library.scanLog.slice(-60),
   };
+  const localDir = path.join(USER_DATA(), 'bug-reports');
+  if (bugToGitHub(ui.to)) {
+    // A full copy on this PC first (the issue page only has room for the last lines of each log), then the issue.
+    let folder = null;
+    try { folder = (await bugreport.write(report, { kind: 'local', dir: localDir, label: localDir }, null)).folder; } catch (e) { bugreport.note('report', `couldn't keep a copy on this PC: ${e.code || e.message}`); }
+    const issue = bugreport.githubIssue({ ...report, version: app.getVersion() });
+    bugreport.note('report', `bug report opened as a GitHub issue page${issue.trimmed ? ' (older log lines left out to fit)' : ''}`);
+    endStartGuard();
+    openInTab(issue.url, true);
+    watchIssueTab(activeTab, report.shot);
+    return { kind: 'github', folder, place: localDir, screenshot: !!(report.shot && report.shot.length), trimmed: issue.trimmed };
+  }
   const dest = await bugDestination();
-  const res = await bugreport.write(report, dest, path.join(USER_DATA(), 'bug-reports'));
+  const res = await bugreport.write(report, dest, localDir);
   bugreport.note('report', `bug report saved (${res.kind})`);
   return { kind: res.kind, folder: res.folder, place: res.label, failed: res.failed || dest.missing || null, reason: res.reason || (dest.missing ? 'not found' : null) };
 });
-ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
-ipcMain.handle('bug:open', async () => { const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
+// Where Report a bug sends reports: a GitHub issue (the default) or a folder (Settings > Bug reports).
+// to: what the note question chose this time ('github' / 'folder'), else the setting.
+function bugToGitHub(to) { return to === 'github' || (to !== 'folder' && settings.bugReportTo !== 'folder'); }
+// ---------- bug reports on GitHub ----------
+// Report a bug (the default way) opens CouchDeck's "new issue" page on GitHub in a browser tab here, already filled
+// in. CouchDeck holds no GitHub key and posts nothing itself: you're signed in to GitHub in its browser, look the
+// issue over and press Submit. The screenshot can't go in the page's address, so once the page is up CouchDeck puts
+// it on the clipboard and pastes it into the issue's text box, where GitHub uploads it like any pasted picture.
+// If GitHub asks you to sign in first, it sends you back to the filled-in page afterwards, and the paste happens then.
+let issueShot = null; // { wc, jpeg, done, busy, stop }
+function watchIssueTab(tab, jpeg) {
+  if (issueShot) issueShot.stop();
+  if (!jpeg || !jpeg.length || !tab || !tab.view) return;
+  const wc = tab.view.webContents;
+  const s = { wc, jpeg, done: false, busy: false, timers: [] };
+  const onLoad = () => { if (!s.done && bugreport.isIssuePage(wc.getURL())) pasteIssueShot(s); };
+  s.stop = () => {
+    s.timers.forEach(clearTimeout);
+    try { wc.off('did-finish-load', onLoad); wc.off('did-navigate-in-page', onLoad); } catch { /* page gone */ }
+    if (issueShot === s) issueShot = null;
+  };
+  wc.on('did-finish-load', onLoad);
+  wc.on('did-navigate-in-page', onLoad);
+  wc.once('destroyed', s.stop);
+  s.timers.push(setTimeout(s.stop, 20 * 60000)); // signing in can take a while, but not forever
+  issueShot = s;
+}
+const ISSUE_FIND = (mark) => `(() => {
+  const mark = ${JSON.stringify(mark)};
+  const ta = [...document.querySelectorAll('textarea')].find((t) => t.value.includes(mark) && t.offsetParent !== null);
+  if (!ta) return 'notyet';
+  const i = ta.value.indexOf(mark) + mark.length;
+  ta.focus();
+  ta.setSelectionRange(i, i);
+  return 'ready';
+})()`;
+const ISSUE_CHECK = (mark) => `(() => {
+  const ta = [...document.querySelectorAll('textarea')].find((t) => t.value.includes(${JSON.stringify(mark)}));
+  if (!ta) return false;
+  const after = ta.value.slice(ta.value.indexOf(${JSON.stringify(mark)}), ta.value.indexOf('_If no picture'));
+  return /!\\[|<img/i.test(after);
+})()`;
+// manual: chosen from the browser menu (Add the bug report screenshot), so say how it went either way.
+async function pasteIssueShot(s, manual = false) {
+  if (!s || s.busy || (s.done && !manual)) return false;
+  s.busy = true;
+  const { clipboard, nativeImage } = require('electron');
+  const wc = s.wc;
+  try {
+    // GitHub draws the form a moment after the page loads: look for its text box for up to 20 seconds.
+    let found = 'notyet';
+    for (let i = 0; i < 28 && found !== 'ready'; i++) {
+      if (wc.isDestroyed() || !bugreport.isIssuePage(wc.getURL())) break;
+      found = await wc.executeJavaScript(ISSUE_FIND(bugreport.SHOT_MARK), true).catch(() => 'notyet');
+      if (found !== 'ready') await wait(700);
+    }
+    if (found !== 'ready') {
+      if (manual) sendUi('toast', 'Open the new GitHub issue page first (sign in to GitHub if it asks), then try again');
+      return false;
+    }
+    const before = clipboard.readText();
+    clipboard.writeImage(nativeImage.createFromBuffer(s.jpeg));
+    if (browserVisible && activeTab && activeTab.view && activeTab.view.webContents === wc) wc.focus();
+    wc.paste();
+    // Your clipboard back afterwards (GitHub has taken the picture by then).
+    setTimeout(() => { try { if (before) clipboard.writeText(before); else clipboard.clear(); } catch { /* ignore */ } }, 4000);
+    await wait(2500);
+    const ok = await wc.executeJavaScript(ISSUE_CHECK(bugreport.SHOT_MARK), true).catch(() => false);
+    s.done = true;
+    bugreport.note('report', ok ? 'screenshot pasted into the GitHub issue' : 'the screenshot paste into the GitHub issue did not show up');
+    if (ok) { sendUi('toast', { text: 'Screenshot added. Look the issue over, then press Submit new issue', ms: 6000 }); sendUi('bug:shotDone'); s.stop(); }
+    else sendUi('toast', { text: 'The screenshot didn\'t go in by itself. Press Start and choose Add the bug report screenshot, or find it in the bug reports folder', ms: 8000 });
+    return ok;
+  } finally { s.busy = false; }
+}
+ipcMain.handle('bug:pasteShot', async () => {
+  if (!issueShot) { sendUi('toast', 'No bug report screenshot is waiting'); return 'none'; }
+  return pasteIssueShot(issueShot, true);
+});
+ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '', to: bugToGitHub() ? 'github' : 'folder', local: path.join(USER_DATA(), 'bug-reports') }; });
+ipcMain.handle('bug:open', async () => { endStartGuard(); const d = bugToGitHub() ? { dir: path.join(USER_DATA(), 'bug-reports') } : await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
 ipcMain.handle('bug:pickFolder', async () => {
   const { dialog } = require('electron');
+  endStartGuard();
   const r = await dialog.showOpenDialog(win, { title: 'Where should bug reports go? (pick a folder in Google Drive)', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return null;
   settings.bugReportFolder = r.filePaths[0];
@@ -1144,7 +1345,7 @@ function returnToLauncher() {
   focusCurrent();
   setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
 }
-ipcMain.handle('lib:openConfig', () => shell.openPath(library.manualGamesPath(USER_DATA())));
+ipcMain.handle('lib:openConfig', () => { endStartGuard(); return shell.openPath(library.manualGamesPath(USER_DATA())); });
 ipcMain.handle('settings:set', (_e, patch) => {
   bugreport.note('settings', 'changed ' + Object.keys(patch || {}).map((k) => {
     const v = patch[k];
@@ -1152,9 +1353,13 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }).join(', '));
   settings = { ...settings, ...patch };
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
+  // "Turn on and play" needs CouchDeck to start with Windows, so turning it on turns that on too.
+  if (patch.consoleStart === true) settings.startWithWindows = true;
+  // ...and turning "Start CouchDeck when the PC turns on" off turns it off too, so it can't come back on by itself later.
+  if (patch.startWithWindows === false) settings.consoleStart = false;
   saveSettings();
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
-  if ('startWithWindows' in patch) applyStartup(settings.startWithWindows);
+  if ('startWithWindows' in patch || patch.consoleStart === true) applyStartup(settings.startWithWindows);
   // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
   // it running unseen in the background.
   if (!discordSectionOn() && discordTab) closeDiscord();
@@ -1427,14 +1632,27 @@ ipcMain.handle('sys:power', (_e, action) => {
     // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
     sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
   };
-  if (action === 'shutdown' || action === 'restart') savePlaytimeNow();
+  if (action === 'shutdown' || action === 'restart' || action === 'sleep') savePlaytimeNow();
   if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
 });
-ipcMain.on('app:quit', () => app.quit());
-ipcMain.on('app:minimize', () => win && win.minimize());
+ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
+ipcMain.on('app:minimize', () => { endStartGuard(); minimizedByUser = true; if (win) win.minimize(); });
 
-app.on('will-quit', () => { savePlaytimeNow(); winhelper.stop(); discord.stop(); });
+// Startup work that's heavy on a small PC (the Windows helper starts PowerShell and compiles C#, the ad blocker
+// reads its lists, the update check) waits until the launcher page says the intro has the screen to itself: its
+// title is up, or it was skipped or is turned off. On an EliteDesk's integrated graphics these used to eat the first
+// half of the intro video. Runs once; a web tab opening first (it needs the ad blocker) also starts it.
+let onStartupClear = null;
+let startupCleared = false;
+function startupClear() {
+  if (startupCleared || !onStartupClear) return;
+  startupCleared = true;
+  onStartupClear();
+}
+ipcMain.on('app:startupClear', () => startupClear());
+
+app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;
@@ -1464,10 +1682,6 @@ app.whenReady().then(() => {
     const saved = (settings.sitePermissions || {})[originOf(requestingOrigin || details.securityOrigin)] || {};
     return saved[k] !== 'block';
   });
-  adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
-    enabled: settings.adBlock,
-    testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
-  });
   // Downloads go straight to the Downloads folder: the Windows "Save as" box can't be used with a controller.
   session.fromPartition('persist:web').on('will-download', (_e, item) => {
     const dir = app.getPath('downloads');
@@ -1480,7 +1694,21 @@ app.whenReady().then(() => {
     item.once('done', (_ev, state) => sendUi('toast', state === 'completed' ? `Saved to Downloads: ${path.basename(target)}` : `Download ${state}: ${path.basename(target)}`));
   });
   createWindow();
-  startHelper();
+  if (consoleStartOn()) { bugreport.note('app', 'turn on and play is on'); startGuard(90000, 5); }
+  // After sleep: back in front with the controller ready (unless a game is running or you minimized CouchDeck).
+  const { powerMonitor } = require('electron');
+  powerMonitor.on('suspend', () => { bugreport.note('app', 'PC going to sleep'); savePlaytimeNow(); });
+  powerMonitor.on('resume', () => {
+    bugreport.note('app', 'PC woke from sleep');
+    if (!consoleStartOn() || gameSession || minimizedByUser || !win || win.isDestroyed()) return;
+    setTimeout(() => {
+      if (gameSession || minimizedByUser || !win || win.isDestroyed()) return;
+      if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
+      bringLauncherForward();
+      if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+      startGuard(30000, 3);
+    }, 1500);
+  });
   // Look for a newer build a little after start, when nothing else is loading.
   // ...and again every 6 hours while CouchDeck stays open (one small request; nothing while a game runs).
   let announced = null;
@@ -1488,8 +1716,17 @@ app.whenReady().then(() => {
     if (gameSession) return;
     if (updateJob) return; try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
   };
-  setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
-  setInterval(autoCheck, 6 * 3600 * 1000);
+  // The heavy startup work waits until the intro has the screen (see startupClear).
+  onStartupClear = () => {
+    adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
+      enabled: settings.adBlock,
+      testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
+    });
+    startHelper();
+    setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
+    setInterval(autoCheck, 6 * 3600 * 1000);
+  };
+  setTimeout(startupClear, 20000); // the launcher page never said so: start anyway
   if (FAKEPAD) setupFakePad();
 });
 
