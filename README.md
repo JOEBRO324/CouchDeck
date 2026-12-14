@@ -53,7 +53,8 @@ To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns 
 | | LB / RB | Switch section (Home, Library, Browser, Settings) |
 | | Y | Search games or the web |
 | | Guide / Home key | Jump to Home |
-| Game | A | Details (Play, guides, store page) |
+| | Hold Guide (1 s) | Power options, with Sleep picked |
+| Game | A | Details (Play, guides, store page, Install / Uninstall for Steam games) |
 | | X | Play right away |
 | Library | View/Select | Sort A–Z, by recently played or by most played |
 | | LT / RT | Jump to the previous / next letter (A–Z), or a few rows at a time |
@@ -162,6 +163,49 @@ Where reports go:
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.8
+
+Three console features. Everything else works and looks as before.
+
+- **Install and uninstall Steam games.** A Steam game you own but haven't installed (the ones with a Stream badge)
+  now has **Install** on its page, and an installed Steam game has **Uninstall…** (Cancel is picked first). Steam
+  shows its own small Install or Uninstall box over CouchDeck, and while it's up the controller works there:
+  left stick or D-pad moves the pointer, A clicks, Menu presses the box's main button, B cancels. CouchDeck comes
+  back when the box closes. While Steam downloads a game, its card says Installing (with a percentage when Steam
+  writes one, which it does only now and then), its page shows that instead of Play, and **Stop installing…** is
+  there. When it's done you get "ready to play" and the page turns into Play. Downloads started in Steam itself
+  show up the same way.
+- **Turn on and play** (Settings, off unless you turn it on). CouchDeck starts as soon as Windows signs you in
+  (it turns on "Start CouchDeck when the PC turns on" with it), keeps the screen for the first minute and a half if
+  a startup app like Steam or an update pop-up covers it, and comes back in front when the PC wakes from sleep.
+  Anything you start yourself (a game, Steam's box, Minimize, Exit to desktop) ends that at once. The way back to
+  the desktop is **Power options > Exit to desktop**.
+- **Sleep from the controller.** Hold the Xbox button for a second: Power options open with Sleep picked, from a
+  game, the quick menu or CouchDeck. A short press still opens the quick menu.
+
+### Windows settings for Turn on and play (optional, done by hand)
+
+CouchDeck can't change these for you. Each one is a normal Windows setting you can undo the same way.
+
+1. **No password at start:** Settings > Accounts > Sign-in options: turn off "For improved security, only allow
+   Windows Hello sign-in". Then press Windows + R, type `netplwiz`, untick "Users must enter a user name and
+   password to use this computer", press OK and type your password once. (Only on a PC that stays at home.)
+2. **No password after sleep:** Settings > Accounts > Sign-in options > "If you've been away, when should Windows
+   require you to sign in again?": Never.
+3. **Faster start (optional):** Windows waits a few seconds before starting apps after sign-in. To skip the wait,
+   in `regedit` go to `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer`, add a key named
+   `Serialize`, and in it a DWORD value `StartupDelayInMSec` set to 0.
+
+### Waking the PC with the controller
+
+This depends on the PC, not on CouchDeck:
+- A controller can't turn on a PC that is shut down, only wake one that is asleep. So use Sleep, not Shut down.
+- A **wired** USB controller can usually wake the PC: in Device Manager, open the controller (under "Xbox
+  Peripherals" or "Human Interface Devices") and its USB Root Hub, and on the Power Management tab tick "Allow this
+  device to wake the computer". Some PCs also need USB wake turned on in the BIOS.
+- The **Xbox Wireless Adapter** and most **Bluetooth** controllers can't wake a PC. The power button, a keyboard or
+  a wired controller can.
 
 ## What's new in 0.4.7
 

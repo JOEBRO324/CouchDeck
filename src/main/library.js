@@ -49,6 +49,25 @@ function steamRoots() {
   return [...new Set(candidates)].filter((p) => fs.existsSync(path.join(p, 'steamapps')));
 }
 
+// Steam's own app state bits, as it writes them in each appmanifest's StateFlags (Steamworks EAppState).
+const STEAM_STATE = { UPDATE_REQUIRED: 2, FULLY_INSTALLED: 4, UPDATE_PAUSED: 512, UPDATE_STARTED: 1024, UNINSTALLING: 2048 };
+// A Steam game that is still downloading for the first time, paused, or being removed, from its appmanifest.
+// null = a normal installed game (also for odd or missing StateFlags, so those behave exactly as before).
+// Steam only rewrites the download counters now and then, so pct is the best it has said so far, or null.
+function steamInstallState(st) {
+  const flags = Number(st && st.StateFlags);
+  if (!Number.isFinite(flags) || flags <= 0) return null;
+  if (flags & STEAM_STATE.UNINSTALLING) return { kind: 'uninstalling', pct: null };
+  if (flags & STEAM_STATE.FULLY_INSTALLED) return null; // installed (an update may be due, Steam handles that on Play)
+  if (!(flags & (STEAM_STATE.UPDATE_REQUIRED | STEAM_STATE.UPDATE_STARTED))) return null;
+  const frac = (a, b) => (Number(b) > 0 && Number(a) > 0 ? Math.min(1, Number(a) / Number(b)) : 0);
+  const f = Math.max(frac(st.BytesDownloaded, st.BytesToDownload), frac(st.BytesStaged, st.BytesToStage));
+  return {
+    kind: flags & STEAM_STATE.UPDATE_PAUSED ? 'paused' : 'installing',
+    pct: f > 0 ? Math.min(99, Math.floor(f * 100)) : null, // 100 only once Steam says it's installed
+  };
+}
+
 // Tools/runtimes that show up as "apps" but aren't games.
 const STEAM_SKIP = /^(Steamworks Common Redistributables|Steam Linux Runtime|Proton|SteamVR|Steam Controller Configs)/i;
 
@@ -89,6 +108,7 @@ function scanSteam() {
         const st = parseVdf(readSafe(path.join(dir, f)) || '').AppState;
         if (!st || !st.appid || !st.name || STEAM_SKIP.test(st.name)) continue;
         const id = st.appid;
+        const install = steamInstallState(st);
         const cache = path.join(root, 'appcache', 'librarycache', id);
         games.push({
           id: `steam:${id}`,
@@ -104,6 +124,7 @@ function scanSteam() {
             `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
           logo: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/logo.png`,
           launch: { type: 'url', url: `steam://rungameid/${id}` },
+          ...(install ? { install } : {}),
         });
       }
     }
@@ -652,4 +673,4 @@ async function launch(game) {
   });
 }
 
-module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots };
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots, steamInstallState };

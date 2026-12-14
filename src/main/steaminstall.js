@@ -1,0 +1,156 @@
+// Install and uninstall Steam games from inside CouchDeck, without Big Picture.
+// Steam does the real work: steam://install/<id> and steam://uninstall/<id> open Steam's own small Install or
+// Uninstall box, and Steam downloads (or removes) the game in the background, in its own queue. While that box is
+// up, the Windows helper puts it in front and lets the controller drive it (left stick moves the pointer, A clicks,
+// B cancels, Menu presses the box's main button). CouchDeck then follows the game's appmanifest_<id>.acf file:
+// it appears when the install starts, says "fully installed" when it's done, and goes away after an uninstall.
+// There's no supported way to install without that box, and Steam has no public progress feed; the percentage
+// is the best its files say.
+const fs = require('fs');
+const path = require('path');
+const library = require('./library');
+
+let deps = null; // set by init(): what this module needs from main.js
+const tracked = new Map(); // appid -> { kind: 'install' | 'uninstall', name, since, last }
+let pollTimer = null;
+let box = null; // the Steam box currently being shown, if any
+
+function init(d) { deps = d; }
+
+// Every steamapps folder on this PC (all libraries of all Steam installs). Steam's install folder comes from the
+// registry, which takes a moment to ask, so the list is kept for a minute.
+let dirsCache = { at: 0, dirs: [] };
+function steamappsDirs() {
+  if (Date.now() - dirsCache.at < 60000 && dirsCache.dirs.length) return dirsCache.dirs;
+  const dirs = [];
+  for (const root of library.steamRoots()) {
+    const libs = new Set([root]);
+    try {
+      const data = library.parseVdf(fs.readFileSync(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8')).libraryfolders || {};
+      for (const k of Object.keys(data)) if (data[k] && data[k].path) libs.add(data[k].path);
+    } catch { /* no extra libraries */ }
+    for (const l of libs) dirs.push(path.join(l, 'steamapps'));
+  }
+  dirsCache = { at: Date.now(), dirs: [...new Set(dirs)] };
+  return dirsCache.dirs;
+}
+
+// Where Steam stands with one game: { present: false } when Steam has no manifest for it (not installed, or
+// removed), else { present: true, name, state } with state null once it's fully installed.
+function status(appid) {
+  for (const dir of steamappsDirs()) {
+    let txt = null;
+    try { txt = fs.readFileSync(path.join(dir, `appmanifest_${appid}.acf`), 'utf8'); } catch { continue; }
+    const st = library.parseVdf(txt).AppState;
+    if (!st) continue; // half-written file: look again on the next check
+    return { present: true, name: st.name || '', state: library.steamInstallState(st) };
+  }
+  return { present: false };
+}
+
+const appidOf = (id) => { const m = /^(?:steam|stream):(\d{1,10})$/.exec(String(id || '')); return m ? m[1] : null; };
+
+// ---- following installs and uninstalls ----
+function track(appid, kind, name) {
+  const was = tracked.get(appid);
+  tracked.set(appid, { kind, name: name || (was && was.name) || '', since: was && was.kind === kind ? was.since : Date.now(), last: was ? was.last : '' });
+  schedule();
+}
+// After each library scan: also follow games Steam is installing or removing that CouchDeck didn't start
+// (from Steam itself, a phone, or before CouchDeck was restarted).
+function noteScan(games) {
+  for (const g of games) {
+    const appid = g.source === 'Steam' ? appidOf(g.id) : null;
+    if (!appid || !g.install || tracked.has(appid)) continue;
+    track(appid, g.install.kind === 'uninstalling' ? 'uninstall' : 'install', g.name);
+  }
+}
+function schedule() {
+  if (pollTimer || !tracked.size) return;
+  pollTimer = setTimeout(() => { pollTimer = null; poll(); schedule(); }, deps.pollEvery());
+}
+function poll() {
+  for (const [appid, t] of [...tracked]) {
+    let s;
+    try { s = status(appid); } catch { continue; }
+    if (t.kind === 'install') {
+      if (s.present && !s.state) { tracked.delete(appid); deps.onChange({ appid, kind: 'installed', name: s.name || t.name }); continue; }
+      // Never started (box closed without installing) or Steam dropped it: stop looking after 10 minutes.
+      if (!s.present) { if (Date.now() - t.since > 10 * 60000) tracked.delete(appid); continue; }
+      if (s.state.kind === 'uninstalling') { t.kind = 'uninstall'; t.since = Date.now(); }
+      const key = `${s.state.kind}:${s.state.pct}`;
+      if (key !== t.last) { t.last = key; deps.onChange({ appid, kind: s.state.kind, pct: s.state.pct, name: s.name || t.name }); }
+    } else {
+      if (!s.present) { tracked.delete(appid); deps.onChange({ appid, kind: 'uninstalled', name: t.name }); continue; }
+      // Still there and not being removed after 2 minutes: the Uninstall box was cancelled, or Steam kept the game.
+      if (s.state && s.state.kind === 'uninstalling') { t.since = Date.now(); continue; }
+      if (Date.now() - t.since > 2 * 60000) tracked.delete(appid);
+    }
+  }
+}
+function progress(id) {
+  const appid = appidOf(id);
+  const t = appid && tracked.get(appid);
+  return t ? { kind: t.kind, last: t.last } : null;
+}
+
+// ---- Steam's Install / Uninstall box ----
+// result: 'started' (Steam began installing / removing), 'cancelled' (box closed without it), 'nobox' (Steam never
+// showed a box: not signed in, offline, or the game can't be installed here), 'busy' (another box is up).
+function ask(kind, id, name) {
+  const appid = appidOf(id);
+  if (!appid) return Promise.resolve('nobox');
+  if (box) return Promise.resolve('busy');
+  return new Promise((resolve) => {
+    const b = { kind, appid, name, started: Date.now(), sawWindow: false, timers: [], done: null };
+    box = b;
+    const finish = (result) => {
+      if (b.done) return;
+      b.done = result;
+      b.timers.forEach(clearInterval);
+      if (box === b) box = null;
+      deps.helper({ cmd: 'steambox', value: false });
+      deps.log(`Steam ${kind} box for ${name || appid}: ${result}`);
+      if (result === 'started') track(appid, kind, name);
+      deps.comeBack();
+      resolve(result);
+    };
+    b.finish = finish;
+    const begun = () => {
+      const s = status(appid);
+      return kind === 'install' ? s.present : (!s.present || (s.state && s.state.kind === 'uninstalling'));
+    };
+    if (kind === 'uninstall' && !status(appid).present) { box = null; resolve('cancelled'); return; }
+    const helperOn = deps.helper({ cmd: 'steambox', value: true });
+    deps.openUrl(`steam://${kind}/${appid}`);
+    // Without the helper the box can't be brought forward, so step aside and let Windows show it.
+    if (!helperOn) deps.stepAside();
+    b.timers.push(setInterval(() => {
+      if (begun()) return finish('started');
+      const age = Date.now() - b.started;
+      if (!b.sawWindow && age > (helperOn ? 45000 : 120000)) return finish(helperOn ? 'nobox' : 'cancelled');
+      if (age > 5 * 60000) finish('cancelled');
+    }, 700));
+  });
+}
+// Messages from the helper about the box.
+function helperEvent(msg) {
+  const b = box;
+  if (!b) return;
+  if (msg.type === 'boxwin') b.sawWindow = true;
+  else if (msg.type === 'boxgone') {
+    // The box closed. Steam writes the manifest a moment after Install is pressed, so look a few times first.
+    let n = 0;
+    b.timers.push(setInterval(() => {
+      const s = status(b.appid);
+      const begun = b.kind === 'install' ? s.present : (!s.present || (s.state && s.state.kind === 'uninstalling'));
+      if (begun) return b.finish('started');
+      if (++n >= 6) b.finish('cancelled');
+    }, 500));
+  }
+}
+const boxOpen = () => !!box;
+// CouchDeck is quitting or uninstalling: stop following and let go of the controller.
+function stop() { if (box && box.finish) box.finish('cancelled'); tracked.clear(); clearTimeout(pollTimer); pollTimer = null; }
+
+module.exports = { init, ask, helperEvent, noteScan, status, progress, boxOpen, stop, appidOf, _poll: poll, _tracked: tracked };

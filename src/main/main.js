@@ -12,6 +12,7 @@ const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
 const bugreport = require('./bugreport');
+const steaminstall = require('./steaminstall');
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
 
@@ -407,6 +408,37 @@ function layoutBrowser() {
   }
 }
 
+// ---------- "Turn on and play" ----------
+// With it on, CouchDeck starts with Windows (the same startup list as "Start CouchDeck when the PC turns on"),
+// and for the first 90 seconds it takes the screen back if something else that starts with Windows covers it
+// (Steam's window, another launcher, an update pop-up). After the PC wakes from sleep it comes back in front too.
+// Anything you start yourself (a game, Steam's install box, Exit to desktop, Minimize) ends this at once.
+let startGuardUntil = 0;
+let startGuardLeft = 0;
+let startGuardTimer = null;
+let minimizedByUser = false;
+function endStartGuard() { startGuardUntil = 0; clearInterval(startGuardTimer); startGuardTimer = null; }
+function startGuard(ms, takes) {
+  endStartGuard();
+  startGuardUntil = Date.now() + ms;
+  startGuardLeft = takes;
+  let behind = 0;
+  startGuardTimer = setInterval(() => {
+    if (Date.now() > startGuardUntil || startGuardLeft <= 0 || !win || win.isDestroyed()) return endStartGuard();
+    const busy = gameSession || steaminstall.boxOpen() || quickVisible() || bugPending || minimizedByUser;
+    if (busy) { behind = 0; return; }
+    if (win.isFocused()) { behind = 0; return; }
+    if (++behind < 2) return; // covered for two checks in a row, not just a window flashing past
+    behind = 0;
+    startGuardLeft--;
+    bugreport.note('app', 'turn on and play: another window covered CouchDeck, taking the screen back');
+    if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
+    bringLauncherForward();
+    if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+  }, 2000);
+}
+const consoleStartOn = () => !!settings.consoleStart && readStartup();
+
 // ---------- window ----------
 function createWindow() {
   win = new BrowserWindow({
@@ -437,6 +469,7 @@ function createWindow() {
   win.on('show', noteLauncherDisplay);
   win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
   win.on('focus', () => {
+    minimizedByUser = false;
     exitGameMode(); // back in CouchDeck (game closed, Alt+Tab, or a game we can't watch)
     // Coming back from a game: refocus whichever surface owns input.
     if (browserVisible && activeTab) activeTab.view.webContents.focus();
@@ -598,10 +631,12 @@ ipcMain.handle('lib:scan', async (_e, opts = {}) => {
     g.favorite = (settings.favorites || []).includes(g.id);
   }
   artwork.apply(games, USER_DATA(), (found) => sendUi('lib:art', found)); // Battle.net / Epic covers
+  steaminstall.noteScan(games); // Steam downloads in progress: follow them for the progress shown on the cards
   return games;
 });
 ipcMain.handle('lib:pickProgram', async () => {
   const { dialog } = require('electron');
+  endStartGuard();
   const r = await dialog.showOpenDialog(win, {
     title: 'Choose a game or emulator',
     properties: ['openFile'],
@@ -652,6 +687,8 @@ ipcMain.handle('lib:scanLog', () => [...library.scanLog]);
 ipcMain.handle('lib:launch', async (_e, id) => {
   const g = games.find((x) => x.id === id);
   if (!g) throw new Error('Game not found');
+  if (g.install) throw new Error(g.install.kind === 'uninstalling' ? 'Steam is removing it' : 'Steam is still installing it');
+  endStartGuard();
   const child = await library.launch(g); // rejects with a readable message if the game can't start
   settings.recent[id] = Date.now();
   saveSettings();
@@ -794,7 +831,12 @@ function startHelper() {
     } else if (msg.type === 'chord') {
       // View + Menu held: only while a game (or anything else) is in front; inside CouchDeck the Menu button has it.
       if (win && !win.isDestroyed() && !win.isFocused()) openQuickMenu();
-    } else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
+    } else if (msg.type === 'guidehold') {
+      // Guide held for a second: Power options with Sleep picked, like a console's power menu.
+      bugreport.note('quick', 'Guide button held: power options');
+      openPowerMenu();
+    } else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
+    else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') sendUi('quick:audio', msg);
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
     else if (msg.type === 'focused') {
@@ -942,13 +984,49 @@ ipcMain.on('quick:goto', (_e, view) => {
   bringLauncherForward();
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
+// Power options from the controller (Guide held), from anywhere: over a game, the quick menu or CouchDeck itself.
+function openPowerMenu() {
+  if (quickVisible()) { quickPrevWindow = null; quickWin.hide(); }
+  launcherQuick = false;
+  endStartGuard();
+  bringLauncherForward();
+  sendUi('quick:goto', 'power-sleep');
+}
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
 // The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
 // the Guide button dead until CouchDeck was restarted).
-ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); winhelper.stop(); discord.stop(); return true; });
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
-ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) shell.openExternal(g.steamPage); return !!g; });
+ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) { endStartGuard(); shell.openExternal(g.steamPage); } return !!g; });
+// Install / uninstall a Steam game: Steam's own box, driven with the controller (see steaminstall.js).
+ipcMain.handle('steam:box', async (_e, kind, id) => {
+  if (kind !== 'install' && kind !== 'uninstall') return 'nobox';
+  const g = games.find((x) => x.id === id);
+  if (!g || !steaminstall.appidOf(id)) return 'nobox';
+  if (kind === 'install' && !g.stream) return 'nobox'; // only games Steam says you own and aren't on this PC
+  if (kind === 'uninstall' && (g.source !== 'Steam' || g.stream || (g.install && g.install.kind === 'uninstalling'))) return 'nobox';
+  endStartGuard();
+  bugreport.note('steam', `${kind} ${g.name}`);
+  return steaminstall.ask(kind, id, g.name);
+});
+steaminstall.init({
+  helper: (cmd) => winhelper.send(cmd),
+  openUrl: (url) => {
+    if (DEV && process.env.COUCHDECK_FAKE_STEAM_URL) { console.log('STEAMURL', url); return; } // test hook: no real Steam
+    shell.openExternal(url).catch(() => {});
+  },
+  stepAside: () => { if (win && !win.isDestroyed()) win.minimize(); },
+  // The box closed: CouchDeck back in front (Steam may have opened its main window behind the box).
+  comeBack: () => {
+    if (!win || win.isDestroyed()) return;
+    bringLauncherForward();
+    if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+  },
+  onChange: (c) => { bugreport.note('steam', `${c.name || c.appid}: ${c.kind}${c.pct != null ? ' ' + c.pct + '%' : ''}`); sendUi('steam:change', c); },
+  pollEvery: () => (gameSession ? 15000 : extremeMode() ? 8000 : liteMode() ? 5000 : 3000),
+  log: (t) => bugreport.note('steam', t),
+});
 ipcMain.handle('quick:state', () => ({ inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady() }));
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -1148,7 +1226,7 @@ function returnToLauncher() {
   focusCurrent();
   setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 800);
 }
-ipcMain.handle('lib:openConfig', () => shell.openPath(library.manualGamesPath(USER_DATA())));
+ipcMain.handle('lib:openConfig', () => { endStartGuard(); return shell.openPath(library.manualGamesPath(USER_DATA())); });
 ipcMain.handle('settings:set', (_e, patch) => {
   bugreport.note('settings', 'changed ' + Object.keys(patch || {}).map((k) => {
     const v = patch[k];
@@ -1156,9 +1234,11 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }).join(', '));
   settings = { ...settings, ...patch };
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
+  // "Turn on and play" needs CouchDeck to start with Windows, so turning it on turns that on too.
+  if (patch.consoleStart === true) settings.startWithWindows = true;
   saveSettings();
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
-  if ('startWithWindows' in patch) applyStartup(settings.startWithWindows);
+  if ('startWithWindows' in patch || patch.consoleStart === true) applyStartup(settings.startWithWindows);
   // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
   // it running unseen in the background.
   if (!discordSectionOn() && discordTab) closeDiscord();
@@ -1431,14 +1511,14 @@ ipcMain.handle('sys:power', (_e, action) => {
     // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
     sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
   };
-  if (action === 'shutdown' || action === 'restart') savePlaytimeNow();
+  if (action === 'shutdown' || action === 'restart' || action === 'sleep') savePlaytimeNow();
   if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
 });
-ipcMain.on('app:quit', () => app.quit());
-ipcMain.on('app:minimize', () => win && win.minimize());
+ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
+ipcMain.on('app:minimize', () => { endStartGuard(); minimizedByUser = true; if (win) win.minimize(); });
 
-app.on('will-quit', () => { savePlaytimeNow(); winhelper.stop(); discord.stop(); });
+app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;
@@ -1485,6 +1565,21 @@ app.whenReady().then(() => {
   });
   createWindow();
   startHelper();
+  if (consoleStartOn()) { bugreport.note('app', 'turn on and play is on'); startGuard(90000, 5); }
+  // After sleep: back in front with the controller ready (unless a game is running or you minimized CouchDeck).
+  const { powerMonitor } = require('electron');
+  powerMonitor.on('suspend', () => { bugreport.note('app', 'PC going to sleep'); savePlaytimeNow(); });
+  powerMonitor.on('resume', () => {
+    bugreport.note('app', 'PC woke from sleep');
+    if (!consoleStartOn() || gameSession || minimizedByUser || !win || win.isDestroyed()) return;
+    setTimeout(() => {
+      if (gameSession || minimizedByUser || !win || win.isDestroyed()) return;
+      if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
+      bringLauncherForward();
+      if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
+      startGuard(30000, 3);
+    }, 1500);
+  });
   // Look for a newer build a little after start, when nothing else is loading.
   // ...and again every 6 hours while CouchDeck stays open (one small request; nothing while a game runs).
   let announced = null;

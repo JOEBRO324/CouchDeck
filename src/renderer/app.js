@@ -258,6 +258,7 @@
   }
   function metaLine(g) {
     const parts = [];
+    if (g.install) parts.push(installText(g.install, true));
     if (g.playtime >= 60) parts.push(playtimeText(g.playtime) + ' played');
     if (g.lastPlayed) parts.push('Last played ' + relTime(g.lastPlayed));
     if (g.sizeBytes) parts.push((g.sizeBytes / 1073741824).toFixed(1) + ' GB');
@@ -273,6 +274,84 @@
     if (d < 2) return 'yesterday';
     if (d < 30) return Math.floor(d) + ' days ago';
     return new Date(t).toLocaleDateString();
+  }
+
+  // ---------- Steam installs ----------
+  // A Steam game being downloaded (or removed) shows that on its card and its page. The percentage is what Steam's
+  // own files say; Steam only updates those now and then, so it can show "Installing" with no number for a while.
+  function installText(inst, long) {
+    if (!inst) return '';
+    if (inst.kind === 'uninstalling') return long ? 'Steam is removing it' : 'Removing';
+    if (inst.kind === 'paused') return long ? 'Download paused in Steam' : 'Paused';
+    return inst.pct != null ? `Installing ${inst.pct}%` : (long ? 'Installing in Steam' : 'Installing');
+  }
+  function badgeFor(g) {
+    if (g.install) return installText(g.install);
+    return g.stream ? 'Stream' : '';
+  }
+  // Steam's own Install / Uninstall box comes up over CouchDeck; while it's up the launcher ignores the controller.
+  let steamBox = false;
+  const BOX_HELP = ['Left stick (or D-pad): move the pointer', 'A: click', 'Menu ☰: press the box\'s main button (Enter)', 'B: cancel (Escape)'];
+  function installFlow(g) {
+    openMenu(`Install ${g.name}?`, [
+      { label: 'Open Steam\'s install box', run: () => steamBoxFlow('install', g) },
+      { label: 'Cancel', run: () => {} },
+    ], { body: { intro: 'Steam asks where to put it in a small box of its own. Use the controller there:', list: BOX_HELP, outro: 'CouchDeck comes back when the box closes, and the game\'s card shows the download.' } });
+  }
+  function uninstallGameFlow(g, cancelling) {
+    openMenu(cancelling ? `Stop installing ${g.name}?` : `Uninstall ${g.name}?`, [
+      { label: 'Cancel', run: () => {} },
+      { label: cancelling ? 'Stop and remove the download (Steam asks once more)' : 'Uninstall (Steam asks once more)', danger: true, run: () => steamBoxFlow('uninstall', g) },
+    ], { body: { intro: cancelling ? 'Steam removes what it has downloaded so far.' : 'Steam removes the game\'s files from this PC. You can install it again later from the Library.', list: BOX_HELP } });
+  }
+  async function steamBoxFlow(kind, g) {
+    const name = g.name;
+    step(`Steam ${kind} box: ${name}`);
+    steamBox = true;
+    toast(kind === 'install' ? `Opening Steam's install box for ${name}…` : `Opening Steam's uninstall box for ${name}…`, 3000, true);
+    let r = 'nobox';
+    try { r = await deck.steam.box(kind, g.id); } catch { r = 'nobox'; }
+    steamBox = false;
+    if (r === 'started') {
+      toast(kind === 'install' ? `Steam is installing ${name}. Its card shows the progress` : `Steam is removing ${name}`, 5000);
+      await rescan();
+    } else if (r === 'cancelled') toast(kind === 'install' ? 'Install cancelled' : 'Nothing was removed', 3000);
+    else if (r === 'busy') toast('Steam\'s box is already open', 3000);
+    else { window.Sound.play('error'); toast('Steam didn\'t show its box. Check that Steam is open and signed in, then try again', 6000); }
+  }
+  // Progress and results from Steam (also for downloads started in Steam itself).
+  deck.steam.onChange((c) => {
+    const ids = [`steam:${c.appid}`, `stream:${c.appid}`];
+    if (c.kind === 'installed' || c.kind === 'uninstalled') {
+      const wasOpen = state.overlay === 'details' && state.detailsGame && ids.includes(state.detailsGame.id);
+      if (document.hasFocus()) window.Sound.play(c.kind === 'installed' ? 'launch' : 'select'); // not over a game
+      toast(c.kind === 'installed' ? `${c.name || 'Your game'} is installed and ready to play` : `${c.name || 'The game'} was removed`, 5000);
+      rescan().then(() => {
+        if (!wasOpen || state.overlay !== 'details' || !state.detailsGame || !ids.includes(state.detailsGame.id)) return;
+        const g = ids.map(gameById).find(Boolean);
+        if (g) openDetails(g, { silent: true }); else closeOverlay({ silent: true });
+      }).catch(() => {});
+      return;
+    }
+    const inst = { kind: c.kind, pct: c.pct == null ? null : c.pct };
+    for (const g of state.games) if (ids.includes(g.id) && g.source === 'Steam') g.install = inst;
+    $$('.card').filter((el) => ids.includes(el.dataset.game)).forEach((el) => {
+      const g = gameById(el.dataset.game);
+      if (g && g.install) setBadge(el, badgeFor(g));
+    });
+    const d = state.detailsGame;
+    if (state.overlay === 'details' && d && ids.includes(d.id) && d.install) {
+      $('#d-meta').textContent = metaLine(d);
+      const b = $('#d-actions [data-action="d-status"]');
+      if (b) b.textContent = '⏳  ' + installText(d.install);
+    }
+  });
+  function setBadge(c, text) {
+    const cover = c.querySelector('.cover');
+    let b = cover.querySelector('.stream-badge');
+    if (!text) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'stream-badge'; cover.appendChild(b); }
+    b.textContent = text;
   }
 
   // ---------- game cards ----------
@@ -291,7 +370,7 @@
     if (f) Object.assign(g, { cover: g.cover || f.cover, hero: g.hero || f.hero, icon: g.icon || f.icon });
     setCardArt(c, g);
     markFavorite(c, g);
-    if (g.stream) { const b = document.createElement('span'); b.className = 'stream-badge'; b.textContent = 'Stream'; c.querySelector('.cover').appendChild(b); }
+    if (g.stream || g.install) setBadge(c, badgeFor(g));
     // The current copy of the game: a rescan that changes nothing keeps these cards but replaces the game list.
     c.addEventListener('click', () => { setFocus(c); openDetails(gameById(g.id) || g); });
     return c;
@@ -642,7 +721,7 @@
   }
 
   // ---------- details ----------
-  function openDetails(g) {
+  function openDetails(g, { silent } = {}) {
     state.detailsGame = g;
     $('#d-title').textContent = g.name;
     $('#d-source').textContent = g.source;
@@ -654,26 +733,32 @@
     const acts = $('#d-actions');
     acts.innerHTML = '';
     acts.dataset.row = 'actions';
+    const steamGame = g.source === 'Steam' && /^steam:\d+$/.test(g.id);
     const items = [
-      ['play', g.stream ? '▶  Stream' : '▶  Play'],
+      // Still downloading (or being removed) in Steam: what Steam is doing instead of Play.
+      g.install ? ['status', '⏳  ' + installText(g.install)] : ['play', g.stream ? '▶  Stream' : '▶  Play'],
+      ...(g.stream ? [['install', '⬇  Install']] : []),
       ['fav', g.favorite ? '★  Remove from favorites' : '☆  Add to favorites'],
       ...(g.stream ? [['steampage', 'Show in Steam']] : []),
       ['guides', 'Search the web for guides'],
       ...(g.source === 'Custom' ? [['remove', 'Remove from CouchDeck']] : [['store', 'Open store page']]),
+      ...(steamGame && !g.install ? [['uninstall', 'Uninstall…']] : []),
+      ...(steamGame && g.install && g.install.kind !== 'uninstalling' ? [['uninstall', 'Stop installing…']] : []),
       ['close', 'Back'],
     ];
     items.forEach(([a, t]) => {
       const b = document.createElement('button');
-      b.className = 'btn focusable' + (a === 'play' ? ' primary' : '');
+      b.className = 'btn focusable' + (a === 'play' || a === 'status' ? ' primary' : '');
       b.dataset.action = 'd-' + a;
       b.textContent = t;
       acts.appendChild(b);
     });
-    openOverlay('details', acts.firstElementChild);
+    openOverlay('details', acts.firstElementChild, { silent });
   }
 
   async function launchGame(g) {
     if (!g) return;
+    if (g.install) { toast(`${g.name}: ${installText(g.install, true)}. It can be played when Steam has finished`, 4000); return; }
     step(`Play: ${g.name}`);
     window.Sound.play('launch');
     toast(g.stream ? `Asking Steam to stream ${g.name} from your other PC…` : `Launching ${g.name}…`, 3500, true);
@@ -841,7 +926,13 @@
   });
   // Going Home or to Power from the quick menu also puts away the on-screen keyboard, which used to stay open over
   // the new section and catch every button press.
-  deck.quick.onGoto((view) => { if (window.OSK.isOpen) window.OSK.close(); if (state.overlay) closeOverlay({ silent: true }); showView(view); });
+  deck.quick.onGoto((view) => {
+    if (window.OSK.isOpen) window.OSK.close();
+    if (state.overlay) closeOverlay({ silent: true });
+    // Guide held: Power options with Sleep picked.
+    if (view === 'power-sleep') { showView('power'); const t = $('#view-power [data-value="sleep"]'); if (t) setFocus(t, { silent: true }); return; }
+    showView(view);
+  });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) quick.volume = a.volume;
     if (typeof a.mute === 'boolean') quick.mute = a.mute;
@@ -1277,6 +1368,7 @@
         ? { label: 'Startup animation', desc: 'Off while extreme performance mode is on', value: 'Off', run: () => extremeNote() }
         : { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
+      { label: 'Turn on and play', desc: 'Like a console: CouchDeck starts with Windows and keeps the screen if other startup apps pop up, and comes back after sleep. Exit to desktop is in Power options', value: s.consoleStart && s.startWithWindows ? 'On' : 'Off', run: () => consoleStartMenu() },
       { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
       { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
       { label: 'Show demo games if none are installed', value: s.showDemoGames ? 'On' : 'Off', run: async () => { await toggleSetting('showDemoGames'); rescan(); } },
@@ -1301,7 +1393,7 @@
       s.extremePerformance
         ? { label: 'Quick menu in games', desc: 'Extreme performance mode: the Xbox button brings CouchDeck forward with the quick menu (no extra overlay window)', value: 'Switch to CouchDeck', run: () => extremeNote() }
         : { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
-      { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with a Stream button (Steam Remote Play from your other PC). A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
+      { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with Stream (Steam Remote Play from your other PC) and Install buttons. A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
       s.extremePerformance
         ? { label: 'Discord section', desc: 'Off while extreme performance mode is on. Discord still opens as a normal web page', value: 'Off', run: () => extremeNote() }
         : { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
@@ -1309,6 +1401,20 @@
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
   }
+  // ---------- Turn on and play ----------
+  function consoleStartMenu() {
+    const on = !!(state.settings.consoleStart && state.settings.startWithWindows);
+    openMenu('Turn on and play', [
+      on ? { label: 'Turn off', run: () => saveSetting({ consoleStart: false }) }
+        : { label: 'Turn on', run: async () => { await saveSetting({ consoleStart: true }); toast('On. CouchDeck now starts with Windows and stays in front', 4000); } },
+      { label: 'Back', run: () => {} },
+    ], { body: {
+      intro: 'CouchDeck starts as soon as you sign in to Windows, takes the screen back for the first minute and a half if a startup app (Steam, a launcher, an update pop-up) covers it, and comes back in front when the PC wakes from sleep.',
+      list: ['To get back to the desktop: Power options > Exit to desktop', 'Hold the Xbox button for a second for Power options (Sleep is picked)'],
+      outro: 'To skip the Windows password and the desktop wait, Windows needs two of its own settings changed. They\'re in the release notes.',
+    } });
+  }
+
   // ---------- performance mode: Off / On / Extreme ----------
   const PERF_NAMES = { off: 'Off', on: 'On', extreme: 'Extreme' };
   const PERF_DESC = {
@@ -1703,6 +1809,9 @@
       case 'filter': state.libFilter = el.dataset.value; renderLibrary(); window.Sound.play('select'); break;
       case 'd-play': { const g = state.detailsGame; closeOverlay({ silent: true }); launchGame(g); break; }
       case 'd-guides': openWeb(`${state.detailsGame.name} guide`, true); break;
+      case 'd-install': installFlow(state.detailsGame); break;
+      case 'd-uninstall': uninstallGameFlow(state.detailsGame, !!state.detailsGame.install); break;
+      case 'd-status': { const g = state.detailsGame; toast(`${g.name}: ${installText(g.install, true)}. It can be played when Steam has finished`, 4000); break; }
       case 'd-steampage': { const g = state.detailsGame; closeOverlay({ silent: true }); deck.steamPage(g.id); break; }
       case 'd-store': {
         const m = state.detailsGame.id.match(/^(?:steam|demo|stream):(\d+)/);
@@ -1910,7 +2019,7 @@
   // If the page in front stops passing the controller on, read it here so the user is never stuck.
   let padAliveAt = 0;
   deck.browser.onPadAlive(() => { padAliveAt = performance.now(); });
-  window.Input.fallback = (pressedAt) => state.view === 'browser' && !state.overlay && !window.OSK.isOpen &&
+  window.Input.fallback = (pressedAt) => !steamBox && state.view === 'browser' && !state.overlay && !window.OSK.isOpen &&
     performance.now() - padAliveAt > 1200 && (pressedAt === undefined || padAliveAt < pressedAt - 400);
   deck.onToast((msg) => toast(msg, 3200));
   deck.onPlaytime(({ id, playtime }) => {
@@ -1979,7 +2088,7 @@
     if (f && !f.closest('.card') && !f.closest('.setting') && !f.closest('#osk') && !f.closest('.menu-item') && !f.closest('.tile') && !f.closest('.quick-item')) { setFocus(f); activate(f); }
   });
 
-  const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0].join('|')).join('\n');
+  const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0, g.install ? g.install.kind : ''].join('|')).join('\n');
   deck.browser.onState(renderTabs);
   deck.browser.onEmpty(() => showView('home'));
   deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });

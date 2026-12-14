@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld('deck', {
     onProgress: (fn) => on('update:progress', fn),
   },
   launch: (id) => ipcRenderer.invoke('lib:launch', id),
+  steam: {
+    box: (kind, id) => ipcRenderer.invoke('steam:box', kind, id), // 'install' | 'uninstall'
+    onChange: (fn) => on('steam:change', fn),
+  },
   openGamesConfig: () => ipcRenderer.invoke('lib:openConfig'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   power: (action) => ipcRenderer.invoke('sys:power', action),
