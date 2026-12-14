@@ -118,11 +118,12 @@
       default: return;
     }
     focus = 0; renderedKeys = [];
+    render(); // main answers with the new state right away; this covers the times it has nothing new to say
   }
   deck.bt.onUpdate((st) => {
     btState = st;
     const had = window.BtView.available(q.bt);
-    q.bt = st ? st.radio : null;
+    q.bt = st && st.radio ? st.radio : q.bt;
     if (!isOpen) return;
     if (mode === 'bt' || had !== window.BtView.available(q.bt)) render();
   });
@@ -155,7 +156,7 @@
     if (mode === 'bt') deck.bt.close();
     Object.assign(q, await deck.quick.state());
     btState = await deck.bt.state();
-    if (btState && btState.radio !== undefined) q.bt = btState.radio;
+    if (btState && btState.radio) q.bt = btState.radio;
     mode = 'main'; focus = 0; btUi = {}; renderedKeys = [];
     if (q.helper) { deck.quick.audio(); deck.quick.battery(); }
     render();

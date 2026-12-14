@@ -244,3 +244,44 @@ test('the PowerShell script carries the C# and keeps WinRT out of the compiled p
   assert.ok(!/using Windows\./.test(bt.CS), 'no WinRT references in the C# (Windows PowerShell\'s compiler may not find them)');
   assert.ok(!/HashSet|System\.Linq|dynamic /.test(bt.CS), 'only assemblies Windows PowerShell loads by default');
 });
+
+test('a helper that never answers a pairing or a forget doesn\'t leave the screen waiting', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { h, b, last } = setup();
+  b.open();
+  h.say({ type: 'radio', state: 'on' });
+  h.say({ type: 'devices', list: [dev({ id: 'x', name: 'Xbox Wireless Controller', le: true }), dev({ id: 'p', name: 'Old speaker', paired: true, major: 4, minor: 5 })] });
+  b.pair('x');
+  t.mock.timers.tick(111000);
+  assert.strictEqual(last().job.step, 'failed');
+  assert.match(BtView.view(last()).note, /didn't answer in time/);
+  assert.strictEqual(h.sent[h.sent.length - 1].cmd, 'cancel');
+  b.dismiss();
+  b.forget('p');
+  t.mock.timers.tick(46000);
+  assert.strictEqual(last().job.step, 'info');
+  assert.match(last().job.message, /didn't answer/);
+  b.stop();
+});
+
+test('check(): a helper that failed is looked at again after 10 minutes; Extreme mode\'s "unknown" shows the entry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { h, b } = setup();
+  b.check();
+  h.say({ type: 'error', fatal: true, message: 'x' });
+  assert.strictEqual(b.radio(), 'error');
+  b.check();
+  assert.strictEqual(h.sent.filter((c) => c.cmd === 'radio').length, 1);
+  t.mock.timers.tick(10 * 60000 + 1);
+  b.check();
+  assert.strictEqual(h.sent.filter((c) => c.cmd === 'radio').length, 2);
+  assert.strictEqual(BtView.available('unknown'), true);
+  b.stop();
+});
+
+test('the PowerShell script gives up on a pairing or forget Windows never finishes, and restarts searches gently', () => {
+  assert.ok(bt.PS.includes("status = 'Timeout'; message = 'no answer after cancel'"));
+  assert.ok(/forgetresult'; id = \$forget\.id; ok = \$false; status = 'Timeout'/.test(bt.PS));
+  assert.ok(bt.PS.includes("$s -eq 'Aborted' -and $age -gt 4"));
+  assert.ok(bt.PS.includes('Add-Type -IgnoreWarnings -TypeDefinition'));
+});

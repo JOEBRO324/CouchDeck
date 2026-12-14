@@ -196,8 +196,8 @@ works and looks as before.
   - Failures and timeouts say what happened and offer Try again. Device names stay out of bug reports. If pairing
     misbehaves, bluetooth-log.txt in CouchDeck's settings folder has the details.
   - Bluetooth runs in its own small helper that starts when the menu opens and stops soon after it closes, so the
-    Guide button keeps working whatever happens there. In Extreme performance mode it skips the background check
-    and refreshes the list less often.
+    Guide button keeps working whatever happens there. In Extreme performance mode nothing about Bluetooth runs
+    until you open the entry, and the list refreshes less often.
 
 ## What's new in 0.4.8
 

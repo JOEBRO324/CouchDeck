@@ -1082,8 +1082,12 @@ steaminstall.init({
 });
 let fakeSteamStart = 0;
 ipcMain.handle('quick:state', () => {
-  if (bt) bt.check(); // a first answer, or a fresh look after a "no Bluetooth" (a USB adapter plugged in later)
-  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: bt ? bt.radio() : null };
+  // A first answer, or a fresh look after a "no Bluetooth" (a USB adapter plugged in later). Extreme performance mode
+  // starts nothing extra while you play: the entry shows, and Bluetooth is looked at only when you open it.
+  let radio = bt ? bt.radio() : null;
+  if (bt && !extremeMode()) bt.check();
+  else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: radio };
 });
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();

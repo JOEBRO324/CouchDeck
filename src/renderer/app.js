@@ -858,7 +858,7 @@
     quickOn = true;
     Object.assign(quick, await deck.quick.state());
     btState = await deck.bt.state();
-    if (btState && btState.radio !== undefined) quick.bt = btState.radio;
+    if (btState && btState.radio) quick.bt = btState.radio;
     if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
     if (window.OSK.isOpen) window.OSK.close(); // the keyboard would otherwise keep every button and the menu couldn't be used
     if (state.overlay && state.overlay !== 'quick') closeOverlay({ silent: true });
@@ -990,6 +990,7 @@
       default: return;
     }
     btFresh = true; // the next drawing starts on its first row
+    renderBt(false); // main answers with the new state right away; this covers the times it has nothing new to say
   }
   let btFresh = false;
   function renderBt(first, fresh) {
@@ -1035,7 +1036,7 @@
   deck.bt.onUpdate((st) => {
     btState = st;
     const had = window.BtView.available(quick.bt);
-    quick.bt = st ? st.radio : null;
+    quick.bt = st && st.radio ? st.radio : quick.bt;
     if (btOpen) renderBt(false);
     else if (state.overlay === 'quick' && had !== window.BtView.available(quick.bt)) renderQuick();
   });

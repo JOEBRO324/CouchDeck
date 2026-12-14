@@ -90,7 +90,7 @@ $ErrorActionPreference = 'Stop'
 function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 5)); [Console]::Out.Flush() }
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
-  Add-Type -TypeDefinition @'
+  Add-Type -IgnoreWarnings -TypeDefinition @'
 ${CS}
 '@
   $null = [Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime]
@@ -128,15 +128,30 @@ $LE = '{bb7bb05e-5972-42b5-94fc-76eaa7084d49}'
 $baseProps = @('System.Devices.Aep.IsConnected', 'System.Devices.Aep.IsPresent', 'System.Devices.Aep.SignalStrength')
 $classicProps = $baseProps + @('System.Devices.Aep.Bluetooth.Cod.Major', 'System.Devices.Aep.Bluetooth.Cod.Minor')
 $leProps = $baseProps + @('System.Devices.Aep.Bluetooth.Le.IsConnectable', 'System.Devices.Aep.Bluetooth.Le.Appearance.Category', 'System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory')
-function NewWatcher($proto, $props, $tag) {
+function MakeWatcher($proto, $props, $tag) {
   $aqs = 'System.Devices.Aep.ProtocolId:="' + $proto + '"'
   $kind = [Windows.Devices.Enumeration.DeviceInformationKind]::AssociationEndpoint
-  try { $w = [Windows.Devices.Enumeration.DeviceInformation]::CreateWatcher($aqs, [string[]]$props, $kind) }
-  catch { Say @{ type = 'log'; message = "watcher $tag with extra properties failed, trying the basic ones: $_" }; $w = [Windows.Devices.Enumeration.DeviceInformation]::CreateWatcher($aqs, [string[]]$baseProps, $kind) }
+  $w = [Windows.Devices.Enumeration.DeviceInformation]::CreateWatcher($aqs, [string[]]$props, $kind)
   [CDBt]::Listen($w, 'Added', "added:$tag", $false)
   [CDBt]::Listen($w, 'Updated', "updated:$tag", $false)
   [CDBt]::Listen($w, 'Removed', "removed:$tag", $false)
-  return @{ w = $w; tag = $tag; at = [DateTime]::UtcNow }
+  return $w
+}
+function NewWatcher($proto, $props, $tag) {
+  try { $w = MakeWatcher $proto $props $tag; $basic = $false }
+  catch { Say @{ type = 'log'; message = "watcher $tag with extra properties failed, trying the basic ones: $_" }; $w = MakeWatcher $proto $baseProps $tag; $basic = $true }
+  return @{ w = $w; tag = $tag; proto = $proto; basic = $basic; at = [DateTime]::MinValue }
+}
+# Windows checks the extra properties only when the search starts: if it refuses them, start again with the basic ones.
+function StartWatcher($x) {
+  $x.at = [DateTime]::UtcNow
+  try { $x.w.Start() }
+  catch {
+    if ($x.basic) { throw }
+    Say @{ type = 'log'; message = "watcher $($x.tag) didn't start with extra properties, using the basic ones: $_" }
+    $x.w = MakeWatcher $x.proto $baseProps $x.tag; $x.basic = $true
+    $x.w.Start()
+  }
 }
 function DevJson($id, $ent) {
   $d = $ent.info
@@ -167,12 +182,13 @@ while ($true) {
           $null = OpWait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
           $r = BtRadio
           if ($r -ne $null) { $res = OpWait ($r.SetStateAsync([Windows.Devices.Radios.RadioState]::On)) ([Windows.Devices.Radios.RadioAccessStatus]); Say @{ type = 'log'; message = "turn on: $res" } }
-          Start-Sleep -Milliseconds 700
+          # The adapter takes a moment to come on: wait up to about 4 seconds before answering.
+          for ($i = 0; $i -lt 8; $i++) { Start-Sleep -Milliseconds 500; $r = BtRadio; if ($r -ne $null -and "$($r.State)" -eq 'On') { break } }
           SayRadio
         }
         'scan' {
           if ($watchers.Count -eq 0) { $watchers = @((NewWatcher $CLASSIC $classicProps 'bt'), (NewWatcher $LE $leProps 'le')) }
-          foreach ($x in $watchers) { $s = "$($x.w.Status)"; if ($s -eq 'Created' -or $s -eq 'Stopped' -or $s -eq 'Aborted') { $x.w.Start(); $x.at = [DateTime]::UtcNow } }
+          foreach ($x in $watchers) { $s = "$($x.w.Status)"; if ($s -eq 'Created' -or $s -eq 'Stopped' -or $s -eq 'Aborted') { StartWatcher $x } }
           $scanning = $true; $dirty = $true
         }
         'stopscan' {
@@ -207,7 +223,8 @@ while ($true) {
         'forget' {
           $ent = $devs[[string]$cmd.id]
           if ($ent -eq $null) { Say @{ type = 'forgetresult'; id = [string]$cmd.id; ok = $false; status = 'Gone' } }
-          else { $forget = @{ id = [string]$cmd.id; task = (OpTask ($ent.info.Pairing.UnpairAsync()) ([Windows.Devices.Enumeration.DeviceUnpairingResult])) } }
+          elseif ($forget -ne $null) { Say @{ type = 'forgetresult'; id = [string]$cmd.id; ok = $false; status = 'Busy' } }
+          else { $forget = @{ id = [string]$cmd.id; at = [DateTime]::UtcNow; task = (OpTask ($ent.info.Pairing.UnpairAsync()) ([Windows.Devices.Enumeration.DeviceUnpairingResult])) } }
         }
         'quit' { break }
       }
@@ -262,7 +279,15 @@ while ($true) {
       Say @{ type = 'pairresult'; id = $pairing.id; ok = ($status -eq 'Paired' -or $status -eq 'AlreadyPaired'); status = $status; message = $msg; pin = $pairing.pin }
       Finish $pairing.held $false
       $pairing = $null; $dirty = $true
-    } elseif (([DateTime]::UtcNow - $pairing.at).TotalSeconds -gt 75) { Finish $pairing.held $false; $pairing.held = $null; $pairing.timedOut = $true; $pairing.cts.Cancel(); $pairing.at = [DateTime]::UtcNow.AddHours(1) }
+    } elseif ($pairing.timedOut -and ([DateTime]::UtcNow - $pairing.at).TotalSeconds -gt 15) {
+      # Cancelled 15 seconds ago and Windows still hasn't finished: stop waiting for it.
+      Say @{ type = 'pairresult'; id = $pairing.id; ok = $false; status = 'Timeout'; message = 'no answer after cancel'; pin = $pairing.pin }
+      $pairing = $null; $dirty = $true
+    } elseif (-not $pairing.timedOut -and ([DateTime]::UtcNow - $pairing.at).TotalSeconds -gt 75) { Finish $pairing.held $false; $pairing.held = $null; $pairing.timedOut = $true; $pairing.cts.Cancel(); $pairing.at = [DateTime]::UtcNow }
+  }
+  if ($forget -ne $null -and -not $forget.task.IsCompleted -and ([DateTime]::UtcNow - $forget.at).TotalSeconds -gt 30) {
+    Say @{ type = 'forgetresult'; id = $forget.id; ok = $false; status = 'Timeout' }
+    $forget = $null
   }
   if ($forget -ne $null -and $forget.task.IsCompleted) {
     $status = 'Error'
@@ -274,9 +299,13 @@ while ($true) {
   # still show up (not while pairing: that goes better with the radio to itself).
   if ($scanning -and $pairing -eq $null) {
     foreach ($x in $watchers) {
-      $s = "$($x.w.Status)"
-      if ($s -eq 'EnumerationCompleted' -and ([DateTime]::UtcNow - $x.at).TotalSeconds -gt 30) { $x.w.Stop() }
-      elseif ($s -eq 'Stopped' -or $s -eq 'Aborted') { $x.w.Start(); $x.at = [DateTime]::UtcNow }
+      try {
+        $s = "$($x.w.Status)"; $age = ([DateTime]::UtcNow - $x.at).TotalSeconds
+        if ($s -eq 'EnumerationCompleted' -and $age -gt 30) { $x.w.Stop() }
+        elseif ($s -eq 'Stopped' -and $age -gt 1) { StartWatcher $x }
+        # Aborted: usually Bluetooth was turned off. Say so (the screen offers to turn it on) and try again now and then.
+        elseif ($s -eq 'Aborted' -and $age -gt 4) { SayRadio; StartWatcher $x }
+      } catch { Say @{ type = 'log'; message = "watcher $($x.tag): $_" } }
     }
   }
   if ($dirty -and ([DateTime]::UtcNow - $sentAt).TotalMilliseconds -gt 600) {
@@ -467,7 +496,18 @@ function create(deps) {
   const cancelLater = deps.clearTimeout || clearTimeout;
   const throttleMs = deps.throttleMs || (() => 500);
   const s = { radio: null, checkedAt: 0, open: false, raw: [], job: null, outputs: [] };
-  let idleTimer = null; let pushTimer = null; let lastPush = 0; let audioTimer = null;
+  let idleTimer = null; let pushTimer = null; let lastPush = 0; let audioTimer = null; let watchdog = null;
+  // If the helper never answers (it hung, or Windows never finished), the screen mustn't wait forever.
+  function guard(job, ms) {
+    cancelLater(watchdog);
+    watchdog = later(() => {
+      if (s.job !== job || !busy()) return;
+      log(`no answer from the helper (${job.step})`);
+      if (job.step === 'forgetting') s.job = { id: job.id, name: job.name, kind: job.kind, step: 'info', message: `Couldn't forget ${job.name}: Windows didn't answer. Try again in a moment.` };
+      else { t.send({ cmd: 'cancel' }); s.job = { id: job.id, name: job.name, kind: job.kind, step: 'failed', message: failText('Timeout', job.name) }; }
+      pushNow();
+    }, ms);
+  }
 
   function snapshot() {
     const { found, paired } = tidy(s.raw);
@@ -560,8 +600,8 @@ function create(deps) {
     // Is there Bluetooth? Asked once in the background and when the quick menu opens (a "no" is asked again
     // after 10 minutes, for a USB adapter plugged in later).
     check() {
-      if (s.radio === 'on' || s.radio === 'off' || s.radio === 'error') return;
-      if (s.radio === 'none' && now() - s.checkedAt < 10 * 60000) return;
+      if (s.radio === 'on' || s.radio === 'off' || s.radio === 'turning') return;
+      if ((s.radio === 'none' || s.radio === 'error') && now() - s.checkedAt < 10 * 60000) return;
       if (s.open || t.running()) { t.send({ cmd: 'radio' }); return; }
       if (ensure()) t.send({ cmd: 'radio' });
     },
@@ -588,6 +628,7 @@ function create(deps) {
       const d = found.concat(paired).find((x) => x.id === id) || s.raw.find((x) => x.id === id);
       if (!d) return;
       s.job = { id, name: d.name, kind: d.kind || kindOf(d), step: 'pairing', before: s.outputs.map((o) => o.id) };
+      guard(s.job, 110000);
       log(`pairing a ${s.job.kind}`);
       t.send({ cmd: 'pair', id });
       pushNow();
@@ -610,6 +651,7 @@ function create(deps) {
       const d = s.raw.find((x) => x.id === id);
       if (!d) return;
       s.job = { id, name: String(d.name || '').trim(), kind: kindOf(d), step: 'forgetting' };
+      guard(s.job, 45000);
       t.send({ cmd: 'forget', id });
       pushNow();
     },
@@ -630,7 +672,7 @@ function create(deps) {
         if (o) { job.output = { id: o.id, name: o.name, isDefault: !!o.isDefault }; job.waitingOutput = false; cancelLater(audioTimer); pushNow(); }
       }
     },
-    stop() { cancelLater(idleTimer); cancelLater(pushTimer); cancelLater(audioTimer); t.stop(); },
+    stop() { cancelLater(idleTimer); cancelLater(pushTimer); cancelLater(audioTimer); cancelLater(watchdog); t.stop(); },
   };
 }
 

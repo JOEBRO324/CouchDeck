@@ -81,8 +81,9 @@
     return { type: 'back' };
   }
 
-  // Show the menu entry? Only with a Bluetooth adapter (on or off).
-  const available = (radio) => radio === 'on' || radio === 'off' || radio === 'turning';
+  // Show the menu entry? Only with a Bluetooth adapter (on or off), or before CouchDeck has looked.
+  // 'unknown': Extreme performance mode doesn't look before you open it.
+  const available = (radio) => radio === 'on' || radio === 'off' || radio === 'turning' || radio === 'unknown';
 
   const api = { view, backAct, available, TITLE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
