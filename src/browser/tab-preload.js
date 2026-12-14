@@ -131,12 +131,15 @@ ipcRenderer.on('osk:commit', (_e, { text, submit }) => {
   const el = lastField;
   if (!el || !el.isConnected) return;
   el.focus();
+  // The field can be inside a same-site frame (older rich text editors): work on that frame's own document.
+  const doc = el.ownerDocument || document;
+  const win = doc.defaultView || window;
   if (el.isContentEditable) {
-    document.execCommand('selectAll');
-    document.execCommand('insertText', false, text);
+    doc.execCommand('selectAll');
+    doc.execCommand('insertText', false, text);
   } else {
     // Use the native setter so React/Vue-style pages notice the change.
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));

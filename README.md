@@ -199,6 +199,11 @@ Extreme performance mode, and lighter everywhere:
   and catching every button.
 - Fixed: exiting or turning off within 20 seconds of the last saved play time could lose those seconds. With the ad
   blocker turned off, CouchDeck no longer keeps trying to download its lists.
+- Fixed: an update download on a nearly full drive (easy on a 32 GB compute stick) stopped at the same percentage
+  forever and could show a JavaScript error box. It now stops, deletes the half-downloaded file and says there
+  isn't enough free space.
+- Fixed: typing with the on-screen keyboard into a rich text box that sits inside a frame (some forums and older
+  sites) didn't put the text in the box.
 
 ## What's new in 0.4.4
 
