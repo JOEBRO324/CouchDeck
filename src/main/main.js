@@ -424,6 +424,7 @@ function startGuard(ms, takes) {
   startGuardUntil = Date.now() + ms;
   startGuardLeft = takes;
   let behind = 0;
+  let tried = 0; // takes so far in this guard
   startGuardTimer = setInterval(() => {
     if (Date.now() > startGuardUntil || startGuardLeft <= 0 || !win || win.isDestroyed()) return endStartGuard();
     const busy = gameSession || steaminstall.boxOpen() || quickVisible() || bugPending || minimizedByUser;
@@ -432,11 +433,13 @@ function startGuard(ms, takes) {
     if (++behind < 2) return; // covered for two checks in a row, not just a window flashing past
     behind = 0;
     startGuardLeft--;
+    tried++;
     bugreport.note('app', 'turn on and play: another window covered CouchDeck, taking the screen back');
-    // Windows only hands the screen (and the controller) back through the helper. If something covers CouchDeck
-    // before the intro's title is up, the helper hasn't started yet: start it now (the intro is covered anyway),
-    // so the next check can really give CouchDeck the controller.
-    if (!winhelper.isReady()) startupClear();
+    // Windows may only hand the controller back through the helper. If something still covers CouchDeck after one
+    // plain try, before the intro's title is up, the helper hasn't started yet: start it now (the intro is covered
+    // anyway), so the next check can really give CouchDeck the controller. Not on the first try, so a window that
+    // only took focus for a moment doesn't start the heavy work over the intro.
+    if (tried > 1 && !winhelper.isReady()) startupClear();
     if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
     bringLauncherForward();
     if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
