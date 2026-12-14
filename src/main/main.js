@@ -84,6 +84,10 @@ function loadSettings() {
       try { fs.copyFileSync(settingsPath(), settingsPath() + '.damaged'); } catch { /* not important */ }
     }
   }
+  // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  for (const k of ['recent', 'playtime']) if (!isObj(settings[k])) settings[k] = {};
+  for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
   // First-run setup: only for a brand-new install; people updating from an older version skip it.
   if (settings.setupDone === undefined) settings.setupDone = existed;
   if (DEV && process.env.COUCHDECK_SETUP) settings.setupDone = false; // test hook

@@ -188,6 +188,17 @@ Extreme performance mode, and lighter everywhere:
   Library from loading.
 - Fixed: the quick menu always opened on the main display, even when CouchDeck was on a TV that isn't the main
   display. It now opens on the screen CouchDeck is on.
+- Fixed: leaving a full-screen video (for Home, or another tab) and then opening another page showed that page full
+  screen with no way back to the tab strip. Full screen now belongs to the video's own tab, and switching tabs takes
+  the video out of full screen.
+- Fixed: a game in your custom games list with a number as its name, or a cover that wasn't text, stopped the whole
+  Library (or all custom games) from loading, and launch options written as one line of text were ignored.
+- Fixed: a hand-edited settings.json with an empty value where a list belongs (for example recent games) broke the
+  Library every time.
+- Fixed: opening the quick menu, or going Home from it, while the on-screen keyboard was up left the keyboard open
+  and catching every button.
+- Fixed: exiting or turning off within 20 seconds of the last saved play time could lose those seconds. With the ad
+  blocker turned off, CouchDeck no longer keeps trying to download its lists.
 
 ## What's new in 0.4.4
 

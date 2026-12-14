@@ -694,6 +694,7 @@
   async function openQuick() {
     Object.assign(quick, await deck.quick.state());
     if (quick.helper) { deck.quick.audio(); deck.quick.battery(); }
+    if (window.OSK.isOpen) window.OSK.close(); // the keyboard would otherwise keep every button and the menu couldn't be used
     if (state.overlay && state.overlay !== 'quick') closeOverlay({ silent: true });
     renderQuick();
     openOverlay('quick', $('#quick-items .quick-item'));
@@ -762,7 +763,9 @@
   }
   // The quick menu itself now lives in its own overlay window (quick.html); it can send us to a view.
   deck.quick.onOpenLauncher(() => openQuick());
-  deck.quick.onGoto((view) => { if (state.overlay) closeOverlay({ silent: true }); showView(view); });
+  // Going Home or to Power from the quick menu also puts away the on-screen keyboard, which used to stay open over
+  // the new section and catch every button press.
+  deck.quick.onGoto((view) => { if (window.OSK.isOpen) window.OSK.close(); if (state.overlay) closeOverlay({ silent: true }); showView(view); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) quick.volume = a.volume;
     if (typeof a.mute === 'boolean') quick.mute = a.mute;
