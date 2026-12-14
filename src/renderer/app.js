@@ -26,7 +26,9 @@
   // ---------- recent steps, for bug reports ----------
   // The last 60 screens, pop-ups and messages, kept only in memory and sent along when you save a bug report.
   const uiSteps = [];
+  let moves = 0; // counts screens and pop-ups (not messages): has the person done anything since?
   function step(text) {
+    if (!String(text).startsWith('Message:')) moves++;
     const d = new Date();
     const p2 = (n) => String(n).padStart(2, '0');
     uiSteps.push(`${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${String(text).slice(0, 200)}`);
@@ -820,9 +822,11 @@
   ];
   let bugAsk = null; // { overGame } while the note question is up
   deck.bug.onAsk((info) => {
+    const ask = { overGame: !!info.overGame };
+    // An update is downloading and its progress pop-up can't be covered: save straight away, without a note.
+    if (updateLocked) { bugAsk = null; saveBug(ask, ''); return; }
     if (window.OSK.isOpen) window.OSK.close();
     if (state.overlay) closeOverlay({ silent: true });
-    const ask = { overGame: !!info.overGame };
     bugAsk = ask;
     const shot = info.screenshot ? 'The screenshot and the recent log are ready.' : `The recent log is ready. No screenshot: ${info.shotNote || 'it couldn\'t be taken'}.`;
     const where = info.where === 'Google Drive' ? `Saves to Google Drive (${info.place})` : info.missing
@@ -847,10 +851,16 @@
     });
     updateHints();
   }
+  // Over a game: back to it once the message has been read, unless you've moved on (opened the quick menu, say).
+  function backToGame(ask, ms) {
+    if (!ask.overGame) return;
+    const at = moves;
+    setTimeout(() => { if (moves === at && !state.overlay && !window.OSK.isOpen) deck.quick.resume(); }, ms);
+  }
   function cancelBug(ask) {
     deck.bug.cancel();
     toast('Bug report not saved', 2200);
-    if (ask.overGame) setTimeout(() => deck.quick.resume(), 900);
+    backToGame(ask, 900);
   }
   async function saveBug(ask, note) {
     toast('Saving the bug report…', 8000, true);
@@ -865,7 +875,7 @@
       window.Sound.play('error');
       toast(`Couldn't save the bug report: ${String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 6500);
     }
-    if (ask.overGame) setTimeout(() => deck.quick.resume(), 2500); // let the message be read, then back to the game
+    backToGame(ask, 2500);
     refreshBugWhere();
   }
   // What was on screen, in words (for the report).
@@ -882,7 +892,7 @@
   // Settings > Bug reports
   async function refreshBugWhere() {
     try { state.bugWhere = await deck.bug.where(); } catch { state.bugWhere = null; }
-    if (state.booted && !(state.view === 'settings' && state.overlay)) renderSettings();
+    if (state.booted && state.view === 'settings' && !state.overlay) renderSettings();
   }
   function bugWhereText() {
     const w = state.bugWhere;

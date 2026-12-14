@@ -72,21 +72,35 @@ function driveCandidates(env, platform) {
   if (home) list.push(path.win32.join(home, 'My Drive'), path.win32.join(home, 'Google Drive', 'My Drive'), path.win32.join(home, 'Google Drive'));
   return list;
 }
-function isDir(p, stat = fs.statSync) { try { return stat(p).isDirectory(); } catch { return false; } }
+// Every check is asynchronous with a time limit: a mapped network drive that's offline (a NAS, say) or a stuck
+// Google Drive can take many seconds to answer, and CouchDeck must never freeze while it waits. A check still
+// running from last time is reused rather than started again.
+const probes = new Map();
+function isDir(p, stat = fs.promises.stat, ms = 2500) {
+  let run = probes.get(p);
+  if (!run) {
+    run = Promise.resolve().then(() => stat(p)).then((st) => !!(st && st.isDirectory()), () => false);
+    probes.set(p, run);
+    run.then(() => { if (probes.get(p) === run) probes.delete(p); });
+  }
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r(false), ms); });
+  return Promise.race([run, late]).finally(() => clearTimeout(timer));
+}
 
-// custom: a folder picked in Settings (it should be inside Google Drive). Returns where the next report goes.
-function destination({ custom, userData, env = process.env, platform = process.platform, stat = fs.statSync }) {
+// custom: a folder picked in Settings (it should be inside Google Drive). Resolves to where the next report goes.
+async function destination({ custom, userData, env = process.env, platform = process.platform, stat = fs.promises.stat, ms = 2500 }) {
   const join = platform === 'win32' ? path.win32.join : path.join;
+  const local = join(userData, 'bug-reports');
   if (custom) {
-    if (isDir(custom, stat)) return { kind: 'custom', dir: custom, label: custom };
+    if (await isDir(custom, stat, ms)) return { kind: 'custom', dir: custom, label: custom };
     // A chosen folder that isn't there right now (Google Drive not started yet, say): don't lose the report.
-    const local = join(userData, 'bug-reports');
     return { kind: 'local', dir: local, label: local, missing: custom };
   }
-  for (const c of driveCandidates(env, platform)) {
-    if (isDir(c, stat)) { const dir = join(c, FOLDER_NAME); return { kind: 'drive', dir, label: dir }; }
-  }
-  const local = join(userData, 'bug-reports');
+  const list = driveCandidates(env, platform);
+  const found = await Promise.all(list.map((c) => isDir(c, stat, ms)));
+  const i = found.indexOf(true);
+  if (i >= 0) { const dir = join(list[i], FOLDER_NAME); return { kind: 'drive', dir, label: dir }; }
   return { kind: 'local', dir: local, label: local };
 }
 
@@ -96,9 +110,10 @@ function folderStamp(t) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
 }
-function uniqueDir(base) {
+async function exists(p) { try { await fs.promises.access(p); return true; } catch { return false; } }
+async function uniqueDir(base) {
   let dir = base;
-  for (let i = 2; fs.existsSync(dir); i++) dir = `${base} (${i})`;
+  for (let i = 2; await exists(dir); i++) dir = `${base} (${i})`;
   return dir;
 }
 function section(title, rows) {
@@ -127,24 +142,28 @@ function buildText(r) {
 }
 
 // Writes <dir>/<date time>/screenshot.jpg and report.md (report.md last, so a half-written report has none).
-// If the chosen place can't be written (Google Drive stopped, disk full), it falls back to the local folder.
-function write(r, dest, fallbackDir) {
-  const tryWrite = (root) => {
-    fs.mkdirSync(root, { recursive: true });
-    const dir = uniqueDir(path.join(root, folderStamp(r.at)));
-    fs.mkdirSync(dir);
+// If the chosen place can't be written (Google Drive stopped or stuck, disk full), it falls back to the local folder.
+// Nothing here blocks CouchDeck while Google Drive takes its time.
+async function write(r, dest, fallbackDir, ms = 15000) {
+  const tryWrite = async (root) => {
+    await fs.promises.mkdir(root, { recursive: true });
+    const dir = await uniqueDir(path.join(root, folderStamp(r.at)));
+    await fs.promises.mkdir(dir);
     let shotFile = null;
+    let shotNote = r.shotNote;
     if (r.shot && r.shot.length) {
-      try { fs.writeFileSync(path.join(dir, 'screenshot.jpg'), r.shot); shotFile = 'screenshot.jpg'; } catch (e) { r.shotNote = `couldn't save it: ${e.code || e.message}`; }
+      try { await fs.promises.writeFile(path.join(dir, 'screenshot.jpg'), r.shot); shotFile = 'screenshot.jpg'; } catch (e) { shotNote = `couldn't save it: ${e.code || e.message}`; }
     }
-    fs.writeFileSync(path.join(dir, 'report.md'), buildText({ ...r, shotFile }));
+    await fs.promises.writeFile(path.join(dir, 'report.md'), buildText({ ...r, shotFile, shotNote }));
     return dir;
   };
   try {
-    return { ...dest, folder: tryWrite(dest.dir) };
+    let timer;
+    const late = new Promise((_r, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('it took too long'), { code: 'took too long' })), ms); });
+    try { return { ...dest, folder: await Promise.race([tryWrite(dest.dir), late]) }; } finally { clearTimeout(timer); }
   } catch (e) {
     if (!fallbackDir || dest.dir === fallbackDir) throw e;
-    const folder = tryWrite(fallbackDir);
+    const folder = await tryWrite(fallbackDir);
     return { kind: 'local', dir: fallbackDir, label: fallbackDir, folder, failed: dest.label, reason: e.code || e.message };
   }
 }

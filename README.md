@@ -154,12 +154,23 @@ Where reports go:
 - **Google Drive**: with [Google Drive for desktop](https://www.google.com/drive/download/) installed and signed in,
   reports go to a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by
   default, or in your user folder) and upload by themselves.
-- **This PC**: without it, they're saved in `%APPDATA%\couchdeck\bug-reports`.
+- **This PC**: without it, they're saved in `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message
+  saying so, when Google Drive is signed out, stuck, or its drive is full. Offline is fine: Google Drive keeps the
+  report and uploads it when the internet is back.
 - Settings > Bug reports can open the folder, or choose another one (needs a mouse).
 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
-Discord is on screen. The log is a short list kept in memory and nothing is written until you save a report.
+Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.6
+
+- New: **Report a bug** in the quick menu (Xbox button), in a game or in CouchDeck, in every performance mode. It
+  saves a screenshot of what was behind the quick menu, CouchDeck's recent log and an optional note (one press, or
+  typed) into a `Couch Deck bug reports` folder in Google Drive, through Google Drive for desktop. Without Google
+  Drive for desktop, reports are kept on this PC. Settings > Bug reports shows where they go. See "Reporting a bug".
+- The log behind it is a short list in memory: nothing is written to disk until you save a report, and web
+  addresses, keys, tokens and Discord messages are never kept.
 
 ## What's new in 0.4.5
 

@@ -992,8 +992,15 @@ async function captureScreen() {
   if (!src || src.thumbnail.isEmpty()) throw new Error('Windows gave an empty picture');
   return src.thumbnail.toJPEG(80);
 }
+// Where the next report goes (checked without blocking: an offline network drive can take a while to answer).
 function bugDestination() {
   return bugreport.destination({ custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '', userData: USER_DATA() });
+}
+// Discord's page shows private messages: its own section, or discord.com opened in a normal tab (Extreme mode).
+function discordOnScreen() {
+  if (!browserVisible || !activeTab) return false;
+  if (activeTab === discordTab) return true;
+  try { return /(^|\.)discord(app)?\.com$/.test(siteOf(activeTab.view ? activeTab.view.webContents.getURL() : '')); } catch { return false; }
 }
 function bugTabs() {
   const rows = tabs.map((t, i) => `Tab ${i + 1}: ${siteOf(t.view ? t.view.webContents.getURL() : t.sleep && t.sleep.url)}`
@@ -1006,6 +1013,7 @@ async function startBugReport(from) {
   if (bugBusy || !win || win.isDestroyed()) return;
   bugBusy = true;
   try {
+    const destP = bugDestination(); // found while the screen settles
     const overGame = !!gameSession && quickOverGame;
     bugreport.note('report', `Report a bug chosen${overGame ? ' over a game' : ''} (quick menu ${from === 'launcher' ? 'inside CouchDeck' : 'window'})`);
     if (from === 'overlay') {
@@ -1021,7 +1029,7 @@ async function startBugReport(from) {
     } else await wait(300); // the quick menu's closing fade
     const p = { at: Date.now(), overGame, from, game: gameSession ? gameSession.game.name : null, shot: null, shotNote: '' };
     // Discord's page shows private messages, so no screenshot of it (the log still says Discord was showing).
-    const discordShowing = !overGame && browserVisible && activeTab && activeTab === discordTab;
+    const discordShowing = !overGame && discordOnScreen();
     if (discordShowing) p.shotNote = 'skipped because Discord was on screen';
     else {
       try { p.shot = await captureScreen(); } catch (e) {
@@ -1034,7 +1042,7 @@ async function startBugReport(from) {
     p.tabs = bugTabs();
     bugPending = p;
     if (overGame) bringLauncherForward();
-    const dest = bugDestination();
+    const dest = await destP;
     sendUi('bug:ask', { overGame, screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
   } finally { bugBusy = false; }
 }
@@ -1083,13 +1091,13 @@ ipcMain.handle('bug:save', async (_e, payload) => {
     helper,
     scan: library.scanLog.slice(-60),
   };
-  const dest = bugDestination();
-  const res = bugreport.write(report, dest, path.join(USER_DATA(), 'bug-reports'));
+  const dest = await bugDestination();
+  const res = await bugreport.write(report, dest, path.join(USER_DATA(), 'bug-reports'));
   bugreport.note('report', `bug report saved (${res.kind})`);
   return { kind: res.kind, folder: res.folder, place: res.label, failed: res.failed || dest.missing || null, reason: res.reason || (dest.missing ? 'not found' : null) };
 });
-ipcMain.handle('bug:where', () => { const d = bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
-ipcMain.handle('bug:open', () => { const d = bugDestination(); try { fs.mkdirSync(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
+ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
+ipcMain.handle('bug:open', async () => { const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
 ipcMain.handle('bug:pickFolder', async () => {
   const { dialog } = require('electron');
   const r = await dialog.showOpenDialog(win, { title: 'Where should bug reports go? (pick a folder in Google Drive)', properties: ['openDirectory', 'createDirectory'] });
