@@ -163,6 +163,18 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.7
+
+Small fixes, mostly for the quick menu inside CouchDeck (always used in Extreme performance mode, or with Quick menu
+in games: Switch to CouchDeck). Nothing else changes.
+
+- Turning Extreme off no longer brings back the game art from before Extreme went on. Home shows the game you have
+  selected.
+- Pressing the Xbox button again closes the quick menu, like B. It used to open it again.
+- Sound output: picking a device, or pressing B, goes back to the quick menu, with the new device shown. It used to
+  drop you back on the screen you were on.
+- A mouse click on a quick menu row works once. Clicking Mute used to mute and unmute in one go.
+
 ## What's new in 0.4.6
 
 - New: **Report a bug** in the quick menu (Xbox button), in a game or in CouchDeck, in every performance mode. It
