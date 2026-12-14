@@ -201,7 +201,6 @@ let discordTab = null;
 let tabBeforeDiscord = null;
 const DISCORD_URL = (DEV && process.env.COUCHDECK_DISCORD_URL) || 'https://discord.com/app'; // test hook
 function createTab(url, { pinned = false } = {}) {
-  startupClear(); // web pages need the ad blocker
   if (!pinned && tabs.length >= MAX_TABS) closeTab(tabs[0].id);
   const tab = { id: pinned ? 'discord' : nextTabId++, view: null, pinned };
   buildTabView(tab);
@@ -212,6 +211,7 @@ function createTab(url, { pinned = false } = {}) {
 }
 // The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
 function buildTabView(tab) {
+  startupClear(); // web pages need the ad blocker (new tabs, and asleep ones waking up)
   const pinned = tab.pinned;
   const view = new WebContentsView({
     webPreferences: {
@@ -433,6 +433,10 @@ function startGuard(ms, takes) {
     behind = 0;
     startGuardLeft--;
     bugreport.note('app', 'turn on and play: another window covered CouchDeck, taking the screen back');
+    // Windows only hands the screen (and the controller) back through the helper. If something covers CouchDeck
+    // before the intro's title is up, the helper hasn't started yet: start it now (the intro is covered anyway),
+    // so the next check can really give CouchDeck the controller.
+    if (!winhelper.isReady()) startupClear();
     if (!WINDOWED && !win.isFullScreen()) win.setFullScreen(true);
     bringLauncherForward();
     if (winhelper.isReady()) winhelper.send({ cmd: 'focus', value: nativeHandle(win) });
