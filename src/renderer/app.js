@@ -23,6 +23,18 @@
     oskTarget: null,      // 'page' | 'address' | 'search' while the keyboard is open
   };
 
+  // ---------- recent steps, for bug reports ----------
+  // The last 60 screens, pop-ups and messages, kept only in memory and sent along when you save a bug report.
+  const uiSteps = [];
+  let moves = 0; // counts screens and pop-ups (not messages): has the person done anything since?
+  function step(text) {
+    if (!String(text).startsWith('Message:')) moves++;
+    const d = new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    uiSteps.push(`${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${String(text).slice(0, 200)}`);
+    if (uiSteps.length > 60) uiSteps.shift();
+  }
+
   // ---------- controller glyphs ----------
   const GLYPHS = {
     xbox: { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', lt: 'LT', rt: 'RT', select: '⧉', start: '≡', ls: 'LS', rs: 'RS', dpad: '✥', guide: '⊛' },
@@ -154,6 +166,8 @@
     if (state.view === 'browser') requestAnimationFrame(() => sendBrowserBounds());
   }
   function showView(name, { silent } = {}) {
+    if (name !== state.view || (name === 'discord') !== (navKey() === 'discord')) step(`Screen: ${name}`);
+    if (name === 'settings' && state.view !== 'settings') refreshBugWhere(); // Google Drive may have started since
     if (name === 'discord') {
       const wasDiscord = navKey() === 'discord';
       setDiscordMode(true);
@@ -653,6 +667,7 @@
 
   async function launchGame(g) {
     if (!g) return;
+    step(`Play: ${g.name}`);
     window.Sound.play('launch');
     toast(g.stream ? `Asking Steam to stream ${g.name} from your other PC…` : `Launching ${g.name}…`, 3500, true);
     try {
@@ -675,12 +690,14 @@
     const before = state.overlay;
     if (before && before !== id) {
       if (permPending && before === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
+      if (bugAsk && before === 'menu') { const a = bugAsk; setTimeout(() => { if (bugAsk === a) a.dismiss(); }, 0); }
       const pe = $('#' + before);
       pe.classList.remove('open');
       pe.hidden = true;
       if (state.overlayFocus) state.overlayFocus.classList.remove('focused');
     }
     state.overlay = id;
+    if (id !== 'menu') step(`Pop-up: ${id}`);
     const el = $('#' + id);
     el.hidden = false;
     requestAnimationFrame(() => el.classList.add('open'));
@@ -694,6 +711,7 @@
     if (!id) return;
     if (updateLocked && !force) return;
     if (permPending && id === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
+    if (bugAsk && id === 'menu') { const a = bugAsk; setTimeout(() => { if (bugAsk === a) a.dismiss(); }, 0); }
     const el = $('#' + id);
     el.classList.remove('open');
     setTimeout(() => { if (state.overlay !== id) el.hidden = true; }, 200);
@@ -750,6 +768,7 @@
       }))));
     }
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
+    add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
     const again = focusedKey && box.querySelector(`[data-q="${focusedKey}"]`);
     if (again && state.overlay === 'quick') setFocus(again, { silent: true });
@@ -790,9 +809,112 @@
   });
   deck.quick.onBattery((b) => { quick.battery = b; if (state.overlay === 'quick') renderBattery(); });
 
+  // ---------- Report a bug ----------
+  // Chosen in the quick menu. CouchDeck has already taken the screenshot of what was behind the menu; this asks
+  // for an optional note (one press, or typed), saves the report and, if a game was in front, goes back to it.
+  const BUG_NOTES = [
+    'Something froze or got stuck',
+    'A button did the wrong thing, or nothing',
+    'Something looks wrong on screen',
+    'A game didn\'t start, close or come back right',
+    'Sound problem',
+    'A web page or Discord problem',
+  ];
+  let bugAsk = null; // { overGame } while the note question is up
+  deck.bug.onAsk((info) => {
+    const ask = { overGame: !!info.overGame };
+    // An update is downloading and its progress pop-up can't be covered: save straight away, without a note.
+    if (updateLocked) { bugAsk = null; saveBug(ask, ''); return; }
+    if (window.OSK.isOpen) window.OSK.close();
+    if (state.overlay) closeOverlay({ silent: true });
+    bugAsk = ask;
+    const shot = info.screenshot ? 'The screenshot and the recent log are ready.' : `The recent log is ready. No screenshot: ${info.shotNote || 'it couldn\'t be taken'}.`;
+    const where = info.where === 'Google Drive' ? `Saves to Google Drive (${info.place})` : info.missing
+      ? `Your chosen folder (${info.missing}) isn't there right now, so it saves on this PC (${info.place})`
+      : `Google Drive for desktop wasn't found, so it saves on this PC (${info.place}). Settings > Bug reports can change this`;
+    const take = (fn) => () => { if (bugAsk !== ask) return; bugAsk = null; fn(); };
+    openMenu('Report a bug: what went wrong?', [
+      { label: 'Save without a note', run: take(() => saveBug(ask, '')) },
+      ...BUG_NOTES.map((n) => ({ label: n, run: take(() => saveBug(ask, n)) })),
+      { label: 'Type a note…', run: take(() => later(() => typeBugNote(ask, ''))) },
+      { label: 'Cancel, don\'t save', run: take(() => cancelBug(ask)) },
+    ], { body: { intro: `${shot} Pick what went wrong, or type a note. Both are optional.`, outro: where } });
+    ask.dismiss = take(() => cancelBug(ask)); // B closes the question: nothing is saved
+  });
+  function typeBugNote(ask, value) {
+    state.oskTarget = 'bug';
+    window.OSK.open({
+      label: 'Bug report: what happened? (Start saves)',
+      value,
+      onDone: (v) => { state.oskTarget = null; saveBug(ask, v.trim()); },
+      onCancel: () => { state.oskTarget = null; cancelBug(ask); },
+    });
+    updateHints();
+  }
+  // Over a game: back to it once the message has been read, unless you've moved on (opened the quick menu, say).
+  function backToGame(ask, ms) {
+    if (!ask.overGame) return;
+    const at = moves;
+    setTimeout(() => { if (moves === at && !state.overlay && !window.OSK.isOpen) deck.quick.resume(); }, ms);
+  }
+  function cancelBug(ask) {
+    deck.bug.cancel();
+    toast('Bug report not saved', 2200);
+    backToGame(ask, 900);
+  }
+  async function saveBug(ask, note) {
+    toast('Saving the bug report…', 8000, true);
+    try {
+      const r = await deck.bug.save({ note, screen: screenName(), pad: window.Input.padType || '', steps: uiSteps.slice() });
+      const msg = r.kind === 'local' && r.failed
+        ? `Couldn't reach ${r.failed}${r.reason ? ` (${r.reason})` : ''}, so the bug report was saved on this PC: ${r.folder}`
+        : r.kind === 'local' ? `Bug report saved on this PC: ${r.folder}` : 'Bug report saved to Google Drive, in Couch Deck bug reports';
+      toast(msg, r.kind === 'local' ? 6500 : 4000);
+      window.Sound.play('select');
+    } catch (e) {
+      window.Sound.play('error');
+      toast(`Couldn't save the bug report: ${String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 6500);
+    }
+    backToGame(ask, 2500);
+    refreshBugWhere();
+  }
+  // What was on screen, in words (for the report).
+  function screenName() {
+    const names = { home: 'Home', library: 'Library', browser: 'Browser', settings: 'Settings', power: 'Power' };
+    if (navKey() === 'discord') return 'Discord';
+    let s = names[state.view] || state.view;
+    if (state.view === 'library') s += ` (showing ${state.libFilter}, sorted by ${state.libSort})`;
+    if (state.view === 'browser') s += state.browser.fullscreen ? ' (video full screen)' : ` (controller on the ${state.browserFocus})`;
+    const f = state.focus[state.view];
+    if (f && f.isConnected && f.dataset.game) { const g = gameById(f.dataset.game); if (g) s += `, ${g.name} selected`; }
+    return s;
+  }
+  // Settings > Bug reports
+  async function refreshBugWhere() {
+    try { state.bugWhere = await deck.bug.where(); } catch { state.bugWhere = null; }
+    if (state.booted && state.view === 'settings' && !state.overlay) renderSettings();
+  }
+  function bugWhereText() {
+    const w = state.bugWhere;
+    if (!w) return { value: '', desc: 'Report a bug is in the quick menu (Xbox button)' };
+    if (w.kind === 'drive') return { value: 'Google Drive', desc: `Report a bug is in the quick menu (Xbox button). Reports go to ${w.place}` };
+    if (w.kind === 'custom') return { value: 'Chosen folder', desc: `Report a bug is in the quick menu (Xbox button). Reports go to ${w.place}` };
+    if (w.missing) return { value: 'This PC', desc: `Your chosen folder (${w.missing}) isn't there right now, so reports are saved in ${w.place}` };
+    return { value: 'This PC', desc: `Google Drive for desktop wasn't found, so reports are saved in ${w.place}` };
+  }
+  function bugReportsMenu() {
+    const w = state.bugWhere || {};
+    openMenu('Bug reports', [
+      { label: 'Open the bug reports folder (on the desktop)', run: async () => { const err = await deck.bug.open(); if (err) toast(`Couldn't open it: ${err}`, 4500); } },
+      { label: 'Choose a folder (needs a mouse)', run: async () => { const f = await deck.bug.pickFolder(); if (f) toast(`Bug reports now go to ${f}`, 4000); refreshBugWhere(); } },
+      ...(w.custom ? [{ label: 'Find Google Drive by itself again', run: async () => { state.settings = await deck.setSettings({ bugReportFolder: '' }); refreshBugWhere(); } }] : []),
+    ], { body: { intro: 'To report a bug from anywhere, even in a game: press the Xbox button and choose Report a bug. It saves a screenshot of what was behind the quick menu, the recent log and an optional note.', outro: bugWhereText().desc } });
+  }
+
   // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
   // choices, for warnings that need to say more than one line.
   function openMenu(title, items, { body } = {}) {
+    step(`Pop-up: ${title}`);
     $('#menu-title').textContent = title;
     const text = $('#menu-body');
     text.textContent = '';
@@ -1123,6 +1245,7 @@
         const lines = await deck.scanLog();
         openMenu('Last scan', (lines.length ? lines : ['Nothing logged yet. Rescan first.']).slice(0, 60).map((l) => ({ label: l, run: () => {} })));
       } },
+      { label: 'Bug reports', ...bugWhereText(), run: () => bugReportsMenu() },
       { label: 'Show controller helper details', desc: 'Whether the Xbox button reader started (also saved as helper-log.txt)', value: '›', run: async () => {
         const lines = await deck.helperLog();
         openMenu('Controller helper', (lines.length ? lines : ['No helper log. It only runs in the Windows app.']).slice(-60).map((l) => ({ label: l, run: () => {} })));
@@ -1789,6 +1912,7 @@
   // ---------- misc ----------
   let toastTimer = null;
   function toast(msg, ms = 2600, pulse) {
+    if (ms > 1000) step(`Message: ${msg}`); // not the A–Z letter jumps
     const t = $('#toast');
     t.textContent = msg;
     t.hidden = false;
@@ -1834,6 +1958,7 @@
     state.settings = info.settings;
     state.version = info.version;
     state.discord = await deck.discordAvailable();
+    refreshBugWhere();
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
     applySettings();
     state.games = await deck.scan();

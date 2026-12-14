@@ -11,6 +11,9 @@ const uninstaller = require('./uninstall');
 const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
+const bugreport = require('./bugreport');
+// Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
+bugreport.hookConsole();
 
 const args = process.argv.slice(1);
 const WINDOWED = args.includes('--windowed');
@@ -235,7 +238,9 @@ function buildTabView(tab) {
   });
   wc.on('will-navigate', (e, u) => { if (!WEB_URL.test(u)) e.preventDefault(); });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, pushTabState);
-  wc.on('did-navigate', () => { tab.pointerCss = null; });
+  wc.on('did-navigate', (_e, u) => { tab.pointerCss = null; bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} opened ${siteOf(u)}`); });
+  // For bug reports: only the site and the error, never the page's own console output (Discord messages, sign-ins).
+  wc.on('did-fail-load', (_e, code, desc, u, mainFrame) => { if (mainFrame && code !== -3) bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} couldn't load ${siteOf(u)}: ${desc} (${code})`); });
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
   wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
@@ -245,6 +250,7 @@ function buildTabView(tab) {
   wc.on('render-process-gone', (_e, details) => {
     tab.fullscreen = false; // a crashed page is no longer full screen, and never says so
     if (details.reason === 'clean-exit') return;
+    bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} (${siteOf(wc.getURL())}) crashed: ${details.reason} ${details.exitCode}`);
     const now = Date.now();
     if (now - (tab.lastCrash || 0) > 15000) {
       tab.lastCrash = now;
@@ -258,7 +264,11 @@ function buildTabView(tab) {
     }
     pushTabState();
   });
-  wc.on('unresponsive', () => sendUi('toast', 'This page is not responding. Press Start for the browser menu.'));
+  wc.on('unresponsive', () => { bugreport.note('web', `${siteOf(wc.getURL())} stopped responding`); sendUi('toast', 'This page is not responding. Press Start for the browser menu.'); });
+}
+// Just the site of a web address ("youtube.com"), for logs and bug reports.
+function siteOf(u) {
+  try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.hostname.replace(/^www\./, '') : x.protocol === 'file:' ? 'a CouchDeck page' : 'a blank page'; } catch { return 'a blank page'; }
 }
 
 // ---------- sleeping tabs ----------
@@ -419,6 +429,7 @@ function createWindow() {
   // The launcher page never navigates (e.g. a file dragged onto the window) and never opens windows.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  logLauncherConsole(win.webContents, 'launcher');
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
   win.on('resize', () => { noteLauncherDisplay(); win.webContents.send('window:resized'); });
@@ -657,6 +668,7 @@ const pollEvery = () => (extremeMode() ? 8000 : liteMode() ? 5000 : 3000);
 function watchGame(game, child) {
   const s = { game, started: Date.now(), seenRunning: false };
   gameSession = s;
+  bugreport.note('game', `started ${game.name} (${game.source || 'game'})`);
   discord.setPlaying(game, settings.discordPresence !== false); // "Playing <game> via CouchDeck" on Discord
   if (child) { s.seenRunning = true; s.runningSince = Date.now(); child.once('exit', () => { if (gameSession === s) returnToLauncher(); }); return; }
   // Games started through a launcher (Battle.net): watch for the game's own process instead.
@@ -805,11 +817,11 @@ function noteLauncherDisplay() {
   if (!win || win.isDestroyed() || win.isMinimized()) return;
   try { launcherDisplayId = require('electron').screen.getDisplayMatching(win.getBounds()).id; } catch { /* keep the last one */ }
 }
-function quickArea() {
+function launcherDisplay() {
   const { screen } = require('electron');
-  const d = (launcherDisplayId != null && screen.getAllDisplays().find((x) => x.id === launcherDisplayId)) || screen.getPrimaryDisplay();
-  return d.bounds;
+  return (launcherDisplayId != null && screen.getAllDisplays().find((x) => x.id === launcherDisplayId)) || screen.getPrimaryDisplay();
 }
+function quickArea() { return launcherDisplay().bounds; }
 function createQuickWin() {
   // Covers the whole screen, like Steam's overlay: the game stays visible, dimmed, behind the menu.
   const area = quickArea();
@@ -824,6 +836,7 @@ function createQuickWin() {
   quickWin.setAlwaysOnTop(true, 'screen-saver');
   quickWin.webContents.on('will-navigate', (e) => e.preventDefault());
   quickWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  logLauncherConsole(quickWin.webContents, 'quick menu');
   quickWin.loadFile(path.join(__dirname, '..', 'renderer', 'quick.html'));
   if (FAKEPAD) setupFakePad(quickWin);
   // Clicked away / alt-tabbed. Not while a game runs: there the menu never takes focus (the controller reaches it
@@ -847,6 +860,11 @@ let quickTopTimer = null;
 let launcherQuick = false; // the quick menu is showing inside the launcher (Settings > Quick menu in games: Switch to CouchDeck)
 async function openQuickMenu() {
   if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); return; }
+  // For "Report a bug": was a game in front (rather than CouchDeck) when the quick menu was asked for?
+  // (Pressing it again while the quick menu inside CouchDeck is up keeps the first answer: CouchDeck is in front by then.)
+  const overNow = !!gameSession && !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible() || !win.isFocused());
+  quickOverGame = overNow || (launcherQuick && quickOverGame && !!gameSession);
+  bugreport.note('quick', `quick menu opened${quickOverGame ? ' over ' + gameSession.game.name : ''}`);
   // Extreme performance mode always uses this one: no second (see-through, full-screen) window to keep in memory.
   if (settings.quickMenuMode === 'launcher' || extremeMode()) {
     // 0.2.3 style: bring the whole launcher forward with its own quick menu. Works over any game, including
@@ -951,6 +969,155 @@ ipcMain.on('quick:resume', () => {
 });
 ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 
+// ---------- bug reports ----------
+// "Report a bug" in the quick menu. The screenshot shows what was on screen before the quick menu opened: the menu
+// is put away first (over a game, the game comes back for a moment), then CouchDeck asks for an optional note and
+// saves everything into "Couch Deck bug reports" (in Google Drive when Google Drive for desktop is installed).
+// Nothing here runs until Report a bug is chosen, apart from the short in-memory log.
+let quickOverGame = false; // the quick menu was opened while a game, not CouchDeck, was in front
+let bugPending = null;     // what was captured, waiting for the note
+let bugBusy = false;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function withTimeout(p, ms, what) {
+  return Promise.race([p, new Promise((_r, reject) => setTimeout(() => reject(new Error(`${what} took too long`)), ms))]);
+}
+// The whole screen CouchDeck is on (so a game or a web page shows too), at most 1920 pixels wide.
+async function captureScreen() {
+  const { desktopCapturer } = require('electron');
+  const d = launcherDisplay();
+  const w = d.size.width * d.scaleFactor, h = d.size.height * d.scaleFactor;
+  const k = Math.min(1, 1920 / w);
+  const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(w * k), height: Math.round(h * k) } }), 6000, 'The screenshot');
+  const src = sources.find((x) => String(x.display_id) === String(d.id)) || sources[0];
+  if (!src || src.thumbnail.isEmpty()) throw new Error('Windows gave an empty picture');
+  return src.thumbnail.toJPEG(80);
+}
+// Where the next report goes (checked without blocking: an offline network drive can take a while to answer).
+function bugDestination() {
+  return bugreport.destination({ custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '', userData: USER_DATA() });
+}
+// Discord's page shows private messages: its own section, or discord.com opened in a normal tab (Extreme mode).
+function discordOnScreen() {
+  if (!browserVisible || !activeTab) return false;
+  if (activeTab === discordTab) return true;
+  try { return /(^|\.)discord(app)?\.com$/.test(siteOf(activeTab.view ? activeTab.view.webContents.getURL() : '')); } catch { return false; }
+}
+function bugTabs() {
+  const rows = tabs.map((t, i) => `Tab ${i + 1}: ${siteOf(t.view ? t.view.webContents.getURL() : t.sleep && t.sleep.url)}`
+    + `${t === activeTab ? ' (the one showing)' : ''}${t.view ? '' : ' (asleep)'}${t.ctlMode && t.ctlMode !== 'cursor' ? `, controller mode: ${t.ctlMode}` : ''}${t.fullscreen ? ', video full screen' : ''}${t.poppedOut ? ', in the mini player' : ''}`);
+  if (suspendedTabs) rows.push(`${suspendedTabs.list.length} tab(s) put away for the game (performance mode)`);
+  rows.push(`Discord: ${discordTab ? (activeTab === discordTab ? 'open, the one showing' : 'open in the background') : 'not open'}`);
+  return rows;
+}
+async function startBugReport(from) {
+  if (bugBusy || !win || win.isDestroyed()) return;
+  bugBusy = true;
+  try {
+    const destP = bugDestination(); // found while the screen settles
+    const overGame = !!gameSession && quickOverGame;
+    bugreport.note('report', `Report a bug chosen${overGame ? ' over a game' : ''} (quick menu ${from === 'launcher' ? 'inside CouchDeck' : 'window'})`);
+    if (from === 'overlay') {
+      // The see-through quick menu window: hide it (over a game, the game gets its focus back) and let the screen redraw.
+      if (quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); }
+      await wait(overGame ? 500 : 300);
+    } else if (overGame) {
+      // The quick menu inside CouchDeck (extreme performance mode, or "Switch to CouchDeck"): CouchDeck is covering
+      // the game, so step aside like Resume game does, take the picture, then come back for the note.
+      if (win.isVisible() && !win.isMinimized()) win.minimize();
+      if (gameSession && gameSession.window) setTimeout(() => winhelper.send({ cmd: 'focus', value: gameSession.window }), 150);
+      await wait(1300);
+    } else await wait(300); // the quick menu's closing fade
+    const p = { at: Date.now(), overGame, from, game: gameSession ? gameSession.game.name : null, shot: null, shotNote: '' };
+    // Discord's page shows private messages, so no screenshot of it (the log still says Discord was showing).
+    const discordShowing = !overGame && discordOnScreen();
+    if (discordShowing) p.shotNote = 'skipped because Discord was on screen';
+    else {
+      try { p.shot = await captureScreen(); } catch (e) {
+        p.shotNote = `the screen couldn't be captured: ${e.message}`;
+        bugreport.note('report', p.shotNote);
+        // CouchDeck's own menus at least (not a web page or a game).
+        if (!overGame) { try { p.shot = (await win.webContents.capturePage()).toJPEG(80); p.shotNote = 'only CouchDeck\'s menus (the full screen couldn\'t be captured)'; } catch { /* no picture */ } }
+      }
+    }
+    p.tabs = bugTabs();
+    bugPending = p;
+    if (overGame) bringLauncherForward();
+    const dest = await destP;
+    sendUi('bug:ask', { overGame, screenshot: !!p.shot, shotNote: p.shotNote, where: dest.kind === 'local' ? 'this PC' : 'Google Drive', place: dest.label, missing: dest.missing || null });
+  } finally { bugBusy = false; }
+}
+ipcMain.on('quick:report', () => { startBugReport('overlay'); });
+ipcMain.on('bug:start', () => { startBugReport('launcher'); });
+ipcMain.on('bug:cancel', () => { if (bugPending) bugreport.note('report', 'bug report cancelled'); bugPending = null; });
+ipcMain.handle('bug:save', async (_e, payload) => {
+  const p = bugPending;
+  if (!p) throw new Error('Nothing to save. Open the quick menu and choose Report a bug again.');
+  bugPending = null;
+  const ui = (payload && typeof payload === 'object') ? payload : {};
+  const os = require('os');
+  let mem = '';
+  try {
+    const kb = app.getAppMetrics().reduce((n, m) => n + ((m.memory && m.memory.workingSetSize) || 0), 0);
+    mem = `CouchDeck uses ${Math.round(kb / 1024)} MB in ${app.getAppMetrics().length} processes; the PC has ${(os.freemem() / 1073741824).toFixed(1)} GB free of ${(os.totalmem() / 1073741824).toFixed(1)} GB`;
+  } catch { mem = 'unknown'; }
+  const d = launcherDisplay();
+  let helper = [];
+  try { const f = winhelper.logPath(); if (f) helper = bugreport.tail(fs.readFileSync(f, 'utf8'), 40); } catch { /* no helper log */ }
+  const perf = extremeMode() ? 'Extreme' : liteMode() ? 'On' : 'Off';
+  const report = {
+    at: p.at,
+    note: typeof ui.note === 'string' ? ui.note : '',
+    shot: p.shot,
+    shotNote: p.shotNote,
+    screen: [
+      `CouchDeck screen: ${String(ui.screen || 'unknown').slice(0, 200)}`,
+      p.game ? `Game: ${p.game} was running, ${p.overGame ? 'and was in front' : 'but CouchDeck was in front'}` : 'Game: none running from CouchDeck',
+      `Quick menu: ${p.from === 'launcher' ? 'inside CouchDeck' : 'see-through window'}`,
+    ],
+    app: [
+      `Couch Deck ${app.getVersion()}${DEV ? ' (running from source)' : ''}`,
+      `Performance mode: ${perf}${EXTREME_AT_START !== extremeMode() ? ' (changed since CouchDeck started; a few parts apply after a restart)' : ''}`,
+      `Style ${settings.theme}; quick menu in games: ${settings.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'overlay'}; ad blocker ${settings.adBlock ? 'on' : 'off'}; Discord section ${discordSectionOn() ? 'on' : 'off'}; sounds ${settings.sounds ? 'on' : 'off'}`,
+      `Controller: ${String(ui.pad || 'none seen by the menus').slice(0, 40)}; Xbox button helper ${winhelper.isReady() ? 'running' : 'not running'}`,
+      `${process.platform === 'win32' ? 'Windows' : process.platform} ${os.release()} (${process.arch}); Electron ${process.versions.electron}, Chrome ${process.versions.chrome}`,
+      `PC: ${(os.cpus()[0] || {}).model || 'unknown CPU'} (${os.cpus().length} threads)`,
+      `Memory: ${mem}`,
+      `Screen: ${d.size.width}x${d.size.height} at ${Math.round(d.scaleFactor * 100)}%${require('electron').screen.getAllDisplays().length > 1 ? ' (more than one display)' : ''}`,
+      `CouchDeck running for ${bugreport.uptime(Date.now() - bugreport.startedAt)}; ${games.length} games in the Library`,
+    ],
+    tabs: p.tabs,
+    steps: Array.isArray(ui.steps) ? ui.steps.slice(-60).map((x) => String(x).slice(0, 300)) : [],
+    log: bugreport.lines(),
+    helper,
+    scan: library.scanLog.slice(-60),
+  };
+  const dest = await bugDestination();
+  const res = await bugreport.write(report, dest, path.join(USER_DATA(), 'bug-reports'));
+  bugreport.note('report', `bug report saved (${res.kind})`);
+  return { kind: res.kind, folder: res.folder, place: res.label, failed: res.failed || dest.missing || null, reason: res.reason || (dest.missing ? 'not found' : null) };
+});
+ipcMain.handle('bug:where', async () => { const d = await bugDestination(); return { kind: d.kind, place: d.label, missing: d.missing || null, custom: typeof settings.bugReportFolder === 'string' ? settings.bugReportFolder : '' }; });
+ipcMain.handle('bug:open', async () => { const d = await bugDestination(); try { await fs.promises.mkdir(d.dir, { recursive: true }); } catch { /* shown as an error below */ } return shell.openPath(d.dir); });
+ipcMain.handle('bug:pickFolder', async () => {
+  const { dialog } = require('electron');
+  const r = await dialog.showOpenDialog(win, { title: 'Where should bug reports go? (pick a folder in Google Drive)', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  settings.bugReportFolder = r.filePaths[0];
+  saveSettings();
+  return settings.bugReportFolder;
+});
+// Console warnings and errors from CouchDeck's own pages (never from web pages) go into the bug report log.
+function logLauncherConsole(wc, label) {
+  wc.on('console-message', (e, lvl, msg, line, src) => {
+    const level = e && e.level !== undefined ? e.level : lvl; // newer Electron: one details object
+    const text = e && e.message !== undefined ? e.message : msg;
+    const at = e && e.lineNumber !== undefined ? e.lineNumber : line;
+    const file = e && e.sourceId !== undefined ? e.sourceId : src;
+    if (!(level === 'warning' || level === 'error' || level === 2 || level === 3)) return;
+    bugreport.note(label, `${level === 'error' || level === 3 ? 'error' : 'warning'}: ${text} (${path.basename(String(file || ''))}:${at})`);
+  });
+}
+
 // Exiting CouchDeck or turning the PC off while a game is still running: count the time played so far
 // (it used to be lost). The clock restarts, so the same minutes are never counted twice.
 function savePlaytimeNow() {
@@ -961,6 +1128,7 @@ function savePlaytimeNow() {
   s.runningSince = Date.now();
 }
 function returnToLauncher() {
+  if (gameSession) bugreport.note('game', `${gameSession.game.name} closed after ${bugreport.uptime(Date.now() - (gameSession.runningSince || gameSession.started))}`);
   recordPlaytime(gameSession);
   gameSession = null;
   discord.setPlaying(null);
@@ -978,6 +1146,10 @@ function returnToLauncher() {
 }
 ipcMain.handle('lib:openConfig', () => shell.openPath(library.manualGamesPath(USER_DATA())));
 ipcMain.handle('settings:set', (_e, patch) => {
+  bugreport.note('settings', 'changed ' + Object.keys(patch || {}).map((k) => {
+    const v = patch[k];
+    return ['boolean', 'number'].includes(typeof v) || (typeof v === 'string' && v.length < 30 && !/folder|page/i.test(k)) ? `${k}=${v}` : k;
+  }).join(', '));
   settings = { ...settings, ...patch };
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
   saveSettings();
@@ -1267,6 +1439,9 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   if (!gotLock) return;
   loadSettings();
+  bugreport.note('app', `CouchDeck ${app.getVersion()} started; performance mode ${settings.extremePerformance ? 'Extreme' : settings.performanceMode ? 'On' : 'Off'}`);
+  app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') bugreport.note('app', `${d.type} process stopped: ${d.reason} (${d.exitCode})`); });
+  app.on('render-process-gone', (_e, wc, d) => { if (!tabFromSender(wc) && d.reason !== 'clean-exit') bugreport.note('app', `a CouchDeck page crashed: ${d.reason} (${d.exitCode})`); });
   // Fullscreen and friends are always fine. Microphone and camera get a controller-friendly "Allow?" pop-up in the
   // launcher, and the answer is remembered per site (Browser settings > Site permissions). Everything else is blocked.
   const web = session.fromPartition('persist:web');

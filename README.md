@@ -125,6 +125,7 @@ src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
+src/main/bugreport.js     Report a bug: the short in-memory log, finding Google Drive, writing reports
 src/main/preload.js       safe bridge between the UI and the main process
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
@@ -137,6 +138,39 @@ Browser menu > "Controller on this tab":
 - **Arrow keys**: D-pad/left stick send arrow keys, A = Enter, B = Esc. For TV-style sites.
 - **Give the controller to the page**: for cloud gaming (Xbox Cloud Gaming, GeForce Now) and web games.
   CouchDeck stops reacting until you hold View + Menu for a second.
+
+## Reporting a bug
+
+Press the Xbox button (also works in a game) and choose **Report a bug**. CouchDeck puts the quick menu away,
+takes a screenshot of what was behind it, then asks what went wrong: pick one of the short answers, type a note
+with the on-screen keyboard, or save without a note. B cancels. If a game was in front, it goes back to the game
+afterwards.
+
+Each report is a folder named after the date and time, with `screenshot.jpg` and `report.md` (the note, the
+screen you were on, performance mode, version, PC details, open web tabs as site names only, your last steps in
+CouchDeck, CouchDeck's recent log, and the last lines of the controller helper and game scan logs).
+
+Where reports go:
+- **Google Drive**: with [Google Drive for desktop](https://www.google.com/drive/download/) installed and signed in,
+  reports go to a `Couch Deck bug reports` folder in My Drive (found automatically on its drive letter, G: by
+  default, or in your user folder) and upload by themselves.
+- **This PC**: without it, they're saved in `%APPDATA%\couchdeck\bug-reports`. The same happens, with a message
+  saying so, when Google Drive is signed out, stuck, or its drive is full. Offline is fine: Google Drive keeps the
+  report and uploads it when the internet is back.
+- Settings > Bug reports can open the folder, or choose another one (needs a mouse).
+
+To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
+token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
+Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.6
+
+- New: **Report a bug** in the quick menu (Xbox button), in a game or in CouchDeck, in every performance mode. It
+  saves a screenshot of what was behind the quick menu, CouchDeck's recent log and an optional note (one press, or
+  typed) into a `Couch Deck bug reports` folder in Google Drive, through Google Drive for desktop. Without Google
+  Drive for desktop, reports are kept on this PC. Settings > Bug reports shows where they go. See "Reporting a bug".
+- The log behind it is a short list in memory: nothing is written to disk until you save a report, and web
+  addresses, keys, tokens and Discord messages are never kept.
 
 ## What's new in 0.4.5
 
