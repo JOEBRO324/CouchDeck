@@ -210,6 +210,8 @@ Extreme performance mode, and lighter everywhere:
   then typed the old letter. The key in the same spot is highlighted now.
 - Fixed: after removing the last web tile from Home, A opened the removed site again. The selection now moves to
   your games.
+- Fixed: after running first-time setup again from Settings, nothing in Settings was selected. The row you came
+  from stays selected now. With Extreme on, setup no longer offers background and intro switches that did nothing.
 
 ## What's new in 0.4.4
 

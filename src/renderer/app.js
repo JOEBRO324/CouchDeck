@@ -1207,7 +1207,9 @@
       list.appendChild(r);
     });
     state.focus.settings = null;
-    if (state.view === 'settings') setFocus($$('.setting', list)[Math.max(0, idx)], { silent: true });
+    // placeFocus: when first-time setup (run again from Settings) is on top, its own selection stays put. setFocus
+    // used to hand the setup's selection to a hidden Settings row, so after setup nothing in Settings was selected.
+    if (state.view === 'settings') placeFocus('settings', $$('.setting', list)[Math.max(0, idx)]);
   }
   async function toggleSetting(k) { await saveSetting({ [k]: !state.settings[k] }); }
   async function cycleSetting(k, opts) { const i = opts.indexOf(state.settings[k]); await saveSetting({ [k]: opts[(i + 1) % opts.length] }); }
@@ -1377,11 +1379,14 @@
       setupRow('Continue', '›', () => setupGo(3), { primary: true });
     } else if (setup.step === 3) {
       title('When CouchDeck starts', 'Pick what happens when the PC turns on.');
-      const toggle = (key, label, desc) => setupRow(label, onOff(key === 'introAnimation' ? s[key] !== false : s[key]), async () => {
+      const toggle = (key, label, desc) => (s.extremePerformance && (key === 'introAnimation' || key === 'animatedBackground')
+        // Extreme performance mode keeps these off whatever the setting says, so don't offer a switch that does nothing.
+        ? setupRow(label, 'Off', () => extremeNote(), { desc: 'Off while extreme performance mode is on' })
+        : setupRow(label, onOff(key === 'introAnimation' ? s[key] !== false : s[key]), async () => {
         const cur = key === 'introAnimation' ? s[key] !== false : !!s[key];
         await saveSetting({ [key]: !cur });
         renderSetup(); setFocus([...$$('#setup-items .setting')].find((x) => x.querySelector('.s-label').textContent === label), { silent: true });
-      }, { desc });
+      }, { desc }));
       toggle('startWithWindows', 'Start CouchDeck when the PC turns on', 'Opens fullscreen after you sign in to Windows');
       toggle('introAnimation', 'Startup animation', 'The short couch intro (any button skips it)');
       toggle('animatedBackground', 'Animated backgrounds', 'Slow moving colour behind the menus. Turn off on very slow PCs');
