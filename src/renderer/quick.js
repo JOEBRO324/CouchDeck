@@ -2,8 +2,11 @@
 // It lives in its own small transparent window so the game (or desktop) stays visible behind it.
 (function () {
   const $ = (s) => document.querySelector(s);
-  const q = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false };
-  let mode = 'main'; // or 'output' (the list of sound outputs)
+  const q = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false, bt: null };
+  let mode = 'main'; // or 'output' (the list of sound outputs), or 'bt' (Pair a Bluetooth device)
+  // Pair a Bluetooth device: the state comes from the main process (bluetooth.js), the rows from btview.js.
+  let btState = null;
+  let btUi = {};
   let focus = 0;
   let isOpen = false;
   // Chromium sends a pretend mouse move whenever the menu redraws under the (hidden) mouse pointer. Hovering used to
@@ -14,6 +17,10 @@
 
   function items() {
     const list = [];
+    if (mode === 'bt') {
+      for (const r of window.BtView.view(btState, btUi).rows) list.push({ key: 'bt:' + r.key, icon: r.icon, label: r.label, value: r.value, primary: r.primary, danger: r.danger, run: () => btAct(r.act) });
+      return list;
+    }
     if (mode === 'output') {
       for (const o of q.outputs) list.push({ key: 'o:' + o.id, label: o.name, value: o.isDefault ? '✓' : '', run: () => { deck.quick.output(o.id); mode = 'main'; focus = q.inGame ? 3 : 2; render(); } });
       if (!q.outputs.length) list.push({ key: 'none', label: 'No sound outputs found', run: () => {} });
@@ -26,25 +33,38 @@
       const cur = q.outputs.find((o) => o.isDefault);
       list.push({ key: 'output', label: 'Sound output', value: cur ? cur.name : '…', run: () => { mode = 'output'; focus = Math.max(0, q.outputs.findIndex((o) => o.isDefault)); render(); } });
     }
+    if (window.BtView.available(q.bt)) list.push({ key: 'bt', label: 'Pair a Bluetooth device', value: q.bt === 'on' ? '' : 'Bluetooth off', run: openBt });
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
     list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
     return list;
   }
 
+  let renderedKeys = [];
   function render() {
     $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('#game').textContent = q.inGame && q.game ? `Playing ${q.game}` : '';
-    $('#title').textContent = mode === 'output' ? 'Play sound on' : '';
+    const bv = mode === 'bt' ? window.BtView.view(btState, btUi) : null;
+    $('#title').textContent = mode === 'output' ? 'Play sound on' : bv ? bv.title : '';
+    const note = $('#note');
+    note.textContent = bv ? bv.note : '';
+    if (bv && bv.pin) { const p = document.createElement('span'); p.className = 'pin'; p.textContent = bv.pin; note.appendChild(p); }
     renderBattery();
     const box = $('#items');
+    box.classList.toggle('scroll', mode === 'bt');
+    // The focused row keeps the focus when the list changes under it (devices showing up while you look).
+    const focusedKey = renderedKeys[focus];
     box.textContent = '';
     const list = items();
+    const again = focusedKey ? list.findIndex((it) => it.key === focusedKey) : -1;
+    if (again >= 0) focus = again;
+    renderedKeys = list.map((it) => it.key);
     focus = Math.max(0, Math.min(focus, list.length - 1));
     list.forEach((it, i) => {
       const el = document.createElement('div');
-      el.className = 'item' + (it.primary ? ' primary' : '') + (it.muted ? ' muted' : '') + (i === focus ? ' focused' : '');
+      el.className = 'item' + (it.primary ? ' primary' : '') + (it.danger ? ' danger' : '') + (it.muted ? ' muted' : '') + (i === focus ? ' focused' : '');
       el.dataset.key = it.key;
+      if (it.icon) { const ic = document.createElement('span'); ic.className = 'icon'; ic.textContent = it.icon; el.appendChild(ic); }
       const l = document.createElement('span'); l.className = 'label'; l.textContent = it.label; el.appendChild(l);
       if (it.slider) { const s = document.createElement('span'); s.className = 'slider'; const b = document.createElement('b'); b.style.width = `${Math.round((q.volume ?? 0) * 100)}%`; s.appendChild(b); el.appendChild(s); }
       else if (it.value) { const v = document.createElement('span'); v.className = 'value'; v.textContent = it.value; el.appendChild(v); }
@@ -57,9 +77,55 @@
     const hint = (color, glyph, text) => { const s = document.createElement('span'); const b = document.createElement('b'); b.style.background = color; b.textContent = glyph; s.append(b, text); hints.appendChild(s); };
     hint('#3fb950', 'A', 'Select');
     if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Adjust');
-    hint('#e5534b', 'B', mode === 'output' ? 'Back' : 'Close');
+    hint('#e5534b', 'B', mode === 'main' ? 'Close' : 'Back');
+    mark();
   }
-  function mark() { [...document.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('focused', i === focus)); }
+  function mark() {
+    [...document.querySelectorAll('.item')].forEach((el, i) => {
+      el.classList.toggle('focused', i === focus);
+      if (i === focus && mode === 'bt') el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  // ---------- Pair a Bluetooth device ----------
+  function openBt() {
+    mode = 'bt'; focus = 0; btUi = {}; renderedKeys = [];
+    deck.bt.open();
+    render();
+  }
+  function leaveBt() {
+    deck.bt.close();
+    mode = 'main'; btUi = {}; renderedKeys = [];
+    focus = Math.max(0, items().findIndex((it) => it.key === 'bt'));
+    render();
+  }
+  function btAct(act) {
+    switch (act.type) {
+      case 'back': leaveBt(); return;
+      case 'pair': btUi = {}; deck.bt.pair(act.id); break;
+      case 'confirm': deck.bt.confirm(act.yes); break;
+      case 'cancel': deck.bt.cancel(); break;
+      case 'radioOn': deck.bt.radioOn(); break;
+      case 'dismiss': deck.bt.dismiss(); break;
+      case 'forgetAsk': btUi = { forgetAsk: act.id }; focus = 0; renderedKeys = []; render(); return;
+      case 'forgetCancel': btUi = {}; render(); return;
+      case 'forget': btUi = {}; deck.bt.forget(act.id); break;
+      case 'output':
+        deck.quick.output(act.id);
+        q.outputs.forEach((o) => { o.isDefault = o.id === act.id; });
+        deck.bt.dismiss();
+        break;
+      default: return;
+    }
+    focus = 0; renderedKeys = [];
+  }
+  deck.bt.onUpdate((st) => {
+    btState = st;
+    const had = window.BtView.available(q.bt);
+    q.bt = st ? st.radio : null;
+    if (!isOpen) return;
+    if (mode === 'bt' || had !== window.BtView.available(q.bt)) render();
+  });
 
   function renderBattery() {
     const el = $('#battery');
@@ -86,8 +152,11 @@
   }
 
   async function open() {
+    if (mode === 'bt') deck.bt.close();
     Object.assign(q, await deck.quick.state());
-    mode = 'main'; focus = 0;
+    btState = await deck.bt.state();
+    if (btState && btState.radio !== undefined) q.bt = btState.radio;
+    mode = 'main'; focus = 0; btUi = {}; renderedKeys = [];
     if (q.helper) { deck.quick.audio(); deck.quick.battery(); }
     render();
     isOpen = true;
@@ -97,6 +166,7 @@
   function stopRepeats() { Object.values(repeatTimers).forEach((id) => { clearTimeout(id); clearInterval(id); }); }
   function close() {
     stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
     if (!isOpen) return;
     isOpen = false;
     document.body.classList.remove('open');
@@ -104,6 +174,7 @@
   }
   function resume() {
     stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.resume();
@@ -111,12 +182,14 @@
   // Report a bug: CouchDeck hides this menu, takes a screenshot of what's behind it, then asks for a note.
   function report() {
     stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.report();
   }
   function goto(view) {
     stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.goto(view);
@@ -139,7 +212,9 @@
     if (name === 'up') { focus = (focus - 1 + list.length) % list.length; mark(); return; }
     if (name === 'down') { focus = (focus + 1) % list.length; mark(); return; }
     const cur = list[focus];
+    if (mode === 'bt' && (name === 'b' || name === 'start')) { btAct(window.BtView.backAct(btState, btUi)); return; }
     if (name === 'left' || name === 'right') {
+      if (mode === 'bt') return;
       // Left/right only ever change the row you're on; they never move up or down.
       if (cur && cur.key === 'volume') changeVolume(name === 'left' ? -0.05 : 0.05);
       else if (cur && cur.key === 'output' && q.outputs.length > 1) {
@@ -158,7 +233,7 @@
   // A click on the dimmed area outside the menu closes it, like Steam's overlay.
   document.addEventListener('mousedown', (e) => { if (isOpen && !document.getElementById('panel').contains(e.target)) close(); });
   deck.quick.onOpen((info) => { document.documentElement.dataset.theme = (info && info.theme) || 'midnight'; open(); });
-  deck.quick.onHide(() => { stopRepeats(); isOpen = false; document.body.classList.remove('open'); });
+  deck.quick.onHide(() => { stopRepeats(); if (mode === 'bt') { deck.bt.close(); mode = 'main'; } isOpen = false; document.body.classList.remove('open'); });
   deck.quick.onAudio((a) => {
     if (typeof a.volume === 'number' && a.volume >= 0) q.volume = a.volume;
     if (typeof a.mute === 'boolean') q.mute = a.mute;

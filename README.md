@@ -177,6 +177,28 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.9
+
+Pair Bluetooth controllers and headphones from the quick menu, without a mouse or Windows Settings. Everything else
+works and looks as before.
+
+- **Pair a Bluetooth device** (quick menu, in a game or in CouchDeck). Press Guide, pick **Pair a Bluetooth device**
+  and CouchDeck lists the nearby devices that are ready to pair, with an icon for each kind (controller, headphones,
+  speaker, keyboard, mouse). The list keeps itself up to date while it's open. A pairs the picked device, B goes back.
+  - Put the device in pairing mode first. For an Xbox controller, hold the small pair button on its top until the
+    Xbox button flashes fast. To pair a controller you need another controller (wired or already paired) to drive
+    the menu.
+  - If the device shows a code, CouchDeck shows it too and asks you to check it matches before it pairs. Devices
+    that ask you to type a PIN get 0000 tried, which is what most headsets use.
+  - After headphones or a speaker pair, CouchDeck offers to switch the sound to them.
+  - Devices already paired are listed under the nearby ones with **Forget…** (Cancel is picked first).
+  - If Bluetooth is off, the entry says so and offers to turn it on. On a PC with no Bluetooth the entry isn't shown.
+  - Failures and timeouts say what happened and offer Try again. Device names stay out of bug reports. If pairing
+    misbehaves, bluetooth-log.txt in CouchDeck's settings folder has the details.
+  - Bluetooth runs in its own small helper that starts when the menu opens and stops soon after it closes, so the
+    Guide button keeps working whatever happens there. In Extreme performance mode it skips the background check
+    and refreshes the list less often.
+
 ## What's new in 0.4.8
 
 Three console features, the startup intro shows in full on slower PCs, and bug reports go to GitHub. Everything

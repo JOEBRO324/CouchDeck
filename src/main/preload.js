@@ -77,6 +77,18 @@ contextBridge.exposeInMainWorld('deck', {
     onAudio: (fn) => on('quick:audio', fn),
     onBattery: (fn) => on('quick:battery', fn),
   },
+  bt: {
+    state: () => ipcRenderer.invoke('bt:state'),
+    open: () => ipcRenderer.send('bt:open'),
+    close: () => ipcRenderer.send('bt:close'),
+    pair: (id) => ipcRenderer.send('bt:pair', id),
+    confirm: (yes) => ipcRenderer.send('bt:confirm', yes),
+    cancel: () => ipcRenderer.send('bt:cancel'),
+    forget: (id) => ipcRenderer.send('bt:forget', id),
+    radioOn: () => ipcRenderer.send('bt:radioOn'),
+    dismiss: () => ipcRenderer.send('bt:dismiss'),
+    onUpdate: (fn) => on('bt:update', fn),
+  },
   bug: {
     start: () => ipcRenderer.send('bug:start'),
     save: (payload) => ipcRenderer.invoke('bug:save', payload),
