@@ -420,10 +420,15 @@
   async function saveShortcuts(list, focusIdx) {
     state.settings = await deck.setSettings({ webShortcuts: list });
     renderTiles();
-    if (focusIdx !== undefined && state.view === 'home') {
-      const t = $$('#shortcuts .tile').find((x) => x.dataset.tile === String(focusIdx));
-      if (t) setFocus(t, { silent: true });
+    const tiles = $$('#shortcuts .tile');
+    let t = focusIdx !== undefined ? tiles.find((x) => x.dataset.tile === String(focusIdx)) : null;
+    // The tile that had focus is gone (the last one was removed): land on a tile still there, else the first game,
+    // instead of keeping focus on the removed tile (A then opened its site).
+    const cur = state.focus.home;
+    if (!t && cur && !cur.isConnected) {
+      t = (cur.dataset.url && tiles.find((x) => x.dataset.url === cur.dataset.url)) || tiles[Math.min(focusIdx || 0, tiles.length - 1)] || $('#recent-track').firstElementChild;
     }
+    if (t && (focusIdx !== undefined || cur !== t)) placeFocus('home', t);
   }
   async function moveTile(from, to) {
     const list = shortcuts();
@@ -665,6 +670,16 @@
   function openOverlay(id, focusEl) {
     if (updateLocked && id !== 'menu') return; // the update progress pop-up stays until the download is done
     if (state.view === 'browser') deck.browser.show(false);
+    // A pop-up opened from another one (Remove on a game's page, Sound output in the quick menu) takes its place.
+    // The first one used to stay drawn underneath after the second closed, covering the screen with nothing in charge.
+    const before = state.overlay;
+    if (before && before !== id) {
+      if (permPending && before === 'menu') { const p = permPending; setTimeout(() => { if (permPending === p) p.dismiss(); }, 0); }
+      const pe = $('#' + before);
+      pe.classList.remove('open');
+      pe.hidden = true;
+      if (state.overlayFocus) state.overlayFocus.classList.remove('focused');
+    }
     state.overlay = id;
     const el = $('#' + id);
     el.hidden = false;
@@ -1587,7 +1602,7 @@
 
     if (state.overlay) {
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
-      if (n === 'a') return activate(state.overlayFocus);
+      if (n === 'a') return activate(state.overlayFocus && state.overlayFocus.isConnected ? state.overlayFocus : null);
       if (n === 'b' && state.overlay === 'setup') return setupBack();
       if (n === 'b') return closeOverlay();
       if (n === 'y' && state.overlay === 'search') return openSearch(($('#search-query').textContent.match(/“(.*)”/) || [])[1] || '');
@@ -1607,7 +1622,8 @@
       }
     }
     if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
-    const f = currentFocus();
+    const f0 = currentFocus();
+    const f = f0 && f0.isConnected ? f0 : null; // a card or tile that was redrawn away doesn't count
     switch (n) {
       case 'a': return activate(f);
       case 'x':

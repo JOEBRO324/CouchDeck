@@ -204,6 +204,12 @@ Extreme performance mode, and lighter everywhere:
   isn't enough free space.
 - Fixed: typing with the on-screen keyboard into a rich text box that sits inside a frame (some forums and older
   sites) didn't put the text in the box.
+- Fixed: removing a custom game from its page, or picking a sound output from the quick menu inside CouchDeck
+  (which Extreme always uses), left the page or menu behind it stuck on screen. It now closes properly.
+- Fixed: switching the on-screen keyboard between letters and symbols with RT lost the highlighted key, and A
+  then typed the old letter. The key in the same spot is highlighted now.
+- Fixed: after removing the last web tile from Home, A opened the removed site again. The selection now moves to
+  your games.
 
 ## What's new in 0.4.4
 
