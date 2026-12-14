@@ -53,7 +53,7 @@ const appidOf = (id) => { const m = /^(?:steam|stream):(\d{1,10})$/.exec(String(
 // ---- following installs and uninstalls ----
 function track(appid, kind, name) {
   const was = tracked.get(appid);
-  tracked.set(appid, { kind, name: name || (was && was.name) || '', since: was && was.kind === kind ? was.since : Date.now(), last: was ? was.last : '' });
+  tracked.set(appid, { kind, name: name || (was && was.name) || '', since: was && was.kind === kind ? was.since : Date.now(), last: was ? was.last : '', seen: !!(was && was.seen) });
   schedule();
 }
 // After each library scan: also follow games Steam is installing or removing that CouchDeck didn't start
@@ -76,7 +76,13 @@ function poll() {
     if (t.kind === 'install') {
       if (s.present && !s.state) { tracked.delete(appid); deps.onChange({ appid, kind: 'installed', name: s.name || t.name }); continue; }
       // Never started (box closed without installing) or Steam dropped it: stop looking after 10 minutes.
-      if (!s.present) { if (Date.now() - t.since > 10 * 60000) tracked.delete(appid); continue; }
+      if (!s.present) {
+        // Removed in Steam after it had started (download cancelled there): the card goes back to how it was.
+        if (t.seen) { tracked.delete(appid); deps.onChange({ appid, kind: 'uninstalled', name: t.name }); continue; }
+        if (Date.now() - t.since > 10 * 60000) tracked.delete(appid);
+        continue;
+      }
+      t.seen = true;
       if (s.state.kind === 'uninstalling') { t.kind = 'uninstall'; t.since = Date.now(); }
       const key = `${s.state.kind}:${s.state.pct}`;
       if (key !== t.last) { t.last = key; deps.onChange({ appid, kind: s.state.kind, pct: s.state.pct, name: s.name || t.name }); }
@@ -102,12 +108,13 @@ function ask(kind, id, name) {
   if (!appid) return Promise.resolve('nobox');
   if (box) return Promise.resolve('busy');
   return new Promise((resolve) => {
-    const b = { kind, appid, name, started: Date.now(), sawWindow: false, timers: [], done: null };
+    const b = { kind, appid, name, started: Date.now(), sawWindow: false, timers: [], gone: null, done: null };
     box = b;
     const finish = (result) => {
       if (b.done) return;
       b.done = result;
       b.timers.forEach(clearInterval);
+      clearInterval(b.gone);
       if (box === b) box = null;
       deps.helper({ cmd: 'steambox', value: false });
       deps.log(`Steam ${kind} box for ${name || appid}: ${result}`);
@@ -126,10 +133,12 @@ function ask(kind, id, name) {
     // Without the helper the box can't be brought forward, so step aside and let Windows show it.
     if (!helperOn) deps.stepAside();
     b.timers.push(setInterval(() => {
-      if (begun()) return finish('started');
+      // While the helper can see Steam's box, wait for it to close: Steam may write the game's file while the box
+      // is still up (and then CouchDeck would jump in front of it). Without the helper, the file is all there is.
+      if (!(helperOn && b.sawWindow) && begun()) return finish('started');
       const age = Date.now() - b.started;
       if (!b.sawWindow && age > (helperOn ? 45000 : 120000)) return finish(helperOn ? 'nobox' : 'cancelled');
-      if (age > 5 * 60000) finish('cancelled');
+      if (age > 5 * 60000) finish(begun() ? 'started' : 'cancelled');
     }, 700));
   });
 }
@@ -137,16 +146,21 @@ function ask(kind, id, name) {
 function helperEvent(msg) {
   const b = box;
   if (!b) return;
-  if (msg.type === 'boxwin') b.sawWindow = true;
-  else if (msg.type === 'boxgone') {
-    // The box closed. Steam writes the manifest a moment after Install is pressed, so look a few times first.
+  if (msg.type === 'boxwin') {
+    // A (new) Steam window: the box, or the next one (Steam asks to sign in first, then shows Install).
+    b.sawWindow = true;
+    clearInterval(b.gone); b.gone = null;
+  } else if (msg.type === 'boxgone') {
+    // Steam's windows closed. Steam writes the manifest a moment after Install is pressed, so look a few times
+    // first. If another Steam window comes up meanwhile (boxwin), keep waiting for that one.
+    clearInterval(b.gone);
     let n = 0;
-    b.timers.push(setInterval(() => {
+    b.gone = setInterval(() => {
       const s = status(b.appid);
       const begun = b.kind === 'install' ? s.present : (!s.present || (s.state && s.state.kind === 'uninstalling'));
       if (begun) return b.finish('started');
-      if (++n >= 6) b.finish('cancelled');
-    }, 500));
+      if (++n >= (msg.why === 'timeout' ? 2 : 6)) b.finish('cancelled');
+    }, 500);
   }
 }
 const boxOpen = () => !!box;

@@ -320,6 +320,7 @@
     else { window.Sound.play('error'); toast('Steam didn\'t show its box. Check that Steam is open and signed in, then try again', 6000); }
   }
   // Progress and results from Steam (also for downloads started in Steam itself).
+  const rescannedFor = new Set();
   deck.steam.onChange((c) => {
     const ids = [`steam:${c.appid}`, `stream:${c.appid}`];
     if (c.kind === 'installed' || c.kind === 'uninstalled') {
@@ -334,12 +335,21 @@
       return;
     }
     const inst = { kind: c.kind, pct: c.pct == null ? null : c.pct };
+    // A download started in Steam itself that the Library doesn't show yet: look again once, so its card appears.
+    if (!state.games.some((g) => g.id === ids[0])) {
+      if (!rescannedFor.has(c.appid)) { rescannedFor.add(c.appid); rescan().catch(() => {}); }
+      return;
+    }
+    const kindBefore = state.detailsGame && state.detailsGame.install ? state.detailsGame.install.kind : null; // before it changes below
     for (const g of state.games) if (ids.includes(g.id) && g.source === 'Steam') g.install = inst;
     $$('.card').filter((el) => ids.includes(el.dataset.game)).forEach((el) => {
       const g = gameById(el.dataset.game);
       if (g && g.install) setBadge(el, badgeFor(g));
     });
     const d = state.detailsGame;
+    if (d && ids.includes(d.id) && d.source === 'Steam') d.install = inst; // may be the copy from before a rescan
+    // Its page is open and Steam went from downloading to removing (or back): its buttons change, so draw it again.
+    if (state.overlay === 'details' && d && ids.includes(d.id) && d.install && kindBefore !== d.install.kind && (kindBefore === 'uninstalling' || d.install.kind === 'uninstalling')) { openDetails(d, { silent: true }); return; }
     if (state.overlay === 'details' && d && ids.includes(d.id) && d.install) {
       $('#d-meta').textContent = metaLine(d);
       const b = $('#d-actions [data-action="d-status"]');

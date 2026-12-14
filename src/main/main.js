@@ -920,7 +920,12 @@ async function openQuickMenu() {
     sendUi('quick:open-launcher', { toggle: launcherInFront });
     return;
   }
-  if (!quickWin || quickWin.isDestroyed()) await createQuickWin();
+  if (!quickWin || quickWin.isDestroyed()) {
+    const askedAt = Date.now();
+    await createQuickWin();
+    // Guide held while the menu window was still being made (first use on a slow PC): Power options won.
+    if (powerAskedAt >= askedAt) return;
+  }
   quickOpenedAt = Date.now();
   quickPrevWindow = null;
   quickWin.setBounds(quickArea()); // screens or resolution may have changed since it was made
@@ -985,7 +990,9 @@ ipcMain.on('quick:goto', (_e, view) => {
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
 });
 // Power options from the controller (Guide held), from anywhere: over a game, the quick menu or CouchDeck itself.
+let powerAskedAt = 0;
 function openPowerMenu() {
+  powerAskedAt = Date.now();
   if (quickVisible()) { quickPrevWindow = null; quickWin.hide(); }
   launcherQuick = false;
   endStartGuard();
@@ -1236,6 +1243,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
   // "Turn on and play" needs CouchDeck to start with Windows, so turning it on turns that on too.
   if (patch.consoleStart === true) settings.startWithWindows = true;
+  // ...and turning "Start CouchDeck when the PC turns on" off turns it off too, so it can't come back on by itself later.
+  if (patch.startWithWindows === false) settings.consoleStart = false;
   saveSettings();
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
   if ('startWithWindows' in patch || patch.consoleStart === true) applyStartup(settings.startWithWindows);

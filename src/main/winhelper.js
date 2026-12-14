@@ -269,7 +269,7 @@ ${CS}
 $ErrorActionPreference = 'Continue'
 Say @{ type = 'ready' }
 [CDIn]::Start()
-$prev = 0; $tick = 0; $hold = 0; $lastBattery = $null; $stream = $false; $guideAt = 0; $guideHeld = $false; $boxUntil = 0
+$prev = 0; $tick = 0; $hold = 0; $lastBattery = $null; $stream = $false; $guideAt = 0; $guideHeld = $false; $boxUntil = 0; $boxGoneSaid = $false
 $pad = [CDPad]::Buttons(); Say @{ type = 'log'; message = "controller check: $pad (-1 = no XInput pad)" }
 while ($true) {
   if ([CDIn]::Closed()) { break }
@@ -285,7 +285,7 @@ while ($true) {
         'battery' { $lastBattery = $null; $tick = 0 }
         'stream' { $stream = [bool]$cmd.value }
         'steambox' {
-          if ([bool]$cmd.value) { [CDBox]::Start(); $boxUntil = [DateTime]::UtcNow.Ticks + 3000000000 } else { [CDBox]::Stop() }
+          if ([bool]$cmd.value) { [CDBox]::Start(); $boxUntil = [DateTime]::UtcNow.Ticks + 3000000000; $boxGoneSaid = $false } else { [CDBox]::Stop() }
           Say @{ type = 'log'; message = "steam box $([bool]$cmd.value)" }
         }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
@@ -308,8 +308,10 @@ while ($true) {
     else {
       if (($tick % 10) -eq 0) {
         $w = [CDBox]::NewWindow()
-        if ($w -ne 0) { [CDWin]::Focus($w, $true) | Out-Null; [CDBox]::Center($w); Say @{ type = 'boxwin' } }
-        elseif ([CDBox]::SeenCount() -gt 0 -and -not [CDBox]::AnyOpen()) { [CDBox]::Stop(); Say @{ type = 'boxgone' } }
+        if ($w -ne 0) { [CDWin]::Focus($w, $true) | Out-Null; [CDBox]::Center($w); $boxGoneSaid = $false; Say @{ type = 'boxwin' } }
+        # All of Steam's new windows closed: say so once, but keep watching (Steam may show the next one, e.g. Install
+        # after signing in). CouchDeck tells the helper to stop once it knows what happened.
+        elseif (-not $boxGoneSaid -and [CDBox]::SeenCount() -gt 0 -and -not [CDBox]::AnyOpen()) { $boxGoneSaid = $true; Say @{ type = 'boxgone' } }
       }
       if ([CDBox]::On -and $b -ge 0) { $did = [CDBox]::Step(); if ($did) { Say @{ type = 'log'; message = "steam box: $did" } } }
     }
@@ -401,8 +403,8 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'battery') return setTimeout(() => emit({ type: 'battery', value: '2:2' }), 30);
   if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
   if (cmd.cmd === 'steambox') { // test hook: Steam's box shows, then closes (COUCHDECK_FAKE_BOX=ms it stays up)
-    if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); setTimeout(() => emit({ type: 'boxwin' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
-    else clearTimeout(fakeState.box);
+    if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); fakeState.boxWin = setTimeout(() => emit({ type: 'boxwin' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
+    else { clearTimeout(fakeState.boxWin); clearTimeout(fakeState.box); }
     return;
   }
   setTimeout(() => emit({ type: 'audio', volume: f.volume, mute: f.mute, outputs: f.outputs.map((o) => ({ ...o, isDefault: o.id === f.out })) }), 30);
