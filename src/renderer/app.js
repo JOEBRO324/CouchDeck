@@ -905,7 +905,7 @@
         },
       })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick }));
     }
-    if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'on' ? '' : 'Bluetooth off', () => openBt());
+    if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'off' ? 'Bluetooth off' : '', () => openBt());
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
@@ -993,11 +993,17 @@
     renderBt(false); // main answers with the new state right away; this covers the times it has nothing new to say
   }
   let btFresh = false;
+  // Has the focus been moved on the Bluetooth screen? Until then it stays on the first row as devices show up
+  // (it used to stay on Back, the only row while the search started).
+  let btMoved = false;
+  let btDrawing = false;
   function renderBt(first, fresh) {
     const v = window.BtView.view(btState, btUi);
     const showing = state.overlay === 'menu' && menuBack === btBack;
     if (!first && !showing) return;
-    const keep = !first && !fresh && !btFresh && state.overlayFocus && state.overlayFocus.dataset.bt;
+    let keep = !first && !fresh && !btFresh && state.overlayFocus && state.overlayFocus.dataset.bt;
+    if (keep === 'back' && !btMoved) keep = null;
+    if (first || fresh || btFresh) btMoved = false;
     btFresh = false;
     $('#menu-title').textContent = v.title;
     const text = $('#menu-body');
@@ -1018,20 +1024,23 @@
       if (r.value) { const val = document.createElement('span'); val.className = 'bt-value'; val.textContent = r.value; b.appendChild(val); }
       b.__run = () => btAct(r.act);
       b.__keep = true;
-      b.__onFocus = () => b.scrollIntoView({ block: 'nearest' });
+      b.__onFocus = () => { if (!btDrawing) btMoved = true; b.scrollIntoView({ block: 'nearest' }); };
       b.addEventListener('click', () => { if (state.overlayFocus !== b) setFocus(b, { silent: true }); btAct(r.act); });
       box.appendChild(b);
     }
     $('#menu-items').classList.add('bt-list');
-    if (!showing) {
-      step(`Pop-up: ${v.title}`);
-      openOverlay('menu', box.firstElementChild);
-      menuBack = btBack; // after openOverlay, which forgets the one from a menu it replaces
-      updateHints();
-    } else {
-      const again = keep && [...box.children].find((el) => el.dataset.bt === keep);
-      setFocus(again || box.firstElementChild || box, { silent: true });
-    }
+    btDrawing = true;
+    try {
+      if (!showing) {
+        step(`Pop-up: ${v.title}`);
+        openOverlay('menu', box.firstElementChild);
+        menuBack = btBack; // after openOverlay, which forgets the one from a menu it replaces
+        updateHints();
+      } else {
+        const again = keep && [...box.children].find((el) => el.dataset.bt === keep);
+        setFocus(again || box.firstElementChild || box, { silent: true });
+      }
+    } finally { btDrawing = false; }
   }
   deck.bt.onUpdate((st) => {
     btState = st;

@@ -7,6 +7,9 @@
   // Pair a Bluetooth device: the state comes from the main process (bluetooth.js), the rows from btview.js.
   let btState = null;
   let btUi = {};
+  // Has the focus been moved on the Bluetooth screen? Until then it stays on the first row as devices show up
+  // (it used to stay on Back, the only row while the search started).
+  let btMoved = false;
   let focus = 0;
   let isOpen = false;
   // Chromium sends a pretend mouse move whenever the menu redraws under the (hidden) mouse pointer. Hovering used to
@@ -33,7 +36,7 @@
       const cur = q.outputs.find((o) => o.isDefault);
       list.push({ key: 'output', label: 'Sound output', value: cur ? cur.name : '…', run: () => { mode = 'output'; focus = Math.max(0, q.outputs.findIndex((o) => o.isDefault)); render(); } });
     }
-    if (window.BtView.available(q.bt)) list.push({ key: 'bt', label: 'Pair a Bluetooth device', value: q.bt === 'on' ? '' : 'Bluetooth off', run: openBt });
+    if (window.BtView.available(q.bt)) list.push({ key: 'bt', label: 'Pair a Bluetooth device', value: q.bt === 'off' ? 'Bluetooth off' : '', run: openBt });
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
     list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
@@ -53,7 +56,8 @@
     const box = $('#items');
     box.classList.toggle('scroll', mode === 'bt');
     // The focused row keeps the focus when the list changes under it (devices showing up while you look).
-    const focusedKey = renderedKeys[focus];
+    let focusedKey = renderedKeys[focus];
+    if (mode === 'bt' && !btMoved && focusedKey === 'bt:back') focusedKey = null;
     box.textContent = '';
     const list = items();
     const again = focusedKey ? list.findIndex((it) => it.key === focusedKey) : -1;
@@ -89,7 +93,7 @@
 
   // ---------- Pair a Bluetooth device ----------
   function openBt() {
-    mode = 'bt'; focus = 0; btUi = {}; renderedKeys = [];
+    mode = 'bt'; focus = 0; btUi = {}; renderedKeys = []; btMoved = false;
     deck.bt.open();
     render();
   }
@@ -107,7 +111,7 @@
       case 'cancel': deck.bt.cancel(); break;
       case 'radioOn': deck.bt.radioOn(); break;
       case 'dismiss': deck.bt.dismiss(); break;
-      case 'forgetAsk': btUi = { forgetAsk: act.id }; focus = 0; renderedKeys = []; render(); return;
+      case 'forgetAsk': btUi = { forgetAsk: act.id }; focus = 0; renderedKeys = []; btMoved = false; render(); return;
       case 'forgetCancel': btUi = {}; render(); return;
       case 'forget': btUi = {}; deck.bt.forget(act.id); break;
       case 'output':
@@ -117,7 +121,7 @@
         break;
       default: return;
     }
-    focus = 0; renderedKeys = [];
+    focus = 0; renderedKeys = []; btMoved = false;
     render(); // main answers with the new state right away; this covers the times it has nothing new to say
   }
   deck.bt.onUpdate((st) => {
@@ -210,8 +214,8 @@
     if (!isOpen) return;
     const list = items();
     if (name === 'guide') { deck.quick.guide(); return; }
-    if (name === 'up') { focus = (focus - 1 + list.length) % list.length; mark(); return; }
-    if (name === 'down') { focus = (focus + 1) % list.length; mark(); return; }
+    if (name === 'up') { focus = (focus - 1 + list.length) % list.length; btMoved = mode === 'bt'; mark(); return; }
+    if (name === 'down') { focus = (focus + 1) % list.length; btMoved = mode === 'bt'; mark(); return; }
     const cur = list[focus];
     if (mode === 'bt' && (name === 'b' || name === 'start')) { btAct(window.BtView.backAct(btState, btUi)); return; }
     if (name === 'left' || name === 'right') {
