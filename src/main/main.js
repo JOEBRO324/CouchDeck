@@ -154,7 +154,10 @@ let activeTab = null;
 let nextTabId = 1;
 let browserVisible = false;
 let browserBounds = { x: 0, y: 0, width: 800, height: 600 };
-let htmlFullscreen = false;
+// Full screen (a video's full-screen button) belongs to the tab that asked for it. It used to be one flag for the whole
+// browser, so leaving a full-screen video for Home and opening another page showed that page full screen with no way
+// out (B only asks the page itself to leave full screen, and the new page never entered it).
+const htmlFullscreen = () => !!(activeTab && activeTab.fullscreen);
 const MAX_TABS = 8; // keeps memory in check
 
 function tabState() {
@@ -174,7 +177,7 @@ function tabState() {
     canGoBack: activeTab ? activeTab.view.webContents.navigationHistory.canGoBack() : false,
     canGoForward: activeTab ? activeTab.view.webContents.navigationHistory.canGoForward() : false,
     zoom: activeTab ? activeTab.view.webContents.getZoomFactor() : 1,
-    fullscreen: htmlFullscreen,
+    fullscreen: htmlFullscreen(),
     ctlMode: (activeTab && activeTab.ctlMode) || 'cursor',
     discord: !!(activeTab && activeTab === discordTab),
   };
@@ -232,10 +235,11 @@ function buildTabView(tab) {
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
   wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
-  wc.on('enter-html-full-screen', () => { htmlFullscreen = true; layoutBrowser(); pushTabState(); });
-  wc.on('leave-html-full-screen', () => { htmlFullscreen = false; layoutBrowser(); pushTabState(); });
+  wc.on('enter-html-full-screen', () => { tab.fullscreen = true; layoutBrowser(); pushTabState(); });
+  wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layoutBrowser(); pushTabState(); });
   // A crashed page can't forward the controller, so recover instead of leaving the user stuck.
   wc.on('render-process-gone', (_e, details) => {
+    tab.fullscreen = false; // a crashed page is no longer full screen, and never says so
     if (details.reason === 'clean-exit') return;
     const now = Date.now();
     if (now - (tab.lastCrash || 0) > 15000) {
@@ -263,6 +267,7 @@ function sleepTab(tab) {
   if (!tab.view || tab === activeTab || tab.pinned) return;
   const wc = tab.view.webContents;
   tab.sleep = { url: wc.getURL(), title: wc.getTitle() };
+  tab.fullscreen = false;
   if (win) win.contentView.removeChildView(tab.view);
   try { wc.close(); } catch { /* gone */ }
   tab.view = null;
@@ -342,6 +347,8 @@ function activate(id) {
   wakeTab(tab);
   tab.hiddenAt = 0;
   if (activeTab && activeTab !== tab) {
+    // Switching away from a full-screen video: it leaves full screen, so it isn't full screen behind your back.
+    if (activeTab.fullscreen && activeTab.view) activeTab.view.webContents.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {});
     win.contentView.removeChildView(activeTab.view);
     popOut(activeTab);
   }
@@ -382,7 +389,7 @@ function layoutBrowser() {
   if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
   if (show) {
     const [w, h] = win.getContentSize();
-    activeTab.view.setBounds(htmlFullscreen ? { x: 0, y: 0, width: w, height: h } : browserBounds);
+    activeTab.view.setBounds(htmlFullscreen() ? { x: 0, y: 0, width: w, height: h } : browserBounds);
   }
 }
 
@@ -945,6 +952,7 @@ ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
 function savePlaytimeNow() {
   const s = gameSession;
   if (!s || !s.runningSince) return;
+  if (Date.now() - s.runningSince < 20000) return; // too short to count yet: keep the clock running so it isn't lost
   recordPlaytime(s);
   s.runningSince = Date.now();
 }
@@ -1066,7 +1074,7 @@ ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
       break;
     }
     case 'zoom': if (wc) wc.setZoomFactor(Math.min(3, Math.max(0.5, Math.round((wc.getZoomFactor() + value) * 10) / 10))); break;
-    case 'exitFullscreen': if (wc && htmlFullscreen) wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {}); break;
+    case 'exitFullscreen': if (wc && htmlFullscreen()) wc.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {}); break;
     case 'padMode': if (wc) wc.send('pad:mode', value); break;
     case 'ctlMode': if (wc) { activeTab.ctlMode = value; wc.send('pad:ctlmode', value); } break;
     case 'focusPage': if (wc) wc.focus(); break;
