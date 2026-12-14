@@ -1,0 +1,158 @@
+// Bug reports: "Report a bug" in the quick menu saves a screenshot, the app's recent log and what was on screen into
+// a "Couch Deck bug reports" folder. With Google Drive for desktop installed, that folder sits in Google Drive, so
+// reports upload by themselves; without it they're kept on this PC.
+//
+// Logging is kept cheap enough for extreme performance mode: a fixed-size list of short lines in memory, nothing
+// written to disk until a report is saved. Lines are cleaned before they're kept: web addresses shrink to the site
+// name and anything that looks like a key or token is hidden. Web pages' own console output (Discord messages,
+// sign-in pages...) is never recorded, only the launcher's.
+const fs = require('fs');
+const path = require('path');
+
+const FOLDER_NAME = 'Couch Deck bug reports';
+const MAX_LINES = 300;
+const MAX_LINE = 400;
+
+// ---------- the log ----------
+const ring = new Array(MAX_LINES);
+let next = 0;
+let count = 0;
+const startedAt = Date.now();
+
+// Web addresses become just the site ("youtube.com"); the path and query can hold search terms, video ids or
+// sign-in tokens. Long random-looking strings (keys, tokens) and password/token values are hidden.
+function scrub(text) {
+  let s = String(text == null ? '' : text);
+  s = s.replace(/\b(?:https?|wss?):\/\/(?:[^\s/@]*@)?(?:www\.)?([a-z0-9.-]+)(?::\d+)?[^\s"'<>)\]]*/gi, (_m, host) => host.toLowerCase());
+  s = s.replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g, '[hidden]'); // signed tokens (JWT)
+  s = s.replace(/\b[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{20,}/g, '[hidden]'); // Discord-style tokens
+  s = s.replace(/\b(bearer|basic)\s+[^\s"',;]+/gi, '$1 [hidden]');
+  s = s.replace(/\b(authorization|token|access_token|refresh_token|id_token|password|passwd|pwd|secret|api[_-]?key|cookie|sessionid|session_id)("?\s*[:=]\s*)("?)[^\s"',;&]+/gi, '$1$2$3[hidden]');
+  s = s.replace(/[A-Za-z0-9_\-]{32,}(?:\.[A-Za-z0-9_\-]{8,}){0,2}/g, '[hidden]');
+  s = s.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ');
+  return s;
+}
+function stamp(t) {
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function note(source, text) {
+  const line = scrub(text).replace(/\s*\n\s*/g, ' | ').slice(0, MAX_LINE);
+  ring[next] = `${stamp(Date.now())} [${source}] ${line}`;
+  next = (next + 1) % MAX_LINES;
+  if (count < MAX_LINES) count++;
+}
+function lines() {
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(ring[(next - count + i + MAX_LINES) % MAX_LINES]);
+  return out;
+}
+
+// Copies console output from the main process into the log too, without changing what the console shows.
+function hookConsole(con = console) {
+  for (const [fn, label] of [['error', 'error'], ['warn', 'warn'], ['log', 'main']]) {
+    const orig = con[fn].bind(con);
+    con[fn] = (...a) => {
+      try { note(label, a.map((x) => (x instanceof Error ? (x.stack || x.message) : typeof x === 'string' ? x : safeJson(x))).join(' ')); } catch { /* never let logging break the app */ }
+      return orig(...a);
+    };
+  }
+}
+function safeJson(x) { try { return JSON.stringify(x); } catch { return String(x); } }
+
+// ---------- where reports go ----------
+// Google Drive for desktop shows "My Drive" either as a drive letter (G: by default, "stream files") or as a folder
+// in your user folder ("mirror files"). The older Backup and Sync app used "Google Drive" in your user folder.
+function driveCandidates(env, platform) {
+  if (platform !== 'win32') return [];
+  const list = [];
+  for (const L of 'GHIJKLMNOPQRSTUVWXYZDEF') list.push(`${L}:\\My Drive`);
+  const home = env.USERPROFILE;
+  if (home) list.push(path.win32.join(home, 'My Drive'), path.win32.join(home, 'Google Drive', 'My Drive'), path.win32.join(home, 'Google Drive'));
+  return list;
+}
+function isDir(p, stat = fs.statSync) { try { return stat(p).isDirectory(); } catch { return false; } }
+
+// custom: a folder picked in Settings (it should be inside Google Drive). Returns where the next report goes.
+function destination({ custom, userData, env = process.env, platform = process.platform, stat = fs.statSync }) {
+  const join = platform === 'win32' ? path.win32.join : path.join;
+  if (custom) {
+    if (isDir(custom, stat)) return { kind: 'custom', dir: custom, label: custom };
+    // A chosen folder that isn't there right now (Google Drive not started yet, say): don't lose the report.
+    const local = join(userData, 'bug-reports');
+    return { kind: 'local', dir: local, label: local, missing: custom };
+  }
+  for (const c of driveCandidates(env, platform)) {
+    if (isDir(c, stat)) { const dir = join(c, FOLDER_NAME); return { kind: 'drive', dir, label: dir }; }
+  }
+  const local = join(userData, 'bug-reports');
+  return { kind: 'local', dir: local, label: local };
+}
+
+// ---------- writing a report ----------
+function folderStamp(t) {
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+}
+function uniqueDir(base) {
+  let dir = base;
+  for (let i = 2; fs.existsSync(dir); i++) dir = `${base} (${i})`;
+  return dir;
+}
+function section(title, rows) {
+  const body = rows && rows.length ? rows.join('\n') : '(nothing)';
+  return `## ${title}\n\n${body}\n`;
+}
+function codeBlock(rows) { return ['```', ...(rows && rows.length ? rows.map(scrub) : ['(nothing)']), '```']; }
+
+// Builds the text of report.md. Everything that came from outside the app's own code is cleaned again here.
+function buildText(r) {
+  const when = new Date(r.at);
+  const out = [];
+  out.push('# Couch Deck bug report', '');
+  out.push(`- When: ${folderStamp(r.at).replace(/\./g, ':')} (this PC's time), ${when.toISOString()}`);
+  out.push(`- Note: ${r.note ? scrub(r.note).slice(0, 2000) : '(none)'}`);
+  out.push(`- Screenshot: ${r.shotFile ? r.shotFile : `none (${r.shotNote || 'not taken'})`}`);
+  out.push('');
+  out.push(section('What was on screen', (r.screen || []).map((x) => `- ${scrub(x)}`)));
+  out.push(section('App and PC', (r.app || []).map((x) => `- ${scrub(x)}`)));
+  out.push(section('Web tabs (sites only)', (r.tabs || []).map((x) => `- ${scrub(x)}`)));
+  out.push(section('Last steps in Couch Deck (oldest first)', codeBlock(r.steps)));
+  out.push(section('App log (oldest first)', codeBlock(r.log)));
+  out.push(section('Controller helper log (last lines)', codeBlock(r.helper)));
+  out.push(section('Last game scan (last lines)', codeBlock(r.scan)));
+  return out.join('\n');
+}
+
+// Writes <dir>/<date time>/screenshot.jpg and report.md (report.md last, so a half-written report has none).
+// If the chosen place can't be written (Google Drive stopped, disk full), it falls back to the local folder.
+function write(r, dest, fallbackDir) {
+  const tryWrite = (root) => {
+    fs.mkdirSync(root, { recursive: true });
+    const dir = uniqueDir(path.join(root, folderStamp(r.at)));
+    fs.mkdirSync(dir);
+    let shotFile = null;
+    if (r.shot && r.shot.length) {
+      try { fs.writeFileSync(path.join(dir, 'screenshot.jpg'), r.shot); shotFile = 'screenshot.jpg'; } catch (e) { r.shotNote = `couldn't save it: ${e.code || e.message}`; }
+    }
+    fs.writeFileSync(path.join(dir, 'report.md'), buildText({ ...r, shotFile }));
+    return dir;
+  };
+  try {
+    return { ...dest, folder: tryWrite(dest.dir) };
+  } catch (e) {
+    if (!fallbackDir || dest.dir === fallbackDir) throw e;
+    const folder = tryWrite(fallbackDir);
+    return { kind: 'local', dir: fallbackDir, label: fallbackDir, folder, failed: dest.label, reason: e.code || e.message };
+  }
+}
+
+function tail(text, n) { return String(text || '').split(/\r?\n/).filter(Boolean).slice(-n); }
+function uptime(ms) {
+  const m = Math.round(ms / 60000);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+module.exports = { FOLDER_NAME, note, lines, scrub, hookConsole, destination, driveCandidates, write, buildText, folderStamp, tail, uptime, startedAt };

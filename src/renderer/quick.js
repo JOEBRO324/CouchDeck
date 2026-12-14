@@ -27,6 +27,7 @@
       list.push({ key: 'output', label: 'Sound output', value: cur ? cur.name : '…', run: () => { mode = 'output'; focus = Math.max(0, q.outputs.findIndex((o) => o.isDefault)); render(); } });
     }
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
+    list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
     return list;
   }
@@ -106,6 +107,13 @@
     isOpen = false;
     document.body.classList.remove('open');
     deck.quick.resume();
+  }
+  // Report a bug: CouchDeck hides this menu, takes a screenshot of what's behind it, then asks for a note.
+  function report() {
+    stopRepeats();
+    isOpen = false;
+    document.body.classList.remove('open');
+    deck.quick.report();
   }
   function goto(view) {
     stopRepeats();
