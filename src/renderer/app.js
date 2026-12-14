@@ -772,10 +772,20 @@
     if (!g) return;
     if (g.install) { toast(`${g.name}: ${installText(g.install, true)}. It can be played when Steam has finished`, 4000); return; }
     step(`Play: ${g.name}`);
+    // Stream: wake the PC Steam streams from first (Wake on LAN), unless it's already awake with Steam open.
+    let wakePc = null;
+    if (g.stream) {
+      wakePc = await deck.wol.status().catch(() => null);
+      if (wakePc && wakePc.auto) {
+        const r = await wakeFlow({ game: g });
+        if (r !== 'ready' && r !== 'anyway') return;
+      }
+    }
     window.Sound.play('launch');
     toast(g.stream ? `Asking Steam to stream ${g.name} from your other PC…` : `Launching ${g.name}…`, 3500, true);
     try {
       await deck.launch(g.id);
+      if (g.stream && !wakePc) deck.wol.learn(); // no PC to wake saved yet: the one streaming this is awake now
       g.lastPlayed = Date.now();
       setTimeout(() => { renderHome(); }, 1200);
     } catch (e) {
@@ -906,6 +916,7 @@
       })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick }));
     }
     if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'off' ? 'Bluetooth off' : '', () => openBt());
+    if (quick.wake) add('wake', 'Wake my PC', quick.wake, () => { closeOverlay({ silent: true }); wakeFlow(); });
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
@@ -1187,8 +1198,9 @@
 
   // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
   // choices, for warnings that need to say more than one line.
-  function openMenu(title, items, { body, back } = {}) {
+  function openMenu(title, items, { body, back, scroll } = {}) {
     step(`Pop-up: ${title}`);
+    delete $('#menu').dataset.wake; // a new menu in its place ends a "Waking your PC" wait (see wakeFlow)
     $('#menu-title').textContent = title;
     const text = $('#menu-body');
     text.textContent = '';
@@ -1207,7 +1219,7 @@
     const box = $('#menu-items');
     box.innerHTML = '';
     box.dataset.row = 'menu';
-    box.classList.remove('bt-list');
+    box.classList.toggle('bt-list', !!scroll); // long lists scroll (the Bluetooth list's style)
     items.forEach((it) => {
       const b = document.createElement('button');
       b.className = 'menu-item focusable' + (it.danger ? ' danger' : '') + (it.cls ? ' ' + it.cls : '');
@@ -1880,13 +1892,194 @@
     setTimeout(() => { if (!state.overlay && !window.OSK.isOpen) offerUpdate(label); else { updateWaiting = label; showWaitingUpdate(); } }, 600);
   }
   deck.update.onAvailable((label) => { updateWaiting = label; showWaitingUpdate(); });
-  function streamSettings() {
+  async function streamSettings() {
     const on = state.settings.steamStream !== false;
+    const pc = await deck.wol.status().catch(() => null);
     openMenu('Steam games to stream', [
       ...(on ? [{ label: 'Refresh the list from Steam', run: () => refreshStream() }] : []),
+      ...(pc ? [{ label: `Wake my PC now (${pc.name})`, run: () => wakeFlow() }] : []),
+      { label: `PC to wake before streaming: ${pc ? pc.name + (pc.auto ? '' : ' (off)') : 'not set up'}`, run: () => wakeSettings() },
       { label: on ? 'Turn off (hide Stream games)' : 'Turn on', run: async () => { await saveSetting({ steamStream: !on }); rescan(); } },
       { label: 'Sign in to Steam (for private profiles)', run: () => openWeb('https://steamcommunity.com/login/home/?goto=', true) },
     ]);
+  }
+  // ---------- Wake my PC (Wake on LAN for the PC Steam streams from; main process: wol.js) ----------
+  const errText = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const WAKE_HELP = [
+    'BIOS / UEFI: turn on Wake on LAN. It may be called "Power On by PCI-E", "Resume by LAN" or "Wake on LAN"',
+    'Device Manager > Network adapters > your Ethernet card > Properties > Power Management: tick "Allow this device to wake the computer" (and "Only allow a magic packet to wake the computer")',
+    'On that card\'s Advanced tab: set "Wake on Magic Packet" to Enabled',
+    'Sleep is the most reliable. Waking from Shut down works only on some PCs, and needs Fast Startup off (Control Panel > Power Options > Choose what the power buttons do)',
+    'Steam on that PC has to start with Windows and have Remote Play on. After a shut down, Windows must sign in by itself for Steam to start',
+    'Keep that PC on its Ethernet cable. Wi-Fi cards usually can\'t be woken this way',
+  ];
+  function wakeHelp(back) {
+    openMenu('Set up your PC to be woken', [{ label: 'Got it', run: () => (back || wakeSettings)() }], {
+      body: { intro: 'Do these once on the PC that Steam streams from (your main PC):', list: WAKE_HELP, outro: 'Turn it on, open Steam, then use Find my PC here so CouchDeck knows which PC to wake.' },
+      back: () => (back || wakeSettings)(),
+    });
+  }
+  let wakeSeq = 0;
+  const wakeShowing = (id) => state.overlay === 'menu' && $('#menu').dataset.wake === id;
+  // Wakes the saved PC and waits until Steam answers on it. With a game: the stream is next, so it ends once Steam is
+  // ready (or, after 25 seconds of the PC being on with no Steam answer, starts the stream anyway and lets Steam say).
+  // Resolves 'ready', 'anyway', 'cancel', 'timeout', 'awake' (no game; the PC is on, Steam isn't) or 'nopc'.
+  function wakeFlow({ game } = {}) {
+    return new Promise(async (resolve) => {
+      const pc = await deck.wol.status().catch(() => null);
+      if (!pc) { wakeSettings(); return resolve('nopc'); }
+      const id = String(++wakeSeq);
+      const started = Date.now();
+      let done = false;
+      let timer = null;
+      let lastSend = 0;
+      let awakeSince = 0;
+      let ticks = 0;
+      let sendError = '';
+      const finish = (r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (wakeShowing(id)) closeOverlay({ silent: true });
+        resolve(r);
+      };
+      const setText = (t) => { const p = $('#menu-body p'); if (wakeShowing(id) && p) p.textContent = t; };
+      openMenu(`Waking ${pc.name}`, [
+        { label: game ? 'Cancel' : 'Stop waiting', run: () => finish('cancel') },
+        ...(game ? [{ label: 'Start the stream now anyway', run: () => finish('anyway') }] : []),
+      ], {
+        body: { intro: `Checking whether ${pc.name} is awake…`, outro: game ? `Then CouchDeck asks Steam to stream ${game.name}. B: cancel` : 'B: stop waiting' },
+        back: () => finish('cancel'),
+      });
+      $('#menu').dataset.wake = id;
+      const send = async () => {
+        lastSend = Date.now();
+        try { await deck.wol.wake(); sendError = ''; } catch (e) { sendError = errText(e); }
+      };
+      const tick = async () => {
+        if (done) return;
+        if (!wakeShowing(id)) return finish('cancel'); // something else took the screen (a pop-up, the quick menu)
+        ticks++;
+        // Every 5th look (about every 12 seconds) also looks around the network, in case the router gave the PC a
+        // new address while it slept.
+        let st = 'asleep';
+        try { st = await deck.wol.check({ look: ticks > 1 && ticks % 5 === 0 }); } catch { /* treat as asleep */ }
+        if (done) return;
+        if (!wakeShowing(id)) return finish('cancel');
+        const secs = Math.round((Date.now() - started) / 1000);
+        if (st === 'steam') {
+          if (ticks === 1 && game) return finish('ready'); // already awake: no wait at all
+          if (!game) { finish('ready'); toast(`${pc.name} is awake and Steam is open`, 4000); return; }
+          // Give this PC's Steam a moment to see the other one on the network before asking for the stream.
+          setText(`${pc.name} is awake. Starting the stream…`);
+          timer = setTimeout(() => { if (!done) finish(wakeShowing(id) ? 'ready' : 'cancel'); }, 6000);
+          return;
+        }
+        if (ticks === 1 || (st === 'asleep' && Date.now() - lastSend > 15000)) await send(); // sent again now and then
+        if (done) return;
+        if (st === 'awake') {
+          awakeSince = awakeSince || Date.now();
+          setText(`${pc.name} is on. Waiting for Steam to open on it…`);
+          if (Date.now() - awakeSince > 25000) {
+            if (game) { finish('anyway'); toast(`Steam isn't answering on ${pc.name} yet. Asking Steam to stream anyway`, 6000); return; }
+            finish('awake'); toast(`${pc.name} is on, but Steam isn't open on it`, 6000); return;
+          }
+        } else {
+          awakeSince = 0;
+          setText(sendError ? `Couldn't send the wake signal: ${sendError}` : `Wake signal sent. Waiting for ${pc.name} to start… ${secs} s`);
+        }
+        if (secs >= 120) {
+          finish('timeout');
+          openMenu(`${pc.name} didn't wake up`, [
+            { label: 'Try again', run: () => (game ? launchGame(game) : wakeFlow()) },
+            ...(game ? [{ label: 'Start the stream anyway', run: () => launchStreamNow(game) }] : []),
+            { label: 'Close', run: () => {} },
+          ], { body: { intro: `CouchDeck sent the wake signal for 2 minutes, but ${pc.name} didn't answer. On that PC, check:`, list: WAKE_HELP } });
+          return;
+        }
+        timer = setTimeout(tick, 2000);
+      };
+      tick();
+    });
+  }
+  // The stream without waking first (from "Start the stream anyway" after a wake that timed out).
+  async function launchStreamNow(g) {
+    window.Sound.play('launch');
+    toast(`Asking Steam to stream ${g.name} from your other PC…`, 3500, true);
+    try { await deck.launch(g.id); g.lastPlayed = Date.now(); setTimeout(() => renderHome(), 1200); } catch (e) { window.Sound.play('error'); toast(`Couldn't launch ${g.name}: ${errText(e)}`, 5000); }
+  }
+  async function wakeSettings() {
+    const pc = await deck.wol.status().catch(() => null);
+    openMenu('Wake my PC', [
+      ...(pc ? [
+        { label: `Wake ${pc.name} now`, run: () => wakeFlow() },
+        { label: `Wake it when I pick Stream: ${pc.auto ? 'On' : 'Off'}`, run: async () => { await deck.wol.auto(!pc.auto); wakeSettings(); } },
+      ] : []),
+      { label: pc ? 'Pick a different PC' : 'Find my PC on the network', run: () => findPcFlow() },
+      { label: 'Type its network card address (MAC)', run: () => typeMac(pc) },
+      { label: 'How to set up that PC for waking', run: () => wakeHelp() },
+      ...(pc ? [{ label: 'Forget this PC', danger: true, run: async () => { await deck.wol.set(null); toast('CouchDeck won\'t wake a PC before streaming'); wakeSettings(); } }] : []),
+    ], {
+      body: {
+        intro: pc
+          ? `When you pick Stream, CouchDeck wakes ${pc.name} (Wake on LAN) and waits for Steam on it before the stream starts.`
+          : 'CouchDeck can wake the PC that Steam streams from (Wake on LAN) when you pick Stream, so it can sleep in between. Turn that PC on with Steam open, then choose Find my PC.',
+        outro: pc ? `Network card: ${pc.mac}${pc.ip ? `, last seen at ${pc.ip}` : ''}` : 'It\'s also learned by itself the first time you stream with the PC on.',
+      },
+      back: () => streamSettings(),
+    });
+  }
+  async function findPcFlow(all) {
+    openMenu(all ? 'Looking for devices…' : 'Looking for your PC…', [{ label: 'Cancel', run: () => wakeSettings() }], {
+      body: { intro: all ? 'Listing every device on your home network. This takes a few seconds.' : 'Looking for PCs with Steam open on your home network. This takes a few seconds.' },
+      back: () => wakeSettings(),
+    });
+    const id = String(++wakeSeq);
+    $('#menu').dataset.wake = id; // so the answer doesn't open over something else if you've moved on
+    const r = await deck.wol.find({ all: !!all }).catch(() => ({ steam: [], all: [] }));
+    if (!wakeShowing(id)) return;
+    const pick = (p) => async () => {
+      try {
+        const v = await deck.wol.set({ mac: p.mac, ip: p.ip, name: p.name || '' });
+        toast(`CouchDeck will wake ${v.name} before streaming`, 4500);
+      } catch (e) { toast(errText(e), 5000); }
+      wakeSettings();
+    };
+    const list = all ? r.all : r.steam;
+    const rows = list.map((p) => ({ label: all ? `${p.name || 'Unnamed device'}  ·  ${p.ip}  ·  ${p.mac}` : `${p.name || 'PC'}  ·  ${p.ip}`, run: pick(p) }));
+    openMenu(list.length ? (all ? 'Which one is the PC to wake?' : 'Which PC does Steam stream from?') : (all ? 'No devices found' : 'No PC with Steam found'), [
+      ...rows,
+      ...(list.length ? [] : [{ label: 'Look again', run: () => findPcFlow(all) }]),
+      ...(all ? [] : [{ label: 'Not listed? Show every device on the network', run: () => findPcFlow(true) }]),
+      { label: 'Type its network card address (MAC)', run: () => typeMac(null) },
+      { label: 'Back', run: () => wakeSettings() },
+    ], {
+      body: {
+        intro: list.length
+          ? (all ? 'Pick the PC Steam streams from. Its name may show as its address only.' : 'These PCs have Steam open right now. Pick the one games stream from.')
+          : 'Turn that PC on, open Steam on it, and look again. It has to be on the same home network as this one.',
+      },
+      back: () => wakeSettings(),
+      scroll: list.length > 5,
+    });
+  }
+  function typeMac(pc, typed) {
+    window.OSK.open({
+      label: 'Network card address (MAC) of the PC to wake. On that PC: Settings > Network & internet > Ethernet > Physical address',
+      placeholder: 'AA:BB:CC:DD:EE:FF',
+      value: typed !== undefined ? typed : pc ? pc.mac : '',
+      selectAll: typed === undefined && !!pc,
+      onDone: async (t) => {
+        updateHints();
+        try {
+          const v = await deck.wol.set({ mac: t.trim() });
+          toast(`CouchDeck will wake ${v.name} before streaming`, 4500);
+          wakeSettings();
+        } catch (e) { toast(errText(e), 6000); typeMac(pc, t); }
+      },
+      onCancel: () => { updateHints(); wakeSettings(); },
+    });
+    updateHints();
   }
   async function refreshStream() {
     toast('Asking Steam for your games…', 3000);

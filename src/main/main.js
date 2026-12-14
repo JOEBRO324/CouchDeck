@@ -8,6 +8,7 @@ const winhelper = require('./winhelper');
 const bluetooth = require('./bluetooth');
 const discord = require('./discord');
 const steamstream = require('./steamstream');
+const wol = require('./wol');
 const uninstaller = require('./uninstall');
 const updater = require('./updater');
 const adblock = require('./adblock');
@@ -70,6 +71,7 @@ const DEFAULT_SETTINGS = {
   recent: {}, // gameId -> timestamp of last launch from CouchDeck
   playtime: {}, // gameId -> seconds played, counted by CouchDeck
   favorites: [], // gameIds
+  wakePc: null, // { mac, ip, name, auto }: the PC Steam streams from, woken before a Stream game (wol.js)
 };
 let settings = { ...DEFAULT_SETTINGS };
 // Performance mode is On in both "On" and "Extreme"; extreme cuts more on top of it.
@@ -1041,6 +1043,79 @@ ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGu
 ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
+
+// ---------- Wake my PC: Wake on LAN for the PC that Steam streams from (see wol.js) ----------
+// Nothing here runs by itself: only while the launcher waits for a wake, looks for the PC in Settings, or once per
+// run right after a Stream game starts (to learn the PC when none is saved), so Extreme performance mode is unaffected.
+const wakePc = () => (settings.wakePc && wol.parseMac(settings.wakePc.mac) ? settings.wakePc : null);
+function wakeView() {
+  const p = wakePc();
+  return p ? { name: p.name || p.ip || p.mac, ip: p.ip || null, mac: wol.parseMac(p.mac), auto: p.auto !== false } : null;
+}
+function saveWakePc(pc) { settings.wakePc = pc; saveSettings(); }
+let wolFinding = null; // one look around the network at a time (Settings and the after-stream look can overlap)
+function wolFind() {
+  if (!wolFinding) wolFinding = wol.findSteamPcs().finally(() => { wolFinding = null; });
+  return wolFinding;
+}
+ipcMain.handle('wol:status', () => wakeView());
+ipcMain.handle('wol:set', (_e, pc) => {
+  if (!pc) { saveWakePc(null); bugreport.note('wake', 'PC to wake forgotten'); return null; }
+  const mac = wol.parseMac(pc.mac);
+  if (!mac) throw new Error('That isn\'t a network card address. It looks like AA:BB:CC:DD:EE:FF (12 letters and numbers)');
+  const old = wakePc();
+  const same = !!old && wol.parseMac(old.mac) === mac;
+  saveWakePc({
+    mac,
+    ip: wol.isIpv4(pc.ip) ? pc.ip : same ? old.ip || null : null,
+    name: String(pc.name || '').trim().slice(0, 60) || (same ? old.name || '' : ''),
+    auto: old ? old.auto !== false : true,
+  });
+  bugreport.note('wake', `PC to wake set${pc.ip ? '' : ' by hand'}`);
+  return wakeView();
+});
+ipcMain.handle('wol:auto', (_e, on) => { const p = wakePc(); if (p) saveWakePc({ ...p, auto: !!on }); return wakeView(); });
+ipcMain.handle('wol:wake', async () => {
+  const p = wakePc();
+  if (!p) throw new Error('No PC to wake is set up yet');
+  const n = await wol.sendWake(p.mac, { ip: p.ip });
+  bugreport.note('wake', `wake signal sent (${n} packets)`);
+  return true;
+});
+// 'steam' (awake, Steam open), 'awake' (Steam not open yet) or 'asleep'. `look`: also look for the PC's card around the
+// network, in case the router gave it a new address while it slept (and remember the new one).
+ipcMain.handle('wol:check', async (_e, opts) => {
+  const p = wakePc();
+  if (!p) return 'asleep';
+  const r = await wol.check(p, { look: !!(opts && opts.look) }, { findSteamPcs: wolFind });
+  if (r.moved && wakePc() === p) saveWakePc({ ...p, ip: r.ip });
+  return r.state;
+});
+ipcMain.handle('wol:find', async (_e, opts) => {
+  const steam = (await wolFind()).filter((x) => x.mac);
+  const all = opts && opts.all ? await wol.allDevices() : [];
+  return { steam, all };
+});
+// Right after a Stream game starts with no PC saved: the PC streaming it is awake with Steam open now, so look for it
+// once. Exactly one Steam PC on the network: that's the one, saved for next time. More than one: you pick in Settings.
+let wolLearned = false;
+ipcMain.on('wol:learn', () => {
+  if (wolLearned || wakePc()) return;
+  wolLearned = true;
+  setTimeout(async () => {
+    try {
+      const pcs = (await wolFind()).filter((x) => x.mac);
+      if (wakePc()) return;
+      if (pcs.length === 1) {
+        saveWakePc({ mac: pcs[0].mac, ip: pcs[0].ip, name: pcs[0].name || '', auto: true });
+        bugreport.note('wake', 'learned the PC to wake after a stream started');
+        sendUi('toast', { text: `CouchDeck will wake ${pcs[0].name || 'your streaming PC'} before streaming from now on (Settings > Steam games to stream)`, ms: 9000 });
+      } else if (pcs.length > 1) {
+        sendUi('toast', { text: 'Found more than one PC with Steam. To have CouchDeck wake yours before streaming, pick it in Settings > Steam games to stream > PC to wake', ms: 9000 });
+      }
+    } catch { /* no network: try again next run */ }
+  }, 8000);
+});
 ipcMain.handle('lib:steamPage', (_e, id) => { const g = games.find((x) => x.id === id); if (g && g.steamPage) { endStartGuard(); shell.openExternal(g.steamPage); } return !!g; });
 // Install / uninstall a Steam game: Steam's own box, driven with the controller (see steaminstall.js).
 ipcMain.handle('steam:box', async (_e, kind, id) => {
@@ -1087,7 +1162,8 @@ ipcMain.handle('quick:state', () => {
   let radio = bt ? bt.radio() : null;
   if (bt && !extremeMode()) bt.check();
   else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
-  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: radio };
+  const w = wakeView();
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null };
 });
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
