@@ -867,7 +867,8 @@ async function openQuickMenu() {
   // (Pressing it again while the quick menu inside CouchDeck is up keeps the first answer: CouchDeck is in front by then.)
   const overNow = !!gameSession && !!win && !win.isDestroyed() && (win.isMinimized() || !win.isVisible() || !win.isFocused());
   quickOverGame = overNow || (launcherQuick && quickOverGame && !!gameSession);
-  bugreport.note('quick', `quick menu opened${quickOverGame ? ' over ' + gameSession.game.name : ''}`);
+  const closing = launcherQuick && launcherInFront && (settings.quickMenuMode === 'launcher' || extremeMode());
+  bugreport.note('quick', closing ? 'Guide button: closing the quick menu' : `quick menu opened${quickOverGame ? ' over ' + gameSession.game.name : ''}`);
   // Extreme performance mode always uses this one: no second (see-through, full-screen) window to keep in memory.
   if (settings.quickMenuMode === 'launcher' || extremeMode()) {
     // 0.2.3 style: bring the whole launcher forward with its own quick menu. Works over any game, including
