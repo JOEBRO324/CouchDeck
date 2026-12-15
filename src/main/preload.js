@@ -25,6 +25,15 @@ contextBridge.exposeInMainWorld('deck', {
     onProgress: (fn) => on('update:progress', fn),
   },
   launch: (id) => ipcRenderer.invoke('lib:launch', id),
+  wol: {
+    status: () => ipcRenderer.invoke('wol:status'),
+    set: (pc) => ipcRenderer.invoke('wol:set', pc),
+    auto: (on) => ipcRenderer.invoke('wol:auto', !!on),
+    wake: () => ipcRenderer.invoke('wol:wake'),
+    check: (opts) => ipcRenderer.invoke('wol:check', opts || {}),
+    find: (opts) => ipcRenderer.invoke('wol:find', opts || {}),
+    learn: () => ipcRenderer.send('wol:learn'),
+  },
   steam: {
     box: (kind, id) => ipcRenderer.invoke('steam:box', kind, id), // 'install' | 'uninstall'
     onChange: (fn) => on('steam:change', fn),

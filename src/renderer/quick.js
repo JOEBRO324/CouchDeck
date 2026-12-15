@@ -37,6 +37,9 @@
       list.push({ key: 'output', label: 'Sound output', value: cur ? cur.name : '…', run: () => { mode = 'output'; focus = Math.max(0, q.outputs.findIndex((o) => o.isDefault)); render(); } });
     }
     if (window.BtView.available(q.bt)) list.push({ key: 'bt', label: 'Pair a Bluetooth device', value: q.bt === 'off' ? 'Bluetooth off' : '', run: openBt });
+    // Wake on LAN for the PC Steam streams from (set up in Settings > Steam games to stream). Over a game or the
+    // desktop this only sends the signal; the wait with Steam's answer is in CouchDeck (Settings, or picking Stream).
+    if (q.wake) list.push({ key: 'wake', label: 'Wake my PC', value: q.wakeSent || q.wake, run: wakeNow });
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
     list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
@@ -88,6 +91,15 @@
     [...document.querySelectorAll('.item')].forEach((el, i) => {
       el.classList.toggle('focused', i === focus);
       if (i === focus && mode === 'bt') el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  let wakeTimer = null;
+  function wakeNow() {
+    deck.wol.wake().then(() => { q.wakeSent = 'Signal sent'; }).catch(() => { q.wakeSent = 'Couldn\'t send'; }).then(() => {
+      if (isOpen && mode === 'main') render();
+      clearTimeout(wakeTimer);
+      wakeTimer = setTimeout(() => { q.wakeSent = ''; if (isOpen && mode === 'main') render(); }, 6000);
     });
   }
 

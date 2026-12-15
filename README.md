@@ -68,6 +68,10 @@ Thirteen looks in Settings > Style, each with its own colours, shapes, type and 
 Midnight, Glass, Monochrome, Paper, Daylight, Sunset, Forest, Ocean, Synthwave, Neon Arcade, Crimson, Retro CRT
 and Terminal.
 
+With Performance mode **Off**, every style has extra motion of its own (see What's new in 0.4.10). Performance mode
+On and Extreme look the same as before, Settings > Animated backgrounds stops the moving backgrounds, and all of it
+pauses while a game is in front.
+
 ![All thirteen styles](docs/screenshots/styles.jpg)
 
 ### First-run setup
@@ -178,11 +182,12 @@ src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
+src/main/wol.js           Wake my PC: Wake on LAN for the PC Steam streams from, and finding it on the network
 src/main/bugreport.js     Report a bug: the short in-memory log, the GitHub issue page, finding Google Drive, writing reports
 src/main/preload.js       safe bridge between the UI and the main process
 src/main/steaminstall.js  installing and uninstalling Steam games through Steam's own box
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
-src/renderer/             the launcher UI (index.html, styles.css, app.js, input.js, osk.js, sound.js)
+src/renderer/             the launcher UI (index.html, styles.css, themes.css, stylelist.js, app.js, input.js, osk.js, sound.js)
 test/                     checks that run without Windows or Electron: `npm test` (Node 20 or newer)
 ```
 
@@ -228,6 +233,74 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.10
+
+**Wake my PC before streaming.** Picking **Stream** on a Steam game now wakes the PC that Steam streams from (your
+main PC, wired to the router) with Wake on LAN, waits until Steam is open on it, then starts the stream. So that PC
+can sleep in between. The styles also move more with Performance mode Off (below).
+
+- **Picking Stream:** if the PC is already awake with Steam open, the stream starts straight away. If not, CouchDeck
+  sends the wake signal and shows **Waking <your PC>** with how long it has waited. B cancels. Once Steam answers on
+  that PC, the stream starts a few seconds later (this PC's Steam needs a moment to see it). If the PC comes on but
+  Steam doesn't answer within 25 seconds, CouchDeck asks Steam to stream anyway. After 2 minutes with no answer it
+  stops and lists what to check on that PC, with Try again and Start the stream anyway.
+- **Which PC to wake:** learned by itself the first time you stream with that PC on (when it's the only PC with Steam
+  open on your network). Or set it in **Settings > Steam games to stream > PC to wake before streaming**: **Find my PC**
+  lists the PCs that have Steam open right now, **Show every device on the network** lists everything else, and you
+  can type its network card address (MAC) with the on-screen keyboard. You can also turn the wake off there, or
+  forget the PC.
+- **Wake my PC** on its own: in that Settings menu and in the quick menu (press Guide). In CouchDeck it waits and says
+  when Steam is open on the PC. Over a game or the desktop, the quick menu only sends the signal.
+- If the router gives the PC a new address while it sleeps, CouchDeck finds it again by its network card address.
+- Nothing runs in the background: CouchDeck only looks at the network while you wait for a wake, use Find my PC, or
+  once right after a stream starts. Extreme performance mode is unaffected.
+- The wake signal is sent from this PC over Wi-Fi or Ethernet to the whole home network. The PC being woken needs to
+  be on Ethernet.
+
+**Livelier styles (Performance mode Off).** Every style now has more going on behind the menus:
+- **Midnight:** an aurora ribbon sways across the top, stars twinkle, a shooting star now and then.
+- **Glass:** a colour wash turns slowly behind the frosted panels, bubbles rise.
+- **Monochrome:** a slow beam of light crosses the screen over drifting hairlines.
+- **Paper:** window light drifts across the page and dust motes float up.
+- **Daylight:** clouds drift by and soft sun rays turn.
+- **Sunset:** cloud bands slide along the horizon, warm sparks rise, the sun breathes faster.
+- **Forest:** fireflies blink, leaves drift down through shafts of light.
+- **Ocean:** bubbles rise, light ripples near the surface, the waves roll faster.
+- **Synthwave:** the grid runs faster, the sun's stripes slide down and it glows, stars twinkle, labels buzz like neon.
+- **Neon Arcade:** show lights sweep up from below, neon rings float, the Home tiles pulse.
+- **Crimson:** a second swarm of sparks and a flickering fire glow from below; the embers now rise.
+- **Retro CRT:** a bright roll bar travels down the screen over faint interference.
+- **Terminal:** green code rain falls behind the menus and a scan line sweeps.
+
+In every style the selected game's art drifts slowly, a glint crosses the selected cover and it floats a little, a
+new game's title slides in, the section underline's colours flow and the logo breathes. Text and the focus ring stay
+still. None of this exists in Performance mode On or Extreme, Settings > Animated backgrounds Off stops the backgrounds,
+and everything pauses while a game or another app is in front. The Style list also opens on your current style, and a
+saved style this version doesn't know falls back to Midnight.
+
+### Setting up your main PC to be woken (once, done by hand)
+
+Whether a PC can be woken depends on its motherboard and network card, not on CouchDeck. On the PC that Steam streams
+from:
+1. **BIOS / UEFI:** turn on Wake on LAN. It may be called "Power On by PCI-E", "Resume by LAN", "Wake on LAN" or
+   similar, often under Power or APM. Some boards also need "ErP" or "Deep Sleep" turned off.
+2. **Device Manager** > Network adapters > your Ethernet card > Properties:
+   - Power Management tab: tick "Allow this device to wake the computer", and "Only allow a magic packet to wake the
+     computer" (so other network traffic doesn't wake it).
+   - Advanced tab: set "Wake on Magic Packet" to Enabled (and "Wake on pattern match" to Disabled if you only want
+     CouchDeck to wake it).
+3. **Sleep is the most reliable.** Waking from Shut down works only on some PCs. If you want to try it, turn off Fast
+   Startup: Control Panel > Power Options > Choose what the power buttons do > Change settings that are currently
+   unavailable > untick "Turn on fast startup".
+4. **Steam** on that PC: set it to start with Windows (Steam > Settings > Interface) and keep Remote Play on (Steam >
+   Settings > Remote Play). From sleep Steam is already running. After a shut down, Windows has to sign in by itself
+   for Steam to start (see "Windows settings for Turn on and play" under 0.4.8 below).
+5. Keep it on its **Ethernet** cable. Wi-Fi cards usually can't be woken this way. Mesh Wi-Fi systems and guest
+   networks can keep the signal from reaching it: both PCs should be on the same home network.
+
+The network card address (MAC) is in Settings > Network & internet > Ethernet > Physical address on that PC, or in
+`ipconfig /all` as "Physical Address".
 
 ## What's new in 0.4.9
 
