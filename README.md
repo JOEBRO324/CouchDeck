@@ -121,6 +121,8 @@ update replaces it.
 | Settings | LT / RT | Jump several rows up / down |
 | Browser | Left stick | Move the cursor (gentle tilt = precise, full tilt = fast) |
 | | Right stick | Scroll whatever is under the cursor |
+| | R3 (press the right stick in) | Open the link under the cursor in a new tab, behind the one you're on (like a middle click) |
+| | A on the mini player | Pause / play (the × in its corner closes it) |
 | | D-pad | Jump the cursor to the next link or button in that direction |
 | | A | Click. Clicking a text box opens the on-screen keyboard |
 | | B | Back a page (on the first page: back to Home) |
@@ -239,6 +241,27 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.16
+
+**Open links in a new tab with R3.** In the browser, press the right stick in (R3) with the cursor on a link and it
+opens in a new tab behind the one you're on, like a middle click with a mouse. The page you're on stays in front, the
+new tab shows in the tab strip, and a short note says "Opened in a new tab". It works in every performance mode, on
+picture links and on links inside panels from other sites. With no link under the cursor, R3 does nothing but say
+so. With 8 tabs open, R3 says to close one first instead of closing your oldest tab.
+
+**A bigger mini player with a pause button.** With Performance mode Off or On, the mini player (a video that keeps
+playing in the corner when you leave its tab or the browser) now has 25% more area, and it's drawn by CouchDeck
+itself instead of being a separate Windows window:
+
+- **Pause and play.** Point at the mini player with the controller cursor or the mouse and a pause button shows in
+  the middle, with a × in the corner. Press A (or click) to pause or play; the × closes the mini player and pauses
+  the video. Pressing A over the mini player never clicks the page behind it.
+- **Out of the way.** It sits in the bottom-right corner above the button hints, and moves to the top-right corner
+  while the on-screen keyboard or a menu is open, so it doesn't cover the Go key.
+- **Things that work differently:** the mini player now lives inside CouchDeck's window, so it no longer floats over
+  the desktop when CouchDeck is minimized. A video that plays with no sound (a muted preview) doesn't go to the mini
+  player, as before. Extreme performance mode still has no mini player.
 
 ## What's new in 0.4.15
 

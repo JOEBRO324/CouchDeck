@@ -84,7 +84,7 @@
       case 'browser':
         if (state.browser.fullscreen) return setHints([['b', 'Exit fullscreen']]);
         if (state.browserFocus === 'cursor') return setHints([['ls', 'Cursor'], ['a', 'Click'], ['b', 'Back to page']]);
-        if (state.browserFocus === 'page') return setHints([['ls', 'Cursor'], ['rs', 'Scroll'], ['a', 'Click'], ['b', 'Back'], ['y', 'Address'], ['lb', ''], ['rb', 'Switch section'], ['lt', ''], ['rt', 'Tabs'], ['start', 'Menu'], ['select', 'Home']]);
+        if (state.browserFocus === 'page') return setHints([['ls', 'Cursor'], ['rs', 'Scroll, press: new tab'], ['a', 'Click'], ['b', 'Back'], ['y', 'Address'], ['lb', ''], ['rb', 'Switch section'], ['lt', ''], ['rt', 'Tabs'], ['start', 'Menu'], ['select', 'Home']]);
         return setHints([['a', 'Select'], ['b', 'Back to page'], ['start', 'Menu'], ['select', 'Home']]);
     }
   }
@@ -867,6 +867,14 @@
   }
 
   // ---------- overlays ----------
+  // While a pop-up or the on-screen keyboard is open, the mini player moves to the top-right corner so it doesn't
+  // cover the keyboard's Go key or a menu.
+  let miniUp = false;
+  function syncMiniSpot() {
+    const up = !!state.overlay || window.OSK.isOpen;
+    if (up !== miniUp) { miniUp = up; deck.browser.overlay(up); }
+  }
+  window.OSK.onChange = syncMiniSpot;
   function openOverlay(id, focusEl, { silent } = {}) {
     if (updateLocked && id !== 'menu') return; // the update progress pop-up stays until the download is done
     if (state.view === 'browser') deck.browser.show(false);
@@ -890,6 +898,7 @@
     state.overlayFocus = null;
     setFocus(focusEl || el.querySelector('.focusable'), { silent: true });
     if (!silent) window.Sound.play('select');
+    syncMiniSpot();
     updateHints();
     syncQuickSoon();
   }
@@ -907,6 +916,7 @@
     state.overlay = null;
     state.overlayFocus = null;
     if (!silent) window.Sound.play('back');
+    syncMiniSpot();
     if (state.view === 'browser') { deck.browser.show(true); state.browserFocus = 'page'; }
     updateHints();
     syncQuickSoon();

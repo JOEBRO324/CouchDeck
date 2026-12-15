@@ -17,6 +17,7 @@ const artwork = require('./artwork');
 const thumbs = require('./thumbs');
 const bugreport = require('./bugreport');
 const steaminstall = require('./steaminstall');
+const miniplayer = require('./miniplayer');
 const styles = require('../renderer/stylelist'); // Settings > Style ids
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
@@ -211,13 +212,16 @@ function pushTabState() {
 let discordTab = null;
 let tabBeforeDiscord = null;
 const DISCORD_URL = (DEV && process.env.COUCHDECK_DISCORD_URL) || 'https://discord.com/app'; // test hook
-function createTab(url, { pinned = false } = {}) {
+function createTab(url, { pinned = false, background = false } = {}) {
   if (!pinned && tabs.length >= MAX_TABS) closeTab(tabs[0].id);
   const tab = { id: pinned ? 'discord' : nextTabId++, view: null, pinned };
   buildTabView(tab);
   if (pinned) { discordTab = tab; lightenDiscord(tab); } else tabs.push(tab);
+  // A tab opened behind the one you're on (R3 on a link) is laid out at the browser's size right away, so the
+  // page doesn't load into an empty 0 x 0 box and jump about when you switch to it.
+  if (background) tab.view.setBounds(browserBounds);
   tab.view.webContents.loadURL(toUrl(url));
-  activate(tab.id);
+  if (background) pushTabState(); else activate(tab.id);
   return tab;
 }
 // The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
@@ -252,17 +256,20 @@ function buildTabView(tab) {
   });
   wc.on('will-navigate', (e, u) => { if (!WEB_URL.test(u)) e.preventDefault(); });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, pushTabState);
-  wc.on('did-navigate', (_e, u) => { tab.pointerCss = null; bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} opened ${siteOf(u)}`); });
+  wc.on('did-navigate', (_e, u) => { tab.pointerCss = null; if (tab === miniTab) popIn(tab); bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} opened ${siteOf(u)}`); });
   // For bug reports: only the site and the error, never the page's own console output (Discord messages, sign-ins).
   wc.on('did-fail-load', (_e, code, desc, u, mainFrame) => { if (mainFrame && code !== -3) bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} couldn't load ${siteOf(u)}: ${desc} (${code})`); });
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
-  wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); });
+  wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); if (tab === activeTab) syncMiniRect(); });
+  // A mouse click on the mini player shouldn't leave the keyboard and controller with it: hand focus back.
+  wc.on('focus', () => { if (tab === miniTab) setImmediate(focusAfterMini); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
   wc.on('enter-html-full-screen', () => { tab.fullscreen = true; layoutBrowser(); pushTabState(); });
   wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layoutBrowser(); pushTabState(); });
   // A crashed page can't forward the controller, so recover instead of leaving the user stuck.
   wc.on('render-process-gone', (_e, details) => {
     tab.fullscreen = false; // a crashed page is no longer full screen, and never says so
+    if (tab === miniTab) popIn(tab);
     if (details.reason === 'clean-exit') return;
     bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} (${siteOf(wc.getURL())}) crashed: ${details.reason} ${details.exitCode}`);
     const now = Date.now();
@@ -332,6 +339,7 @@ function lightenDiscord(tab) {
 function closeDiscord() {
   if (!discordTab) return;
   const t = discordTab;
+  forgetMini(t);
   discordTab = null;
   if (activeTab === t) activeTab = null;
   if (win) win.contentView.removeChildView(t.view);
@@ -351,34 +359,145 @@ function leaveDiscord() {
 }
 
 
-// Mini player: a video playing in a tab you leave (another tab, or another launcher section) pops out into a
-// small always-on-top picture-in-picture window, and pops back in when you return to that tab.
-const POP_OUT = `(() => {
-  if (document.pictureInPictureElement) return 'already';
-  const v = [...document.querySelectorAll('video')].find((x) => !x.paused && !x.ended && x.readyState > 2 && x.offsetWidth > 120);
-  if (!v || v.disablePictureInPicture) return 'none';
-  return v.requestPictureInPicture().then(() => 'ok', (e) => 'failed: ' + e.message);
-})()`;
-const POP_IN = `(() => { if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); })()`;
+// Mini player: a video playing in a tab you leave (another tab, or another launcher section) moves into a small
+// player in the bottom-right corner, and goes back into its page when you return to that tab. It is the tab
+// itself, shrunk, with its video lifted above the rest of the page (tab-preload.js does that part), so CouchDeck
+// draws its pause button and the controller cursor can reach it. (Before 0.4.16 it was Chromium's own
+// picture-in-picture window: a separate Windows window that CouchDeck couldn't size, draw on or point at.)
+// None in extreme performance mode, and none while a game runs.
+// The video fills the box and keeps its shape, whatever the site's own styles say. Put in by the main process so a
+// site's Content-Security-Policy can't block it; it does nothing until tab-preload.js marks the video.
+const MINI_CSS = `[data-couchdeck-mini]:popover-open {
+  position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
+  max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important;
+  margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; translate: none !important;
+  scale: none !important; rotate: none !important; clip-path: none !important; filter: none !important;
+  opacity: 1 !important; visibility: visible !important; display: block !important;
+  object-fit: contain !important; background: #000 !important; overflow: hidden !important;
+}
+[data-couchdeck-mini]::backdrop { background: transparent !important; }`;
+let miniTab = null;
+let miniBox = null; // where it sits in the window (DIPs)
+let miniAspect = 16 / 9;
+let uiOverlay = false; // a launcher pop-up is open (on-screen keyboard, menu): the mini player sits at the top
+let miniSeq = 0;
+const miniWaits = new Map(); // request id -> answer from the page
 function popOut(tab) {
-  if (!tab || gameMode || extremeMode()) return Promise.resolve(); // no mini player in extreme performance mode
-  return tab.view.webContents.executeJavaScript(POP_OUT, true).then((r) => { if (DEV) console.log('POPOUT', r); if (r === 'ok') tab.poppedOut = true; }).catch((e) => { if (DEV) console.log('POPOUT error', e.message); });
+  if (!tab || !tab.view || tab === miniTab || gameMode || extremeMode() || !win) return Promise.resolve(false);
+  const id = ++miniSeq;
+  tab.miniWant = id; // cleared when you come back to the tab before the page has answered
+  const wc = tab.view.webContents;
+  return wc.insertCSS(MINI_CSS, { cssOrigin: 'author' }).then((key) => new Promise((resolve) => {
+    const timer = setTimeout(() => { miniWaits.delete(id); resolve({ ok: false, key }); }, 700);
+    miniWaits.set(id, (r) => { clearTimeout(timer); miniWaits.delete(id); resolve({ ...r, key }); });
+    wc.send('mini:on', { id });
+  })).then((r) => {
+    const still = tab.miniWant === id && tab.view && !wc.isDestroyed() && !gameMode && !extremeMode() && win && !win.isDestroyed();
+    if (DEV) console.log('POPOUT', r.ok ? 'ok' : (r.why || 'none'), still ? '' : '(not wanted any more)');
+    if (!r.ok || !still) {
+      if (r.ok && !wc.isDestroyed()) wc.send('mini:off');
+      if (!wc.isDestroyed()) setTimeout(() => wc.removeInsertedCSS(r.key).catch(() => {}), 500);
+      if (tab.miniWant === id) tab.miniWant = 0;
+      return false;
+    }
+    tab.miniWant = 0;
+    if (miniTab && miniTab !== tab) popIn(miniTab); // one mini player at a time, as before
+    miniTab = tab;
+    tab.poppedOut = true;
+    tab.miniCss = r.key;
+    miniAspect = r.aspect;
+    layoutMini();
+    syncMiniRect();
+    return true;
+  }).catch((e) => { if (DEV) console.log('POPOUT error', e.message); if (tab.miniWant === id) tab.miniWant = 0; return false; });
 }
+// The video goes back into its page. The tab's view comes off the screen unless it's the tab you're looking at.
 function popIn(tab) {
-  if (!tab || !tab.poppedOut) return;
+  if (!tab) return;
+  tab.miniWant = 0;
+  if (tab !== miniTab) return;
+  miniTab = null;
+  miniBox = null;
   tab.poppedOut = false;
-  tab.view.webContents.executeJavaScript(POP_IN, true).catch(() => {});
+  const key = tab.miniCss;
+  tab.miniCss = null;
+  const wc = tab.view && tab.view.webContents;
+  if (wc && !wc.isDestroyed()) {
+    try { wc.send('mini:off'); } catch { /* page gone */ }
+    if (key) setTimeout(() => { if (!wc.isDestroyed()) wc.removeInsertedCSS(key).catch(() => {}); }, 500);
+  }
+  if (tab.view && win && !win.isDestroyed() && !(tab === activeTab && browserVisible) && win.contentView.children.includes(tab.view)) win.contentView.removeChildView(tab.view);
+  syncMiniRect();
 }
+// A tab whose page is being closed (closed tab, Discord turned off, game in performance mode).
+function forgetMini(tab) {
+  if (!tab) return;
+  tab.miniWant = 0;
+  if (tab !== miniTab) return;
+  miniTab = null;
+  miniBox = null;
+  tab.poppedOut = false;
+  tab.miniCss = null;
+  syncMiniRect();
+}
+function layoutMini() {
+  if (!miniTab || !miniTab.view || !win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  miniBox = miniplayer.miniBox(w, h, miniAspect, { top: uiOverlay });
+  miniTab.view.setBounds(miniBox);
+  const kids = win.contentView.children;
+  if (kids[kids.length - 1] !== miniTab.view) win.contentView.addChildView(miniTab.view); // on top of the page you're on
+}
+// Tell the page you're looking at where the mini player is, so its controller cursor can point at it.
+let miniRectTab = null;
+function syncMiniRect() {
+  const tab = activeTab;
+  // Another page in front now: the cursor that was over the mini player belonged to the old one.
+  if (tab !== miniRectTab && miniTab && miniTab.view) try { miniTab.view.webContents.send('mini:cursor', null); } catch { /* page gone */ }
+  miniRectTab = tab;
+  if (!tab || !tab.view || tab === miniTab) return;
+  const rect = miniTab && miniBox ? miniplayer.boxInView(miniBox, tab.view.getBounds()) : null;
+  try { tab.view.webContents.send('pad:mini-rect', rect); } catch { /* page gone */ }
+}
+function focusAfterMini() {
+  if (!win || win.isDestroyed()) return;
+  if (browserVisible && activeTab && activeTab !== miniTab && activeTab.view) activeTab.view.webContents.focus();
+  else win.webContents.focus();
+}
+ipcMain.on('ui:overlay', (_e, open) => { uiOverlay = !!open; layoutMini(); syncMiniRect(); });
+ipcMain.on('mini:ready', (e, r) => {
+  const done = miniWaits.get(Number(r && r.id));
+  const tab = tabFromSender(e.sender);
+  if (done && tab && tab.miniWant === Number(r.id)) done({ ok: !!r.ok, why: String(r.why || ''), aspect: Number(r.aspect) || 16 / 9 });
+});
+// The page's video went away (the site removed it, or it was closed with the mini player's ×).
+ipcMain.on('mini:gone', (e) => { const tab = tabFromSender(e.sender); if (tab && tab === miniTab) popIn(tab); });
+// The controller cursor of the page you're on, over the mini player (null: it left), and A pressed there.
+ipcMain.on('page:mini-cursor', (e, p) => {
+  if (!miniTab || tabFromSender(e.sender) !== activeTab) return;
+  miniTab.view.webContents.send('mini:cursor', p ? { x: Number(p.x) || 0, y: Number(p.y) || 0 } : null);
+});
+ipcMain.on('page:mini-press', (e, p) => {
+  if (!miniTab || !p || tabFromSender(e.sender) !== activeTab) return;
+  miniTab.view.webContents.send('mini:press', { x: Number(p.x) || 0, y: Number(p.y) || 0 });
+});
 function activate(id) {
   const tab = id === 'discord' ? discordTab : tabs.find((t) => t.id === id);
   if (!tab || !win) return;
   wakeTab(tab);
   tab.hiddenAt = 0;
   if (activeTab && activeTab !== tab) {
+    const old = activeTab;
     // Switching away from a full-screen video: it leaves full screen, so it isn't full screen behind your back.
-    if (activeTab.fullscreen && activeTab.view) activeTab.view.webContents.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {});
-    win.contentView.removeChildView(activeTab.view);
-    popOut(activeTab);
+    if (old.fullscreen && old.view) old.view.webContents.executeJavaScript('document.exitFullscreen && document.exitFullscreen()', true).catch(() => {});
+    // A tab already in the mini player (you left the browser while it played) stays there. Any other tab stays
+    // on screen under the new one until its page says whether a video goes to the mini player: a page that is
+    // taken off the screen first may pause its video.
+    if (old !== miniTab) {
+      popOut(old).then((ok) => {
+        if (!ok && old !== activeTab && old !== miniTab && old.view && win && !win.isDestroyed() && win.contentView.children.includes(old.view)) win.contentView.removeChildView(old.view);
+      });
+    }
   }
   popIn(tab);
   activeTab = tab;
@@ -390,6 +509,7 @@ function closeTab(id) {
   const i = tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
   const [tab] = tabs.splice(i, 1);
+  forgetMini(tab);
   if (tab.view) {
     if (win) win.contentView.removeChildView(tab.view);
     tab.view.webContents.close();
@@ -410,15 +530,19 @@ function openInTab(url, newTab) {
 }
 
 function layoutBrowser() {
-  if (!win || !activeTab) return;
-  const show = browserVisible;
-  const children = win.contentView.children;
-  if (show && !children.includes(activeTab.view)) win.contentView.addChildView(activeTab.view);
-  if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
-  if (show) {
-    const [w, h] = win.getContentSize();
-    activeTab.view.setBounds(htmlFullscreen() ? { x: 0, y: 0, width: w, height: h } : browserBounds);
+  if (!win) return;
+  if (activeTab && activeTab !== miniTab) {
+    const show = browserVisible;
+    const children = win.contentView.children;
+    if (show && !children.includes(activeTab.view)) win.contentView.addChildView(activeTab.view);
+    if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
+    if (show) {
+      const [w, h] = win.getContentSize();
+      activeTab.view.setBounds(htmlFullscreen() ? { x: 0, y: 0, width: w, height: h } : browserBounds);
+    }
   }
+  layoutMini();
+  syncMiniRect();
 }
 
 // ---------- "Turn on and play" ----------
@@ -484,7 +608,7 @@ function createWindow() {
   logLauncherConsole(win.webContents, 'launcher');
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
-  win.on('resize', () => { noteLauncherDisplay(); win.webContents.send('window:resized'); });
+  win.on('resize', () => { noteLauncherDisplay(); win.webContents.send('window:resized'); layoutMini(); syncMiniRect(); });
   win.on('move', noteLauncherDisplay);
   win.on('show', noteLauncherDisplay);
   win.on('session-end', () => savePlaytimeNow()); // Windows is signing out or turning off
@@ -515,15 +639,22 @@ function createWindow() {
     const capture = async (file) => {
       const shot = await win.webContents.capturePage();
       let png = shot;
-      if (browserVisible && activeTab && win.contentView.children.includes(activeTab.view)) {
+      // Web pages on top of the launcher (the tab you're on, then the mini player), in their stacking order.
+      const views = win.contentView.children.filter((v) => v.webContents && !v.webContents.isDestroyed());
+      if (views.length) {
         const { nativeImage } = require('electron');
-        const page = await activeTab.view.webContents.capturePage();
-        const base = shot.toBitmap(), over = page.toBitmap();
-        const bw = shot.getSize().width, pw = page.getSize().width, ph = page.getSize().height;
+        const base = shot.toBitmap();
+        const bw = shot.getSize().width, bh = shot.getSize().height;
         const sf = bw / win.getContentSize()[0];
-        const b = activeTab.view.getBounds();
-        const ox = Math.round(b.x * sf), oy = Math.round(b.y * sf);
-        for (let y = 0; y < ph; y++) over.copy(base, ((oy + y) * bw + ox) * 4, y * pw * 4, (y + 1) * pw * 4);
+        for (const v of views) {
+          const page = await v.webContents.capturePage();
+          const over = page.toBitmap();
+          const pw = page.getSize().width, ph = page.getSize().height;
+          const b = v.getBounds();
+          const ox = Math.round(b.x * sf), oy = Math.round(b.y * sf);
+          const cw = Math.min(pw, bw - ox);
+          for (let y = 0; y < ph && oy + y < bh; y++) if (cw > 0 && oy + y >= 0) over.copy(base, ((oy + y) * bw + ox) * 4, y * pw * 4, y * pw * 4 + cw * 4);
+        }
         png = nativeImage.createFromBitmap(base, shot.getSize());
       }
       fs.writeFileSync(file, png.toPNG());
@@ -542,6 +673,9 @@ function createWindow() {
           await sleep(350);
           continue;
         }
+        if (kind === 'minimouse') { if (miniTab) miniTab.view.webContents.sendInputEvent({ type: 'mouseMove', x: Number(a1), y: Number(a2) }); await sleep(300); continue; } // a mouse over the mini player
+        if (kind === 'miniclick') { if (miniTab) for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) miniTab.view.webContents.sendInputEvent({ type, x: Number(a1), y: Number(a2), button: 'left', clickCount: 1 }); await sleep(400); continue; }
+        if (k === 'ministate') { console.log('MINISTATE', JSON.stringify({ mini: miniTab ? miniTab.id : null, box: miniBox, active: activeTab ? activeTab.id : null, tabs: tabs.map((t) => ({ id: t.id, url: t.view ? t.view.webContents.getURL() : '', poppedOut: !!t.poppedOut })), views: win.contentView.children.length })); for (const t of tabs) if (t.view) console.log('TABVIDEO', t.id, JSON.stringify(await t.view.webContents.executeJavaScript('(() => { const v = document.querySelector("video"); return v ? { vis: document.visibilityState, paused: v.paused, ready: v.readyState, w: v.offsetWidth, err: v.error && v.error.code, scrollY } : { scrollY }; })()'))); if (miniTab) console.log('MINIVIDEO', JSON.stringify(await miniTab.view.webContents.executeJavaScript('(() => { const v = document.querySelector("video"); return { paused: v.paused, open: v.matches(":popover-open"), w: innerWidth, h: innerHeight }; })()'))); continue; }
         if (kind === 'mouse' && activeTab) { activeTab.view.webContents.sendInputEvent({ type: 'mouseMove', x: Number(a1), y: Number(a2) }); await sleep(40); continue; } // a real-looking mouse move into the page
         if (kind === 'uiclick') { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x: Number(a1), y: Number(a2), button: 'left', clickCount: 1 }); await sleep(300); continue; } // click in the launcher UI
         if (k === 'blur' || k === 'focus') { win.emit(k); await sleep(600); continue; } // pretend a game took / gave back the screen
@@ -785,7 +919,7 @@ function enterGameMode() {
   if (gameMode) return;
   const lite = liteMode();
   gameMode = { at: Date.now(), lite };
-  for (const t of tabs) popIn(t); // no mini player on top of the game
+  for (const t of [...tabs, discordTab]) popIn(t); // no mini player on top of the game
   if (win && !win.isDestroyed()) win.webContents.send('game:state', { running: true, lite });
   if (!lite) return;
   if (discordTab && win) { win.contentView.removeChildView(discordTab.view); if (activeTab === discordTab) activeTab = null; }
@@ -1501,6 +1635,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (extremeMode()) {
     // Extreme performance mode: the overlay quick menu window isn't used, and tabs you aren't looking at sleep now.
     if (quickWin && !quickWin.isDestroyed() && !quickVisible()) quickWin.destroy();
+    if (miniTab) popIn(miniTab); // no mini player in extreme performance mode
     for (const t of [...tabs]) if (t !== activeTab && t.view && !t.poppedOut && !t.view.webContents.isCurrentlyAudible()) sleepTab(t);
   }
   return settings;
@@ -1553,8 +1688,8 @@ ipcMain.on('browser:show', async (_e, visible, leaving) => {
     await Promise.race([popOut(activeTab), new Promise((r) => setTimeout(r, 400))]);
     if (seq !== showSeq) return; // shown again in the meantime
   }
-  if (visible && activeTab) popIn(activeTab);
   browserVisible = !!visible;
+  if (visible && activeTab) popIn(activeTab);
   if (browserVisible && !tabs.length && !(activeTab && activeTab === discordTab) && !restoreTabs()) createTab(settings.homePage);
   // No tab in front (Discord was closed from Settings, or crashed, while it was showing): show the last web tab
   // instead of an empty browser.
@@ -1678,6 +1813,39 @@ ipcMain.on('page:frame-click', async (e, { x, y, src, index }) => {
     const info = await frame.executeJavaScript(`(${frameClick})(${Number(x)}, ${Number(y)})`, true);
     if (info) { pendingFrame = frame; sendUi('page:field', info); }
   } catch { /* frame went away */ }
+});
+// R3 (pressing the right stick in) on a link opens it in a new tab behind the one you're on, like a middle click.
+// The page you're on stays in front; the tab strip shows the new one.
+function openLinkInNewTab(url) {
+  if (!url) { sendUi('toast', "There's no link under the cursor"); return; }
+  if (!miniplayer.openableLink(url)) { sendUi('toast', "That link can't open in a new tab"); return; }
+  if (tabs.length >= MAX_TABS) { sendUi('toast', `${MAX_TABS} tabs are already open. Close one to open another.`); return; }
+  createTab(url, { background: true });
+  sendUi('toast', 'Opened in a new tab');
+  bugreport.note('web', `R3 opened ${siteOf(url)} in a new tab`);
+}
+ipcMain.on('page:open-link', (e, p) => { if (tabFromSender(e.sender) === activeTab) openLinkInNewTab(p && typeof p.url === 'string' ? p.url : ''); });
+// The link at a spot of a frame from another site (runs inside that frame). The same search as tab-preload.js.
+function frameLinkAt(x, y) {
+  let el = document.elementFromPoint(x, y);
+  while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+  for (let n = el; n; n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null) {
+    if (n.localName !== 'a') continue;
+    if (n.namespaceURI === 'http://www.w3.org/2000/svg') {
+      const h = n.getAttribute('href') || n.getAttribute('xlink:href');
+      if (h) { try { return new URL(h, document.baseURI).href; } catch { return null; } }
+    } else if (n.href) return String(n.href);
+  }
+  return null;
+}
+ipcMain.on('page:frame-link', async (e, { x, y, src, index } = {}) => {
+  const tab = tabFromSender(e.sender);
+  if (!tab || tab !== activeTab) return;
+  const children = tab.view.webContents.mainFrame.frames;
+  const frame = children.find((f) => f.url === src) || children[index];
+  let url = null;
+  try { if (frame) url = await frame.executeJavaScript(`(${frameLinkAt})(${Number(x)}, ${Number(y)})`); } catch { /* frame went away */ }
+  if (tab === activeTab) openLinkInNewTab(typeof url === 'string' ? url : '');
 });
 // Right stick over a frame from another site (Google's apps menu, embedded panels): scroll inside that frame.
 function frameScrollAt(x, y, dx, dy) {
