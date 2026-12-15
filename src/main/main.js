@@ -375,7 +375,8 @@ const MINI_CSS = `[data-couchdeck-mini]:popover-open {
   opacity: 1 !important; visibility: visible !important; display: block !important;
   object-fit: contain !important; background: #000 !important; overflow: hidden !important;
 }
-[data-couchdeck-mini]::backdrop { background: transparent !important; }`;
+[data-couchdeck-mini]::backdrop { background: transparent !important; }
+html:has([data-couchdeck-mini]:popover-open), body:has([data-couchdeck-mini]:popover-open) { scrollbar-width: none !important; }`; // no page scroll bar over the video
 let miniTab = null;
 let miniBox = null; // where it sits in the window (DIPs)
 let miniAspect = 16 / 9;
