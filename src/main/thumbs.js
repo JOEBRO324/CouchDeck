@@ -89,7 +89,7 @@ function makeOne({ src, file, width, key }) {
   const png = /\.png$/i.test(file); // keeps see-through parts see-through
   const name = `${key}.${png ? 'png' : 'jpg'}`;
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, name), png ? small.toPNG() : small.toJPEG(90));
+  writeWhole(path.join(dir, name), png ? small.toPNG() : small.toJPEG(90));
   index[key] = { n: name, s: src };
   indexDirty = true;
   onReady(src, fileUrl(path.join(dir, name)));
@@ -191,12 +191,18 @@ function prune() {
   }
   let names = [];
   try { names = fs.readdirSync(dir); } catch { /* no folder yet */ }
-  for (const n of names) if (!known.has(n) && /^[0-9a-f]{20}\.(jpg|png)$/.test(n)) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* in use */ } }
+  for (const n of names) if (!known.has(n) && /^([0-9a-f]{20}\.(jpg|png)|index\.json)(\.tmp)?$/.test(n)) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* in use */ } }
+}
+// Written to a temporary name and then renamed, so a PC switched off mid-write never leaves a half picture (it would
+// show with a grey bottom) or a broken list behind.
+function writeWhole(file, data) {
+  fs.writeFileSync(file + '.tmp', data);
+  fs.renameSync(file + '.tmp', file);
 }
 function saveIndex() {
   if (!indexDirty || !dir) return;
   indexDirty = false;
-  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(index)); } catch { /* made again next time */ }
+  try { fs.mkdirSync(dir, { recursive: true }); writeWhole(path.join(dir, 'index.json'), JSON.stringify(index)); } catch { /* made again next time */ }
 }
 
 module.exports = { init, lookup, _queue: queue, _noDelay: () => { START_DELAY = 0; PRUNE_DELAY = 0; }, _plainPicture: plainPicture, _prune: () => { prune(); saveIndex(); } };

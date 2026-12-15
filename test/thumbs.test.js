@@ -116,11 +116,15 @@ test('copies of covers that are gone, and stray files, are cleaned up after the 
   const found = await thumbs.lookup([keep, gone], 224);
   const stray = path.join(ud, 'thumbs', '0123456789abcdef0123.jpg');
   fs.writeFileSync(stray, 'x');
+  const half = path.join(ud, 'thumbs', '0123456789abcdef0124.jpg.tmp'); // left by a PC switched off mid-write
+  fs.writeFileSync(half, 'x');
   fs.unlinkSync(new URL(gone));
   thumbs._prune(); // runs once a session, half a minute after the copies are made
   assert.ok(fs.existsSync(new URL(found[keep])), 'a cover still there keeps its copy');
   assert.ok(!fs.existsSync(new URL(found[gone])), "a removed cover's copy is deleted");
   assert.ok(!fs.existsSync(stray), 'a stray file is deleted');
+  assert.ok(!fs.existsSync(half), 'and a half-written one');
+  assert.ok(!fs.readdirSync(path.join(ud, 'thumbs')).some((n) => n.endsWith('.tmp')), 'nothing half-written is left by the copies themselves');
   const idx = JSON.parse(fs.readFileSync(path.join(ud, 'thumbs', 'index.json'), 'utf8'));
   assert.ok(!Object.values(idx).some((v) => v.s === gone), 'and dropped from the list');
 });
