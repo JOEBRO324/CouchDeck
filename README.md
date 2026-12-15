@@ -98,6 +98,8 @@ npm run dist         # builds an installer and a portable .exe into dist/
 ```
 
 To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns on".
+The first time it runs, CouchDeck also puts a shortcut on the desktop (Settings > "Desktop shortcut"), and each
+update replaces it.
 
 ## Controls
 
@@ -181,6 +183,7 @@ src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
+src/main/shortcut.js      the desktop shortcut, remade by each new version
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
 src/main/wol.js           Wake my PC: Wake on LAN for the PC Steam streams from, and finding it on the network
 src/main/bugreport.js     Report a bug: the short in-memory log, the GitHub issue page, finding Google Drive, writing reports
@@ -188,6 +191,7 @@ src/main/preload.js       safe bridge between the UI and the main process
 src/main/steaminstall.js  installing and uninstalling Steam games through Steam's own box
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, themes.css, stylelist.js, app.js, input.js, osk.js, sound.js)
+scripts/make-icon.js      makes the shortcut's couch icon (src/renderer/assets/couchdeck.ico)
 test/                     checks that run without Windows or Electron: `npm test` (Node 20 or newer)
 ```
 
@@ -233,6 +237,15 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.14
+
+**A desktop shortcut that keeps up with updates.** CouchDeck now puts a **CouchDeck** shortcut on the desktop with
+the couch logo from the Home screen, so you can open it again without hunting for its folder, which helps when it
+doesn't start with Windows. Every new version deletes the old shortcut and makes a fresh one pointing at itself, so
+after an update (or a new version unzipped into another folder) the shortcut always opens the newest CouchDeck. It
+appears a few seconds after CouchDeck opens. Settings > **Desktop shortcut** turns it off (that removes it), and
+Uninstall CouchDeck removes it too. If you delete it yourself it stays gone until the next version.
 
 ## What's new in 0.4.13
 
