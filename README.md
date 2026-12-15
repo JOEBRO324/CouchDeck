@@ -68,7 +68,7 @@ Thirteen looks in Settings > Style, each with its own colours, shapes, type and 
 Midnight, Glass, Monochrome, Paper, Daylight, Sunset, Forest, Ocean, Synthwave, Neon Arcade, Crimson, Retro CRT
 and Terminal.
 
-With Performance mode **Off**, every style has extra motion of its own (see What's new in 0.4.10). Performance mode
+With Performance mode **Off**, most styles have extra motion of their own (see What's new in 0.4.11). Performance mode
 On and Extreme look the same as before, Settings > Animated backgrounds stops the moving backgrounds, and all of it
 pauses while a game is in front.
 
@@ -234,6 +234,27 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.11
+
+**The style animations, reworked from your feedback.** With Performance mode Off:
+- **Glass:** the bubbles are gone; the colour wash still turns. Glass is now the only style where a shine crosses the
+  selected cover, and it crosses once each time you pick a game, not again and again while you stay on it.
+- **Ocean:** a sandy beach along the bottom, and two waves wash up onto it and pull back. No more bubbles.
+- **Forest:** a row of pine trees along the bottom sways in the wind, with mist drifting through. The floating
+  particles and the evenly spaced light rays are gone.
+- **Sunset:** the rising sparks are gone (that was Crimson's look); now and then a few birds fly across instead.
+- **Neon Arcade:** the floating rings are gone; the show lights and pulsing tiles stay.
+- **Retro CRT:** the interference lines creep up at uneven gaps, and the roll bar is wider, softer and slower.
+- **Terminal:** the scan line that swept down the screen is gone; the green code rain stays.
+- **Monochrome** and **Daylight:** still backgrounds again (no beam of light or lines on Monochrome, no clouds or rays
+  on Daylight, and Daylight's colour drift stands still too).
+- **Midnight, Paper, Synthwave and Crimson** stay as they were. The selected cover still floats in every style.
+
+**Lighter.** The download and install leave out Chromium's translations for other languages (CouchDeck is in English),
+so the zip and the installed folder are smaller. Extreme performance mode also no longer keeps a spare page process
+warm for the next web page, so a new site takes a moment longer to open the first time and one less process sits in
+memory. Nothing you use is removed.
+
 ## What's new in 0.4.10
 
 **Wake my PC before streaming.** Picking **Stream** on a Steam game now wakes the PC that Steam streams from (your
@@ -258,26 +279,8 @@ can sleep in between. The styles also move more with Performance mode Off (below
 - The wake signal is sent from this PC over Wi-Fi or Ethernet to the whole home network. The PC being woken needs to
   be on Ethernet.
 
-**Livelier styles (Performance mode Off).** Every style now has more going on behind the menus:
-- **Midnight:** an aurora ribbon sways across the top, stars twinkle, a shooting star now and then.
-- **Glass:** a colour wash turns slowly behind the frosted panels, bubbles rise.
-- **Monochrome:** a slow beam of light crosses the screen over drifting hairlines.
-- **Paper:** window light drifts across the page and dust motes float up.
-- **Daylight:** clouds drift by and soft sun rays turn.
-- **Sunset:** cloud bands slide along the horizon, warm sparks rise, the sun breathes faster.
-- **Forest:** fireflies blink, leaves drift down through shafts of light.
-- **Ocean:** bubbles rise, light ripples near the surface, the waves roll faster.
-- **Synthwave:** the grid runs faster, the sun's stripes slide down and it glows, stars twinkle, labels buzz like neon.
-- **Neon Arcade:** show lights sweep up from below, neon rings float, the Home tiles pulse.
-- **Crimson:** a second swarm of sparks and a flickering fire glow from below; the embers now rise.
-- **Retro CRT:** a bright roll bar travels down the screen over faint interference.
-- **Terminal:** green code rain falls behind the menus and a scan line sweeps.
-
-In every style the selected game's art drifts slowly, a glint crosses the selected cover and it floats a little, a
-new game's title slides in, the section underline's colours flow and the logo breathes. Text and the focus ring stay
-still. None of this exists in Performance mode On or Extreme, Settings > Animated backgrounds Off stops the backgrounds,
-and everything pauses while a game or another app is in front. The Style list also opens on your current style, and a
-saved style this version doesn't know falls back to Midnight.
+**Livelier styles (Performance mode Off).** Most styles now have more going on behind the menus (0.4.11 reworked
+several of them, see above).
 
 ### Setting up your main PC to be woken (once, done by hand)
 

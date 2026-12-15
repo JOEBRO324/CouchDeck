@@ -31,12 +31,14 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 // Lighter on a small PC: no spellcheck dictionaries, no background network for features CouchDeck doesn't use.
 app.commandLine.appendSwitch('disable-background-networking');
-// Extreme performance mode (very small PCs, like compute sticks) also turns off two browser features that can only
+// Extreme performance mode (very small PCs, like compute sticks) also turns off browser features that can only
 // change at start: smooth scrolling, and keeping the previous page in memory so Back is instant.
 const EXTREME_AT_START = (() => {
   try { return !!JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8').replace(/^\uFEFF/, '')).extremePerformance; } catch { return false; }
 })();
-app.commandLine.appendSwitch('disable-features', ['HardwareMediaKeyHandling', 'MediaSessionService', ...(EXTREME_AT_START ? ['BackForwardCache'] : [])].join(','));
+// Extreme also skips the spare page process Chromium keeps warm for the next web page: one less process in memory,
+// at the cost of a slightly slower first load of a new site.
+app.commandLine.appendSwitch('disable-features', ['HardwareMediaKeyHandling', 'MediaSessionService', ...(EXTREME_AT_START ? ['BackForwardCache', 'SpareRendererForSitePerProcess'] : [])].join(','));
 if (EXTREME_AT_START) app.commandLine.appendSwitch('disable-smooth-scrolling');
 
 // Only one copy of the launcher at a time; a second start just brings the first forward.
