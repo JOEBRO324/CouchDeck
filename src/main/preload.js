@@ -5,7 +5,7 @@ const on = (ch, fn) => ipcRenderer.on(ch, (_e, p) => fn(p));
 
 contextBridge.exposeInMainWorld('deck', {
   init: () => ipcRenderer.invoke('app:init'),
-  startupClear: () => ipcRenderer.send('app:startupClear'), // the intro has the screen: the heavy startup work can begin
+  startupClear: () => ipcRenderer.send('app:startupClear'), // Home is drawn: the heavy startup work can begin
   scan: (opts) => ipcRenderer.invoke('lib:scan', opts || {}),
   streamStatus: () => ipcRenderer.invoke('stream:status'),
   steamPage: (id) => ipcRenderer.invoke('lib:steamPage', id),

@@ -2450,11 +2450,11 @@
     refreshBugWhere();
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
     applySettings();
-    // The intro gets the PC to itself: the game scan (and, in the main process, the Windows helper and the ad
-    // blocker) wait until its title is up, or it's skipped or turned off. On integrated graphics they used to eat
-    // the first half of the video.
+    // The intro gets the PC to itself: the game scan waits until the couch has faded out, or the intro is skipped or
+    // turned off, and the Windows helper and the ad blocker (in the main process) wait until Home is drawn. On
+    // integrated graphics they used to eat the first half of the video, and starting all of them only once the title
+    // was up left Home late, after the logo sound had ended.
     if (window.Intro) await window.Intro.clear();
-    deck.startupClear();
     state.games = await deck.scan();
     state.booted = true;
     renderHome();
@@ -2465,6 +2465,10 @@
     paintGlyphs();
     tick();
     setInterval(tick, 10000);
-    requestAnimationFrame(() => { document.body.classList.add('ready'); if (window.Intro) window.Intro.loaded(); }); // a held intro title fades into Home
+    requestAnimationFrame(() => {
+      document.body.classList.add('ready');
+      if (window.Intro) window.Intro.loaded(); // the intro hands over to Home at its title (or a held title fades into it now)
+      deck.startupClear(); // now the Windows helper, the ad blocker and the update check
+    });
   })();
 })();

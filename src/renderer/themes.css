@@ -168,7 +168,8 @@ body.perf .setting, body.perf .tile, body.perf .power-tile, body.perf .chip, bod
 :root[data-theme="paper"] .hero-info h1 { text-shadow: none; }
 :root[data-theme="paper"] .card .cover { box-shadow: 0 .25rem .2rem rgba(60, 44, 30, .18), 0 .8rem 1.4rem rgba(60, 44, 30, .12); }
 :root[data-theme="paper"] .focusable::after { box-shadow: 0 0 0 .18rem var(--ring); }
-:root[data-theme="paper"] .brand-mark, :root[data-theme="paper"] .nav-indicator { box-shadow: none; }
+:root[data-theme="paper"] .brand-mark { filter: none; }
+:root[data-theme="paper"] .nav-indicator { box-shadow: none; }
 :root[data-theme="paper"] #backdrop { background: var(--bg); }
 :root[data-theme="paper"] .tile { background: #fffaf0; border: 1px solid rgba(60, 44, 30, .18); box-shadow: 0 .2rem .4rem rgba(60, 44, 30, .1); }
 :root[data-theme="paper"] .tile-icon { color: var(--c); }
@@ -232,11 +233,11 @@ body:not(.perf) .hero-info.enter > * { animation: hero-in .35s var(--ease) both;
 body:not(.perf) .hero-info.enter > :nth-child(2) { animation-delay: .05s; }
 body:not(.perf) .hero-info.enter > :nth-child(3) { animation-delay: .1s; }
 @keyframes hero-in { from { opacity: 0; transform: translateX(-1.4rem); } }
-/* the section underline's colours flow, the logo breathes, a selected Home tile's letter pops */
+/* the section underline's colours flow, the couch logo gently bobs, a selected Home tile's letter pops */
 body:not(.perf) .nav-indicator { background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent)) 0 0 / 200% 100%; animation: nav-flow 3s linear infinite; }
 @keyframes nav-flow { to { background-position: -200% 0; } }
 body:not(.perf) .brand-mark { animation: mark-breathe 4.5s ease-in-out infinite; }
-@keyframes mark-breathe { 50% { transform: scale(1.1) rotate(6deg); } }
+@keyframes mark-breathe { 50% { transform: translateY(-.08rem) scale(1.08); } }
 body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring); }
 @keyframes icon-pop { 40% { transform: scale(1.25); } }
 /* shared by several styles below */
