@@ -21,7 +21,12 @@ let dataDir = null;
 function cachePath(userData) { return path.join(userData, 'adblock-engine.bin'); }
 // Which version of the blocking engine wrote the saved list. A list saved by another version can't be read (it
 // happens after an update), so it is loaded and replaced at start, as before, instead of waiting for the first page.
-const ENGINE = (() => { try { return require('@ghostery/adblocker/package.json').version; } catch { return ''; } })();
+const ENGINE = (() => {
+  try { // the engine as the blocker package finds it (no version known: the list is simply loaded at start)
+    const from = path.dirname(require.resolve('@ghostery/adblocker-electron/package.json'));
+    return require(require.resolve('@ghostery/adblocker/package.json', { paths: [from] })).version;
+  } catch { return ''; }
+})();
 function tagPath(userData) { return path.join(userData, 'adblock-engine.ver'); }
 function writeTag(userData) {
   try { if (fs.readFileSync(tagPath(userData), 'utf8') === ENGINE) return; } catch { /* not written yet */ }
