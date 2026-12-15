@@ -245,14 +245,15 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
 
 /* --- Midnight: an aurora ribbon sways across the top, stars twinkle, now and then a shooting star --- */
 :root[data-theme="midnight"] body:not(.perf):not(.still) #ambient::before { content: ""; position: absolute; left: -25%; right: -25%; top: -8vh; height: 60vh;
-  background: linear-gradient(100deg, transparent 18%, rgba(109, 141, 255, .45) 36%, rgba(160, 107, 255, .5) 50%, rgba(60, 200, 255, .35) 64%, transparent 82%);
+  background: linear-gradient(100deg, transparent 18%, rgba(109, 141, 255, .75) 36%, rgba(160, 107, 255, .8) 50%, rgba(60, 200, 255, .6) 64%, transparent 82%);
   mask-image: linear-gradient(180deg, transparent, #000 35%, #000 55%, transparent); will-change: transform;
   animation: aurora 16s ease-in-out infinite alternate; }
 @keyframes aurora { from { transform: translateX(-9%) skewY(-5deg) scaleY(.85); } to { transform: translateX(9%) skewY(4deg) scaleY(1.2); } }
 :root[data-theme="midnight"] body:not(.perf):not(.still) #ambient::after { content: ""; position: absolute; inset: 0;
   background-image: radial-gradient(1.5px 1.5px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 64% 9%, #dfe6ff, transparent),
-    radial-gradient(1.5px 1.5px at 38% 42%, #cfd8ff, transparent), radial-gradient(1px 1px at 86% 33%, #fff, transparent);
-  background-size: 34vw 38vh; animation: twinkle 4.5s ease-in-out infinite alternate; }
+    radial-gradient(1.5px 1.5px at 38% 42%, #cfd8ff, transparent), radial-gradient(1px 1px at 86% 33%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 22% 71%, #e8ecff, transparent), radial-gradient(1px 1px at 77% 58%, #fff, transparent);
+  background-size: 34vw 38vh, 27vw 31vh, 41vw 45vh, 23vw 29vh, 37vw 52vh, 19vw 24vh; animation: twinkle 4.5s ease-in-out infinite alternate; }
 @keyframes twinkle { from { opacity: .35; } to { opacity: 1; } }
 :root[data-theme="midnight"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; left: 62%; top: 8vh; width: 22vh; height: 2px; pointer-events: none;
   background: linear-gradient(90deg, transparent, rgba(220, 230, 255, .9)); border-radius: 2px; transform: rotate(-28deg); opacity: 0;
@@ -268,17 +269,17 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
   background-image: radial-gradient(circle at 20% 40%, transparent 1.1vh, rgba(255, 255, 255, .5) 1.2vh, transparent 1.4vh),
     radial-gradient(circle at 70% 75%, transparent .6vh, rgba(255, 255, 255, .45) .7vh, transparent .85vh),
     radial-gradient(circle at 45% 10%, transparent 1.6vh, rgba(255, 255, 255, .35) 1.7vh, transparent 1.9vh);
-  background-size: 38vw 50vh; will-change: transform; animation: float-up 26s linear infinite; }
+  background-size: 38vw 50vh, 29vw 25vh, 47vw 100vh; will-change: transform; animation: float-up 26s linear infinite; }
 @keyframes drift-down { to { transform: translateY(50%); } }
 @keyframes float-up { from { transform: translateY(50%); } to { transform: none; } }
 
 /* --- Monochrome: a slow beam of light crosses the screen, fine lines drift --- */
 :root[data-theme="mono"] body:not(.perf):not(.still) #ambient::before { content: ""; position: absolute; top: -20%; bottom: -20%; left: 0; width: 45vw;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .16), transparent); transform: translateX(-60vw) skewX(-18deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); transform: translateX(-60vw) skewX(-18deg);
   animation: light-pass 9s ease-in-out infinite; }
 @keyframes light-pass { 0% { transform: translateX(-60vw) skewX(-18deg); } 55%, 100% { transform: translateX(160vw) skewX(-18deg); } }
 :root[data-theme="mono"] body:not(.perf):not(.still) #ambient::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 200%;
-  background: repeating-linear-gradient(90deg, transparent 0 10vw, rgba(255, 255, 255, .07) 10vw calc(10vw + 1px)); animation: lines-drift 60s linear infinite; }
+  background: repeating-linear-gradient(90deg, transparent 0 10vw, rgba(255, 255, 255, .1) 10vw calc(10vw + 1px)); animation: lines-drift 60s linear infinite; }
 @keyframes lines-drift { to { transform: translateX(-50%); } }
 
 /* --- Paper: sunlight from a window drifts over the page, dust motes float --- */
@@ -287,8 +288,9 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
 @keyframes window-light { from { transform: translate(0, 0) rotate(-6deg); opacity: .7; } to { transform: translate(-14vw, 6vh) rotate(4deg); opacity: 1; } }
 :root[data-theme="paper"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; inset: -100% 0 0 0; pointer-events: none;
   background-image: radial-gradient(1.5px 1.5px at 15% 30%, rgba(110, 80, 50, .45), transparent), radial-gradient(2px 2px at 65% 60%, rgba(110, 80, 50, .35), transparent),
-    radial-gradient(1px 1px at 40% 85%, rgba(110, 80, 50, .5), transparent);
-  background-size: 30vw 25vh; animation: float-up 48s linear infinite; }
+    radial-gradient(1px 1px at 40% 85%, rgba(110, 80, 50, .5), transparent),
+    radial-gradient(1.5px 1.5px at 80% 15%, rgba(110, 80, 50, .4), transparent), radial-gradient(1px 1px at 30% 55%, rgba(110, 80, 50, .45), transparent);
+  background-size: 30vw 25vh, 23vw 20vh, 37vw 50vh, 43vw 100vh, 19vw 25vh; animation: float-up 48s linear infinite; }
 
 /* --- Daylight: clouds drift by and soft sun rays turn --- */
 :root[data-theme="daylight"] body:not(.perf):not(.still) #ambient::before { content: ""; position: absolute; left: 0; top: 2vh; width: 200%; height: 45vh;
@@ -305,8 +307,9 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
     radial-gradient(20% 16% at 70% 65%, rgba(255, 200, 120, .4), transparent 70%), radial-gradient(24% 12% at 92% 40%, rgba(255, 120, 160, .45), transparent 70%);
   background-size: 50% 100%; animation: lines-drift 70s linear infinite; }
 :root[data-theme="sunset"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; inset: -100% 0 0 0; pointer-events: none;
-  background-image: radial-gradient(1.5px 1.5px at 25% 40%, rgba(255, 210, 150, .8), transparent), radial-gradient(2px 2px at 70% 80%, rgba(255, 140, 170, .7), transparent);
-  background-size: 28vw 25vh; animation: float-up 30s linear infinite; }
+  background-image: radial-gradient(2px 2px at 25% 40%, rgba(255, 210, 150, .9), transparent), radial-gradient(2.5px 2.5px at 70% 80%, rgba(255, 140, 170, .8), transparent),
+    radial-gradient(1.5px 1.5px at 45% 15%, rgba(255, 190, 120, .9), transparent), radial-gradient(2px 2px at 85% 55%, rgba(255, 170, 140, .8), transparent), radial-gradient(1.5px 1.5px at 10% 70%, rgba(255, 220, 170, .9), transparent);
+  background-size: 28vw 25vh, 21vw 20vh, 33vw 50vh, 17vw 25vh, 41vw 100vh; animation: float-up 30s linear infinite; }
 :root[data-theme="sunset"] body:not(.perf):not(.still) #ambient::after { animation-duration: 6s; }
 
 /* --- Forest: fireflies blink, leaves drift down through shafts of light --- */
@@ -314,12 +317,12 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
   background-image: radial-gradient(4px 4px at 20% 30%, rgba(220, 255, 140, 1), rgba(198, 228, 106, .4) 3px, transparent 8px),
     radial-gradient(3px 3px at 70% 60%, rgba(220, 255, 140, 1), rgba(198, 228, 106, .4) 2px, transparent 7px),
     radial-gradient(3px 3px at 45% 85%, rgba(220, 255, 140, .9), rgba(198, 228, 106, .4) 2px, transparent 7px);
-  background-size: 33vw 42vh; animation: fireflies 9s ease-in-out infinite alternate; }
+  background-size: 33vw 42vh, 27vw 35vh, 39vw 51vh; animation: fireflies 9s ease-in-out infinite alternate; }
 @keyframes fireflies { 0% { opacity: .2; transform: translate(0, 0); } 30% { opacity: 1; } 55% { opacity: .35; } 80% { opacity: 1; } 100% { opacity: .5; transform: translate(3vw, -4vh); } }
 :root[data-theme="forest"] body:not(.perf):not(.still) #ambient::after { content: ""; position: absolute; inset: -100% -40vw 0 0;
   background-image: radial-gradient(.5vh 1.1vh at 20% 20%, rgba(150, 210, 90, .8), transparent), radial-gradient(.6vh 1.2vh at 75% 55%, rgba(210, 190, 80, .7), transparent),
     radial-gradient(.5vh 1vh at 50% 85%, rgba(95, 211, 141, .7), transparent);
-  background-size: 40vw 50vh; animation: leaves-fall 32s linear infinite; }
+  background-size: 40vw 50vh, 20vw 25vh, 40vw 100vh; animation: leaves-fall 32s linear infinite; }
 @keyframes leaves-fall { from { transform: translate(0, 0); } to { transform: translate(-40vw, 50%); } }
 :root[data-theme="forest"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   background: repeating-linear-gradient(115deg, transparent 0 9vw, rgba(220, 255, 170, .06) 9vw 13vw, transparent 13vw 22vw);
@@ -332,7 +335,7 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
   background-image: radial-gradient(circle at 30% 50%, transparent .5vh, rgba(190, 240, 255, .6) .6vh, transparent .75vh),
     radial-gradient(circle at 75% 20%, transparent .9vh, rgba(190, 240, 255, .45) 1vh, transparent 1.15vh),
     radial-gradient(circle at 55% 85%, transparent .3vh, rgba(190, 240, 255, .6) .4vh, transparent .5vh);
-  background-size: 30vw 25vh; animation: float-up 20s linear infinite; }
+  background-size: 30vw 25vh, 23vw 50vh, 37vw 20vh; animation: float-up 20s linear infinite; }
 :root[data-theme="ocean"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 40vh; pointer-events: none;
   background: repeating-radial-gradient(ellipse 8vw 2vh at 30% 20%, rgba(150, 230, 255, .07) 0 .4vh, transparent .4vh 2.2vh),
     repeating-radial-gradient(ellipse 10vw 2.5vh at 70% 40%, rgba(150, 230, 255, .06) 0 .4vh, transparent .4vh 2.6vh);
@@ -346,7 +349,7 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
 @keyframes sun-glow { from { opacity: .45; } to { opacity: .8; } }
 :root[data-theme="synthwave"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 50vh; pointer-events: none;
   background-image: radial-gradient(1.5px 1.5px at 15% 25%, #fff, transparent), radial-gradient(1px 1px at 55% 12%, #ffd6f5, transparent), radial-gradient(1.5px 1.5px at 80% 45%, #c8f6ff, transparent);
-  background-size: 26vw 22vh; mask-image: linear-gradient(180deg, #000 40%, transparent); animation: twinkle 3s ease-in-out infinite alternate; }
+  background-size: 26vw 22vh, 19vw 17vh, 33vw 29vh; mask-image: linear-gradient(180deg, #000 40%, transparent); animation: twinkle 3s ease-in-out infinite alternate; }
 :root[data-theme="synthwave"] body:not(.perf) .row-label { animation: neon-buzz 7s steps(1) infinite; }
 @keyframes neon-buzz { 0%, 91%, 95%, 100% { text-shadow: 0 0 .8rem rgba(255, 47, 214, .7); } 92%, 94% { text-shadow: 0 0 .2rem rgba(255, 47, 214, .3); } }
 
@@ -359,7 +362,7 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
   background-image: radial-gradient(circle at 20% 30%, transparent 2.2vh, rgba(5, 217, 232, .7) 2.4vh, transparent 2.8vh),
     radial-gradient(circle at 70% 65%, transparent 1.4vh, rgba(255, 42, 109, .7) 1.6vh, transparent 2vh),
     radial-gradient(circle at 45% 90%, transparent 1vh, rgba(255, 230, 0, .6) 1.2vh, transparent 1.5vh);
-  background-size: 45vw 50vh; animation: rings-drift 28s linear infinite; }
+  background-size: 45vw 50vh, 22.5vw 25vh, 45vw 100vh; animation: rings-drift 28s linear infinite; }
 @keyframes rings-drift { to { transform: translate(45vw, 50%); } }
 :root[data-theme="arcade"] body:not(.perf) .tile { animation: tile-neon 2.2s ease-in-out infinite alternate; }
 @keyframes tile-neon { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 80%, #fff), 0 0 .6rem color-mix(in srgb, var(--c) 50%, transparent); }
@@ -368,11 +371,12 @@ body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring
 /* --- Crimson: a second, faster swarm of sparks and a flickering fire glow from below --- */
 :root[data-theme="crimson"] body:not(.perf):not(.still) #ambient::before { animation-duration: 10s; }
 :root[data-theme="crimson"] body:not(.perf):not(.still) #ambient::after { content: ""; position: absolute; inset: -100% 0 0 0;
-  background-image: radial-gradient(1.5px 1.5px at 30% 20%, rgba(255, 200, 90, 1), transparent), radial-gradient(1px 1px at 75% 55%, rgba(255, 120, 60, 1), transparent),
-    radial-gradient(1.5px 1.5px at 50% 80%, rgba(255, 160, 70, .9), transparent);
-  background-size: 22vw 25vh; animation: float-up 6s linear infinite; }
+  background-image: radial-gradient(2px 2px at 30% 20%, rgba(255, 200, 90, 1), transparent), radial-gradient(1.5px 1.5px at 75% 55%, rgba(255, 120, 60, 1), transparent),
+    radial-gradient(2px 2px at 50% 80%, rgba(255, 160, 70, .9), transparent), radial-gradient(2.5px 2.5px at 15% 60%, rgba(255, 180, 80, .9), transparent),
+    radial-gradient(1.5px 1.5px at 85% 10%, rgba(255, 220, 120, 1), transparent), radial-gradient(2px 2px at 40% 45%, rgba(255, 110, 50, .9), transparent);
+  background-size: 22vw 25vh, 17vw 20vh, 29vw 50vh, 13vw 25vh, 37vw 20vh, 23vw 100vh; animation: float-up 6s linear infinite; }
 :root[data-theme="crimson"] body:not(.perf):not(.still) #backdrop::after { content: ""; position: absolute; left: -10%; right: -10%; bottom: -25vh; height: 55vh; pointer-events: none; border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 100%, rgba(255, 90, 40, .35), rgba(255, 40, 40, .12) 45%, transparent 70%); animation: fire-glow 3.2s ease-in-out infinite; }
+  background: radial-gradient(ellipse at 50% 100%, rgba(255, 100, 40, .6), rgba(255, 40, 40, .22) 45%, transparent 70%); animation: fire-glow 3.2s ease-in-out infinite; }
 @keyframes fire-glow { 0%, 100% { opacity: .65; transform: scaleY(1); } 20% { opacity: .9; } 35% { opacity: .7; transform: scaleY(1.06); } 60% { opacity: 1; } 80% { opacity: .75; transform: scaleY(.97); } }
 
 /* --- Retro CRT: a bright roll bar travels down the screen, faint interference drifts --- */
