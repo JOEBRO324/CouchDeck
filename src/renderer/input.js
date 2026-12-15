@@ -100,9 +100,19 @@
   let pollTimer = null;
   function schedule(ms) {
     clearTimeout(pollTimer);
-    pollTimer = document.hidden ? null : setTimeout(() => { pollTimer = null; loop(performance.now()); }, ms);
+    pollTimer = document.hidden ? null : setTimeout(tick, ms);
+  }
+  function tick() {
+    pollTimer = null;
+    try { loop(performance.now()); } finally {
+      // A button handler that throws must not leave the controller dead for the rest of the session.
+      if (!pollTimer && !document.hidden) schedule(POLL_MS);
+    }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !pollTimer) schedule(0); });
+  // The window just got focus (the quick menu opening, coming back from a game): read the controller right away
+  // instead of at the next slow check, up to 200 ms later.
+  window.addEventListener('focus', () => { if (!window.Input.paused) schedule(0); });
 
   window.addEventListener('gamepadconnected', (e) => setType(detectType(e.gamepad.id)));
   window.addEventListener('gamepaddisconnected', () => { if (!readPad()) setType(null); });
@@ -117,8 +127,29 @@
 
   // ---------- spatial navigation ----------
   // Picks the nearest visible .focusable in a direction, preferring things in line with the current item.
+  // Is el inside something hidden (or hidden itself)? Same answer as el.closest('[hidden]'), but each ancestor is
+  // looked at once per move instead of once for every item under it (the Library has hundreds of cards).
+  function hiddenCheck() {
+    const memo = new Map();
+    return (el) => {
+      const chain = [];
+      let n = el, hidden = false;
+      while (n) {
+        if (memo.has(n)) { hidden = memo.get(n); break; }
+        chain.push(n);
+        if (n.hasAttribute('hidden')) { hidden = true; break; }
+        n = n.parentElement;
+      }
+      for (const c of chain) memo.set(c, hidden);
+      return hidden;
+    };
+  }
+  function candidates(scope) {
+    const inHidden = hiddenCheck();
+    return [...scope.querySelectorAll('.focusable')].filter((el) => !inHidden(el) && el.offsetParent !== null && !el.disabled);
+  }
   function nearest(current, dir, scope) {
-    const items = [...scope.querySelectorAll('.focusable')].filter((el) => !el.closest('[hidden]') && el.offsetParent !== null && !el.disabled);
+    const items = candidates(scope);
     if (!current) return items[0] || null;
     const a = current.getBoundingClientRect();
     const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
@@ -167,7 +198,7 @@
     if (next && inLine(next)) return next;
     if (!horiz && (next || !wrapVertical)) return next;
     // Wrap: the item furthest the other way that sits in line with this one.
-    const items = [...scope.querySelectorAll('.focusable')].filter((el) => el !== current && !el.closest('[hidden]') && el.offsetParent !== null && !el.disabled && inLine(el));
+    const items = candidates(scope).filter((el) => el !== current && inLine(el));
     let best = null, bestPos = null;
     for (const el of items) {
       const b = el.getBoundingClientRect();

@@ -92,13 +92,16 @@
   function setFocus(el, { silent } = {}) {
     if (!el) return;
     const prev = currentFocus();
+    // Where a card sits, read while the page's layout is still up to date: after the classes below change, reading
+    // it would make the page redo its styles and layout on the spot, and then again for the next frame.
+    const pre = gridSpot(el);
     if (prev && prev !== el) prev.classList.remove('focused');
     el.classList.add('focused');
     if (el.__onFocus) el.__onFocus();
     window.Input.remember(el);
     if (state.overlay) state.overlayFocus = el; else state.focus[state.view] = el;
     if (!silent && prev !== el) window.Sound.play('move');
-    onFocusChanged(el);
+    onFocusChanged(el, pre);
   }
   function move(dir) {
     const cur = currentFocus();
@@ -108,13 +111,13 @@
     else if (dir === 'up' && !state.overlay && state.view !== 'browser') { /* top of the view: nothing above */ }
   }
 
-  function onFocusChanged(el) {
+  function onFocusChanged(el, pre) {
     if (el.closest('#recent-track, #fav-track')) {
-      followCarousel(el);
+      followCarousel(el, pre);
       if (el.dataset.game) setHero(gameById(el.dataset.game));
     }
     if (el.closest('#view-home')) followHome(el);
-    if (el.closest('#grid')) { followGrid(el); setHero(gameById(el.dataset.game)); }
+    if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
     if (el.closest('#settings-list')) followList(el, $('#settings-list'));
     if (el.closest('#search-results')) followList(el, $('#search-results'));
     if (state.view === 'home' && !state.overlay) updateHints();
@@ -134,18 +137,28 @@
     }
     view.style.translate = homeShift ? `0 ${-homeShift}px` : '';
   }
-  function followCarousel(card) {
+  function followCarousel(card, pre) {
     const track = card.closest('.track');
-    const lead = track.parentElement.clientWidth * 0.06;
-    const max = Math.max(0, track.scrollWidth - track.parentElement.clientWidth + lead);
-    const tx = Math.min(max, Math.max(0, card.offsetLeft - lead));
+    const spot = pre && pre.card === card && pre.left !== undefined ? pre : { left: card.offsetLeft, width: track.scrollWidth, box: track.parentElement.clientWidth };
+    const lead = spot.box * 0.06;
+    const max = Math.max(0, spot.width - spot.box + lead);
+    const tx = Math.min(max, Math.max(0, spot.left - lead));
     track.style.transform = `translate3d(${-tx}px,0,0)`;
   }
-  function followGrid(card) {
+  // Focusing a card only changes how it's drawn (raised, glowing), never where anything sits, so its spot in the
+  // Library can be read before the focus moves.
+  function gridSpot(card) {
+    if (!card || !card.classList.contains('card') || !card.isConnected) return null;
+    const parent = card.parentElement;
+    if (parent.id === 'grid') return { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
+    if (parent.classList.contains('track')) return { card, left: card.offsetLeft, width: parent.scrollWidth, box: parent.parentElement.clientWidth };
+    return null;
+  }
+  function followGrid(card, pre) {
     const grid = $('#grid');
-    const box = grid.parentElement;
-    const max = Math.max(0, grid.scrollHeight - box.clientHeight + 40);
-    const ty = Math.min(max, Math.max(0, card.offsetTop - box.clientHeight * 0.22));
+    const spot = pre && pre.card === card && pre.top !== undefined ? pre : { top: card.offsetTop, height: grid.scrollHeight, box: grid.parentElement.clientHeight };
+    const max = Math.max(0, spot.height - spot.box + 40);
+    const ty = Math.min(max, Math.max(0, spot.top - spot.box * 0.22));
     grid.style.transform = `translate3d(0,${-ty}px,0)`;
   }
   function followList(item, list) {
@@ -230,7 +243,9 @@
     if (!g) return;
     if (state.view === 'home') {
       const title = $('#hero-title');
-      if (title.textContent !== g.name) { // replay the title's slide-in (only animates with Performance mode off)
+      // Replay the title's slide-in. It only animates with Performance mode off, so in On and Extreme the page isn't
+      // made to lay itself out an extra time on every move.
+      if (title.textContent !== g.name && !document.body.classList.contains('perf')) {
         const info = title.parentElement;
         info.classList.remove('enter');
         void info.offsetWidth;
@@ -377,10 +392,12 @@
   }
 
   // ---------- game cards ----------
+  const EAGER_CARDS = 72; // about the first three screens of the Library
   const gameById = (id) => state.games.find((g) => g.id === id);
   function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
-  function card(g) {
+  function card(g, { eager } = {}) {
     const c = document.createElement('div');
+    if (eager) c.dataset.eager = '1';
     c.className = 'card focusable';
     c.dataset.game = g.id;
     const h = hue(g.name);
@@ -424,7 +441,7 @@
     if (g.cover && !cover.querySelector('img.art')) {
       const img = document.createElement('img');
       img.className = 'art';
-      img.loading = 'lazy';
+      img.loading = c.dataset.eager ? 'eager' : 'lazy';
       img.decoding = 'async';
       img.alt = '';
       img.dataset.full = g.cover;
@@ -452,6 +469,7 @@
     if (!g) return;
     Object.assign(g, { cover: found.cover || g.cover, hero: found.hero || g.hero, icon: found.icon || g.icon });
     $$('.card').filter((c) => c.dataset.game === g.id).forEach((c) => setCardArt(c, g));
+    if (thumbWidth) askThumbs([g]); // a cover saved on this PC gets its card-sized copy too
   });
 
   function markFavorite(cardEl, g) {
@@ -758,7 +776,9 @@
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
-    list.forEach((g) => grid.appendChild(card(g)));
+    // The first screens of covers load right away, so they are ready the moment the Library opens: a hidden
+    // section skips its drawing work, which also keeps its lazy pictures waiting until it shows.
+    list.forEach((g, i) => grid.appendChild(card(g, { eager: i < EAGER_CARDS })));
     $('#lib-count').textContent = list.length;
     $('#lib-empty').hidden = list.length > 0;
     const back = findAgain(was, $('#view-library'));
@@ -2454,7 +2474,12 @@
   const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0, g.install ? g.install.kind : ''].join('|')).join('\n');
   deck.browser.onState(renderTabs);
   deck.browser.onEmpty(() => showView('home'));
-  deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
+  let resizeThumbs = null;
+  deck.onResize(() => {
+    // A bigger window or screen makes the cards bigger: sharper copies are made in the background.
+    clearTimeout(resizeThumbs);
+    resizeThumbs = setTimeout(() => { if (state.booted && cardWidthPx() > thumbWidth) askThumbs(state.games); }, 1500);
+    moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
   new ResizeObserver(() => { if (state.view === 'browser') sendBrowserBounds(); }).observe($('#browser-viewport'));
   deck.onFocus((focused) => {
     document.body.classList.toggle('inactive', !focused);

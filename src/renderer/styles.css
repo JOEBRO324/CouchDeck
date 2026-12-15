@@ -83,13 +83,15 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 
 /* ---------- views ---------- */
 #views { position: fixed; top: 4.6rem; bottom: 3.6rem; left: 0; right: 0; z-index: 2; }
+/* A section that isn't showing also skips its layout and drawing work (content-visibility), once it has faded out:
+   the Library's hundreds of cards then cost nothing while Home is in front. */
 .view {
   position: absolute; inset: 0; padding: 0 4rem; opacity: 0; visibility: hidden; pointer-events: none;
-  transform: translate3d(4rem, 0, 0);
-  transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s;
+  transform: translate3d(4rem, 0, 0); content-visibility: hidden;
+  transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s, content-visibility 0s linear .5s allow-discrete;
 }
 .view.left { transform: translate3d(-4rem, 0, 0); }
-.view.active { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s; }
+.view.active { opacity: 1; visibility: visible; pointer-events: auto; transform: none; content-visibility: visible; transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s, content-visibility 0s allow-discrete; }
 
 /* focus ring used by most focusable things */
 .focusable { position: relative; outline: none; }
@@ -127,8 +129,8 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 /* With a Favorites row Home is taller than the screen; it slides up (translate) to follow the focus. */
 #view-home.with-favs { bottom: -19rem; }
 #views:has(#view-home.with-favs.active) { overflow: hidden; }
-#view-home { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s, translate .45s var(--ease); }
-#view-home.active { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s, translate .45s var(--ease); }
+#view-home { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s, content-visibility 0s linear .5s allow-discrete, translate .45s var(--ease); }
+#view-home.active { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s, content-visibility 0s allow-discrete, translate .45s var(--ease); }
 .card .stream-badge { position: absolute; left: .5rem; top: .5rem; z-index: 2; padding: .15rem .5rem; border-radius: var(--r-pill, 1rem); font-size: .7rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: rgba(0,0,0,.62); color: #fff; }
 .card .fav-star { position: absolute; top: .5rem; right: .55rem; z-index: 2; font-size: 1.1rem; color: #ffd75e; text-shadow: 0 .1rem .4rem rgba(0,0,0,.7); }
 .track { display: flex; gap: 1.5rem; transition: transform .5s var(--ease); will-change: transform; }

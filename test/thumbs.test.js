@@ -78,3 +78,49 @@ test('unreadable pictures and odd widths are left alone', async () => {
   assert.deepStrictEqual(await thumbs.lookup([pic('w.jpg', 600)], 5), {});
   assert.deepStrictEqual(await thumbs.lookup([pic('w2.jpg', 600)], 'x'), {});
 });
+
+// A minimal JPEG start: SOI, the given segments, then start of scan.
+const seg = (marker, body) => { const h = Buffer.alloc(4); h[0] = 0xff; h[1] = marker; h.writeUInt16BE(body.length + 2, 2); return Buffer.concat([h, body]); };
+const jpeg = (...segs) => Buffer.concat([Buffer.from([0xff, 0xd8]), ...segs, Buffer.from([0xff, 0xda, 0, 2])]);
+const exif = (orientation) => {
+  const t = Buffer.alloc(26);
+  t.write('II*\0', 0, 'latin1'); t.writeUInt32LE(8, 4); t.writeUInt16LE(1, 8);
+  t.writeUInt16LE(0x0112, 10); t.writeUInt16LE(3, 12); t.writeUInt32LE(1, 14); t.writeUInt16LE(orientation, 18);
+  return seg(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), t]));
+};
+const icc = (name) => seg(0xe2, Buffer.concat([Buffer.from('ICC_PROFILE\0', 'latin1'), Buffer.from([1, 1]), Buffer.from(`....desc....${name}....`, 'latin1')]));
+const png = (...chunks) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  ...chunks.map(([type, data]) => { const h = Buffer.alloc(8); h.writeUInt32BE(data.length, 0); h.write(type, 4, 'latin1'); return Buffer.concat([h, data, Buffer.alloc(4)]); }),
+  Buffer.from([0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0])]);
+const raw = (name, bytes) => { const f = path.join(root, name); fs.writeFileSync(f, bytes); return f; };
+
+test('pictures the page would show turned or in other colours keep the full picture', () => {
+  const plain = thumbs._plainPicture;
+  assert.strictEqual(plain(raw('p1.jpg', jpeg())), true, 'a plain JPEG');
+  assert.strictEqual(plain(raw('p2.jpg', jpeg(exif(1)))), true, 'upright');
+  assert.strictEqual(plain(raw('p3.jpg', jpeg(exif(6)))), false, 'a photo marked as turned');
+  assert.strictEqual(plain(raw('p4.jpg', jpeg(icc('sRGB IEC61966-2.1')))), true, 'an sRGB profile');
+  assert.strictEqual(plain(raw('p5.jpg', jpeg(icc('Display P3')))), false, 'another colour profile');
+  const z = require('zlib').deflateSync(Buffer.from('....desc....Adobe RGB (1998)....', 'latin1'));
+  assert.strictEqual(plain(raw('p6.png', png(['IHDR', Buffer.alloc(13)]))), true, 'a plain PNG');
+  assert.strictEqual(plain(raw('p7.png', png(['IHDR', Buffer.alloc(13)], ['iCCP', Buffer.concat([Buffer.from('x\0\0', 'latin1'), z])]))), false, 'a PNG with another profile');
+  const g = Buffer.alloc(4); g.writeUInt32BE(45455, 0);
+  assert.strictEqual(plain(raw('p8.png', png(['IHDR', Buffer.alloc(13)], ['gAMA', g]))), true, 'the usual gamma');
+  assert.strictEqual(plain(path.join(root, 'missing.jpg')), false, 'a file that is gone');
+});
+
+test('copies of covers that are gone, and stray files, are cleaned up after the copies are made', async () => {
+  const keep = pic('keep.jpg', 640);
+  const gone = pic('gone.jpg', 650);
+  await thumbs.lookup([keep, gone], 224); await done();
+  const found = await thumbs.lookup([keep, gone], 224);
+  const stray = path.join(ud, 'thumbs', '0123456789abcdef0123.jpg');
+  fs.writeFileSync(stray, 'x');
+  fs.unlinkSync(new URL(gone));
+  thumbs._prune(); // runs once a session, half a minute after the copies are made
+  assert.ok(fs.existsSync(new URL(found[keep])), 'a cover still there keeps its copy');
+  assert.ok(!fs.existsSync(new URL(found[gone])), "a removed cover's copy is deleted");
+  assert.ok(!fs.existsSync(stray), 'a stray file is deleted');
+  const idx = JSON.parse(fs.readFileSync(path.join(ud, 'thumbs', 'index.json'), 'utf8'));
+  assert.ok(!Object.values(idx).some((v) => v.s === gone), 'and dropped from the list');
+});
