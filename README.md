@@ -234,6 +234,13 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.13
+
+**No green bars in the intro.** On some PCs (Intel integrated graphics in particular) green bars could show along the
+sides of the screen while the startup intro played. The video is now drawn by CouchDeck's own page instead of being
+handed to the graphics chip's video overlay, which is what drew them, and it sits in a box of exactly its own shape, so
+nothing around it is part of the video. It looks the same, and costs nothing you'd notice even on an EliteDesk.
+
 ## What's new in 0.4.12
 
 **Home arrives with the logo sound.** The startup intro now hands over to Home while the CouchDeck title is still up

@@ -6,6 +6,11 @@ body.intro-on { opacity: 1; transition: none; }
 /* While it plays, nothing else on the page is drawn or animated behind it (themes, the moving background...). */
 body.intro-on > :not(#intro), body.intro-on > :not(#intro) * { visibility: hidden !important; animation-play-state: paused !important; }
 #intro.gone { opacity: 0; transition: opacity .45s ease; pointer-events: none; }
-#intro video, #intro canvas.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* The video sits in a box of exactly its own shape (16:9), centred on black, so it never draws bars of its own. And it
+   stays just short of fully opaque: that keeps Chromium from handing it to the graphics chip's video overlay, which on
+   some integrated graphics (Intel) draws green bars along the sides. It looks the same. */
+#intro video, #intro canvas.still { position: absolute; inset: 0; margin: auto; width: min(100vw, 177.78vh); height: min(56.25vw, 100vh);
+  object-fit: fill; background: #000; }
+#intro video { opacity: .999; }
 #intro .skip { position: absolute; right: 2.2rem; bottom: 1.6rem; color: rgba(255,255,255,.45); font: 600 .95rem system-ui, sans-serif; letter-spacing: .02em; opacity: 0; animation: i-fade .4s 1s forwards; }
 @keyframes i-fade { to { opacity: 1; } }
