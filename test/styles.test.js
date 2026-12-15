@@ -72,12 +72,21 @@ test('the livelier motion only exists with Performance mode Off', () => {
   assert.match(stylesCss, /body\.inactive \*, body\.inactive \*::before, body\.inactive \*::after \{ animation-play-state: paused !important; \}/);
 });
 
-test('every style gets its own moving background with Performance mode Off', () => {
+test('moving backgrounds with Performance mode Off: Daylight and Monochrome stay still, the rest move', () => {
   const rules = livelyRules();
   for (const s of styles.STYLES) {
-    const own = rules.filter(([sel, body]) => sel.startsWith(`:root[data-theme="${s.id}"]`) && /#ambient|#backdrop|\.bg-shade/.test(sel) && /animation/.test(body));
-    assert.ok(own.length >= 2, `${s.id}: ${own.length} moving layers`);
+    const own = rules.filter(([sel, body]) => sel.includes(`[data-theme="${s.id}"]`) && /#ambient(?! i)|#backdrop|\.bg-shade/.test(sel) && /animation/.test(body));
+    if (s.id === 'daylight' || s.id === 'mono') assert.equal(own.length, 0, `${s.id} keeps a still background`);
+    else assert.ok(own.length >= 1, `${s.id}: ${own.length} moving layers`);
   }
+  assert.ok(rules.some(([sel, body]) => sel.includes('[data-theme="daylight"]') && sel.endsWith('#ambient i') && /animation: none/.test(body)));
+});
+
+test('the shine over the selected cover is Glass only, and runs once per selection', () => {
+  const glint = livelyRules().filter(([sel]) => /\.cover::before/.test(sel));
+  assert.equal(glint.length, 1);
+  assert.match(glint[0][0], /^:root\[data-theme="glass"\]/);
+  assert.match(glint[0][1], /animation: cover-glint [^;]* 1 both;/);
 });
 
 test('looping layers repeat seamlessly (tile heights divide the 100vh they move)', () => {

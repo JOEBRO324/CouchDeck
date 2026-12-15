@@ -1,6 +1,6 @@
 {
   "name": "couchdeck",
-  "version": "0.4.10",
+  "version": "0.4.11",
   "description": "Fullscreen, controller-first game launcher with a built-in web browser",
   "main": "src/main/main.js",
   "scripts": {
@@ -12,6 +12,9 @@
   "build": {
     "appId": "com.couchdeck.app",
     "productName": "CouchDeck",
+    "electronLanguages": [
+      "en-US"
+    ],
     "files": [
       "src/**/*",
       "package.json"
