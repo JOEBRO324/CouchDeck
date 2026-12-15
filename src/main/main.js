@@ -443,7 +443,7 @@ function startGuard(ms, takes) {
     tried++;
     bugreport.note('app', 'turn on and play: another window covered CouchDeck, taking the screen back');
     // Windows may only hand the controller back through the helper. If something still covers CouchDeck after one
-    // plain try, before the intro's title is up, the helper hasn't started yet: start it now (the intro is covered
+    // plain try, before Home is drawn, the helper hasn't started yet: start it now (the intro is covered
     // anyway), so the next check can really give CouchDeck the controller. Not on the first try, so a window that
     // only took focus for a moment doesn't start the heavy work over the intro.
     if (tried > 1 && !winhelper.isReady()) startupClear();
@@ -1756,9 +1756,9 @@ ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
 ipcMain.on('app:minimize', () => { endStartGuard(); minimizedByUser = true; if (win) win.minimize(); });
 
 // Startup work that's heavy on a small PC (the Windows helper starts PowerShell and compiles C#, the ad blocker
-// reads its lists, the update check) waits until the launcher page says the intro has the screen to itself: its
-// title is up, or it was skipped or is turned off. On an EliteDesk's integrated graphics these used to eat the first
-// half of the intro video. Runs once; a web tab opening first (it needs the ad blocker) also starts it.
+// reads its lists, the update check) waits until the launcher page says Home is drawn, so it neither eats the intro
+// video (it used to on an EliteDesk's integrated graphics) nor holds up Home. Runs once; a web tab opening first (it
+// needs the ad blocker) also starts it.
 let onStartupClear = null;
 let startupCleared = false;
 function startupClear() {
@@ -1832,7 +1832,7 @@ app.whenReady().then(() => {
     if (gameSession) return;
     if (updateJob) return; try { const u = await updater.check(settings.updateFolder); if (u && u.label !== announced) { announced = u.label; pendingUpdate = u; sendUi('update:available', u.label); } } catch { /* ignore */ }
   };
-  // The heavy startup work waits until the intro has the screen (see startupClear).
+  // The heavy startup work waits until Home is drawn (see startupClear).
   onStartupClear = () => {
     adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
       enabled: settings.adBlock,

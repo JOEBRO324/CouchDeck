@@ -234,6 +234,19 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.12
+
+**Home arrives with the logo sound.** The startup intro now hands over to Home while the CouchDeck title is still up
+and its sound is still ringing, and the sound plays out under Home instead of being cut off or followed by silence.
+To get Home ready in time, the game scan starts as soon as the couch has faded out (the screen is black then, and
+the title fades in slowly), and the Windows helper, the ad blocker and the update check wait until Home is on screen,
+so the intro still has the PC to itself on small PCs like an EliteDesk. If Home still isn't ready when the title is
+up, the title stays on screen while the sound finishes and fades into Home as soon as it is.
+
+**A couch logo.** The small square next to the CouchDeck name at the top of every section is now a little couch, in
+each style's own colours. It glows softly like the square did (not in Paper or with Extreme performance mode), and
+with Performance mode Off it bobs gently instead of tilting.
+
 ## What's new in 0.4.11
 
 **The style animations, reworked from your feedback.** With Performance mode Off:
