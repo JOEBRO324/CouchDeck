@@ -222,6 +222,7 @@ function createTab(url, { pinned = false } = {}) {
 // The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
 function buildTabView(tab) {
   startupClear(); // web pages need the ad blocker (new tabs, and asleep ones waking up)
+  adblock.ensure(); // its saved list goes into effect before the page's first request
   const pinned = tab.pinned;
   const view = new WebContentsView({
     webPreferences: {

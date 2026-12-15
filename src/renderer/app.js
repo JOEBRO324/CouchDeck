@@ -4,6 +4,9 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const deck = window.deck;
   const VIEWS = ['home', 'library', 'browser', 'settings', 'power'];
+  // One collator and one clock format, made once: localeCompare and toLocaleTimeString build a new one on every call.
+  const byName = new Intl.Collator().compare;
+  const clockFmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 
   let upd = { active: false, label: '', pct: 0, text: '' };
   let updateLocked = false;
@@ -473,7 +476,7 @@
     more.dataset.action = 'library';
     track.appendChild(more);
 
-    const favs = state.games.filter((g) => g.favorite).sort((a, b) => a.name.localeCompare(b.name));
+    const favs = state.games.filter((g) => g.favorite).sort((a, b) => byName(a.name, b.name));
     const ft = $('#fav-track');
     ft.innerHTML = '';
     ft.style.transform = '';
@@ -726,7 +729,7 @@
     });
     const list = state.games
       .filter((g) => state.libFilter === 'All' || g.source === state.libFilter)
-      .sort((a, b) => (state.libSort === 'name' ? a.name.localeCompare(b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || a.name.localeCompare(b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
+      .sort((a, b) => (state.libSort === 'name' ? byName(a.name, b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || byName(a.name, b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
@@ -884,7 +887,7 @@
   }
   function renderQuick() {
     const now = new Date();
-    $('#quick-clock').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('#quick-clock').textContent = clockFmt.format(now);
     renderBattery();
     $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}` : '';
     const box = $('#quick-items');
@@ -2411,7 +2414,7 @@
     toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => (t.hidden = true), 300); }, ms);
   }
   function tick() {
-    $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('#clock').textContent = clockFmt.format(new Date());
   }
 
   // Mouse users: clicking nav items works too.

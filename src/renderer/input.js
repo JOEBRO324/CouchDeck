@@ -51,7 +51,7 @@
 
   function loop(t) {
     // Paused while a game runs in performance mode: check back twice a second instead of 60 times.
-    if (window.Input.paused) { active = false; setTimeout(() => requestAnimationFrame(loop), 500); return; }
+    if (window.Input.paused) { active = false; schedule(500); return; }
     // Only read the controller while this window has focus. When a game (or the embedded page) is in front,
     // the launcher stays quiet; the page forwards its own input instead.
     const pad = readPad();
@@ -87,11 +87,22 @@
     } else {
       active = false;
       // Nothing to read here (the page, a game or another app has focus): check 5 times a second instead of 60.
-      setTimeout(() => requestAnimationFrame(loop), 200);
+      schedule(200);
       return;
     }
-    requestAnimationFrame(loop);
+    schedule(POLL_MS);
   }
+  // The controller is read on a timer rather than on every animation frame. A requestAnimationFrame loop asked the
+  // page for a new frame 60 times a second for as long as a controller was connected, so Chromium ran a full frame
+  // update (style, paint, compositing) even with nothing moving on screen. 16 ms is still 60 reads a second.
+  // A hidden window (minimized, or covered by a game) reads nothing until it shows again, as the frame loop did.
+  const POLL_MS = 16;
+  let pollTimer = null;
+  function schedule(ms) {
+    clearTimeout(pollTimer);
+    pollTimer = document.hidden ? null : setTimeout(() => { pollTimer = null; loop(performance.now()); }, ms);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !pollTimer) schedule(0); });
 
   window.addEventListener('gamepadconnected', (e) => setType(detectType(e.gamepad.id)));
   window.addEventListener('gamepaddisconnected', () => { if (!readPad()) setType(null); });
@@ -192,5 +203,5 @@
     stickFree: false,      // true: the left stick drives a cursor instead of D-pad presses
     fallback: null, // set by the app: () => true when the launcher should read the controller without focus
   };
-  requestAnimationFrame(loop);
+  schedule(0);
 })();

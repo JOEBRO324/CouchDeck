@@ -32,6 +32,43 @@ function readSafe(p) {
 }
 
 // GUESS: default Steam location. We also check a few common alternates and the registry via `reg query`.
+// ---- Registry reads. Each one starts reg.exe and waits for it, which also holds up the rest of the app while it
+// runs. A library scan needs about ten of them, so scanAll() starts them all at once, without waiting on any, and
+// the store scanners below then read the answers from memory. Outside a scan (or for a key not read ahead) reg()
+// still asks Windows right away, as before.
+const REG_TREE_OPTS = { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 };
+let regAhead = null; // Map of 'arg\0arg...' -> output, or null when reg failed (key missing)
+function reg(args) {
+  const k = args.join('\0');
+  if (regAhead && regAhead.has(k)) {
+    const out = regAhead.get(k);
+    if (out === null) throw new Error('reg failed');
+    return out;
+  }
+  return require('child_process').execFileSync('reg', args, REG_TREE_OPTS);
+}
+const STEAM_KEY = ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'];
+const EPIC_KEYS = ['HKLM\\SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher', 'HKLM\\SOFTWARE\\Epic Games\\EpicGamesLauncher', 'HKCU\\SOFTWARE\\Epic Games\\EpicGamesLauncher'];
+const UNINSTALL_KEYS = [
+  'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+];
+const GOG_KEYS = ['HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', 'HKLM\\SOFTWARE\\GOG.com\\Games'];
+const UBISOFT_KEY = 'HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs';
+const SCAN_REG_READS = [
+  STEAM_KEY,
+  ...EPIC_KEYS.map((k) => ['query', k, '/v', 'AppDataPath']),
+  ...[...UNINSTALL_KEYS, ...GOG_KEYS, UBISOFT_KEY].map((k) => ['query', k, '/s']),
+];
+function readRegistryAhead() {
+  const { execFile } = require('child_process');
+  const ahead = new Map();
+  return Promise.all(SCAN_REG_READS.map((args) => new Promise((resolve) => {
+    execFile('reg', args, REG_TREE_OPTS, (err, out) => { ahead.set(args.join('\0'), err ? null : String(out)); resolve(); });
+  }))).then(() => ahead);
+}
+
 function steamRoots() {
   const candidates = [
     'C:\\Program Files (x86)\\Steam',
@@ -41,7 +78,7 @@ function steamRoots() {
   ];
   if (process.platform === 'win32') {
     try {
-      const out = require('child_process').execSync('reg query "HKCU\\Software\\Valve\\Steam" /v SteamPath', { encoding: 'utf8', windowsHide: true });
+      const out = reg(STEAM_KEY);
       const m = out.match(/SteamPath\s+REG_SZ\s+(.+)/);
       if (m) candidates.unshift(m[1].trim().replace(/\//g, '\\'));
     } catch { /* Steam not installed */ }
@@ -194,10 +231,9 @@ function epicDataDirs() {
   if (process.env.COUCHDECK_EPIC_JSONL) addJsonl(process.env.COUCHDECK_EPIC_JSONL); // test hook
   const add = (d) => { if (d && !dirs.some((x) => x.toLowerCase() === d.toLowerCase())) dirs.push(d); };
   if (process.platform === 'win32') {
-    const { execFileSync } = require('child_process');
-    for (const key of ['HKLM\\SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher', 'HKLM\\SOFTWARE\\Epic Games\\EpicGamesLauncher', 'HKCU\\SOFTWARE\\Epic Games\\EpicGamesLauncher']) {
+    for (const key of EPIC_KEYS) {
       try {
-        const out = execFileSync('reg', ['query', key, '/v', 'AppDataPath'], { encoding: 'utf8', windowsHide: true });
+        const out = reg(['query', key, '/v', 'AppDataPath']);
         const m = out.match(/AppDataPath\s+REG_\w+\s+(.+)/i);
         if (m) { add(path.join(m[1].trim(), 'Manifests')); addJsonl(path.join(m[1].trim(), 'installations.jsonl')); }
       } catch { /* key missing */ }
@@ -378,9 +414,8 @@ const BNET = [
 // Every value under a registry key and its subkeys, one object per subkey: { key, Value: data, ... }.
 function regTree(key, { wow = false } = {}) {
   if (process.platform !== 'win32') return [];
-  const { execFileSync } = require('child_process');
   let out = '';
-  try { out = execFileSync('reg', ['query', key, '/s', ...(wow ? ['/reg:32'] : [])], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }); } catch { return []; }
+  try { out = reg(['query', key, '/s', ...(wow ? ['/reg:32'] : [])]); } catch { return []; }
   const entries = [];
   let cur = null;
   for (const line of out.split(/\r?\n/)) {
@@ -393,26 +428,7 @@ function regTree(key, { wow = false } = {}) {
 
 let uninstallCache = null;
 function uninstallEntries() { if (!uninstallCache) uninstallCache = readUninstallEntries(); return uninstallCache; }
-function readUninstallEntries() {
-  const { execFileSync } = require('child_process');
-  const keys = [
-    'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ];
-  const entries = [];
-  for (const key of keys) {
-    let out = '';
-    try { out = execFileSync('reg', ['query', key, '/s'], { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }); } catch { continue; }
-    let cur = null;
-    for (const line of out.split(/\r?\n/)) {
-      if (/^HKEY_/i.test(line)) { cur = { key: line.trim() }; entries.push(cur); continue; }
-      const m = cur && line.match(/^\s{4}(\S.*?)\s{4}REG_\w+\s{4}(.*)$/);
-      if (m) cur[m[1]] = m[2].trim();
-    }
-  }
-  return entries;
-}
+function readUninstallEntries() { return UNINSTALL_KEYS.flatMap((key) => regTree(key)); }
 
 function scanBattleNet() {
   if (process.platform !== 'win32') return [];
@@ -452,7 +468,7 @@ function scanBattleNet() {
 function scanGog() {
   const games = [];
   const seen = new Set();
-  for (const key of ['HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', 'HKLM\\SOFTWARE\\GOG.com\\Games']) {
+  for (const key of GOG_KEYS) {
     for (const e of regTree(key)) {
       const id = e.gameID || e.key.split('\\').pop();
       if (!e.gameName || !e.exe || seen.has(id) || !/^\d+$/.test(id)) continue;
@@ -477,7 +493,7 @@ function scanUbisoft() {
   const games = [];
   const names = {};
   for (const e of uninstallEntries()) { const m = e.key.match(/Uplay Install (\d+)$/i); if (m && e.DisplayName) names[m[1]] = e.DisplayName; }
-  for (const e of regTree('HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs')) {
+  for (const e of regTree(UBISOFT_KEY)) {
     const id = e.key.split('\\').pop();
     if (!/^\d+$/.test(id) || !e.InstallDir) continue;
     const dir = e.InstallDir.replace(/\//g, '\\');
@@ -653,11 +669,17 @@ async function scanAll(userData, { includeDemo } = {}) {
   scanLog.length = 0;
   uninstallCache = null;
   const xbox = scanXbox(); // starts PowerShell now, collected below
+  const ahead = process.platform === 'win32' ? await readRegistryAhead() : null;
   const safe = (fn, label) => { try { return fn(); } catch (e) { log(`${label}: scan failed (${e.message})`); return []; } };
-  let games = [
-    ...safe(scanSteam, 'Steam'), ...safe(scanEpic, 'Epic'), ...safe(scanBattleNet, 'Battle.net'), ...safe(scanGog, 'GOG'),
-    ...safe(scanUbisoft, 'Ubisoft'), ...safe(scanEA, 'EA'), ...(await xbox), ...safe(() => loadManual(userData), 'Custom'),
-  ];
+  regAhead = ahead;
+  let games;
+  try {
+    games = [
+      ...safe(scanSteam, 'Steam'), ...safe(scanEpic, 'Epic'), ...safe(scanBattleNet, 'Battle.net'), ...safe(scanGog, 'GOG'),
+      ...safe(scanUbisoft, 'Ubisoft'), ...safe(scanEA, 'EA'),
+    ];
+  } finally { if (regAhead === ahead) regAhead = null; } // the store scanners above run without a pause, so no other scan overlaps them
+  games = [...games, ...(await xbox), ...safe(() => loadManual(userData), 'Custom')];
   if (!games.length && includeDemo) games = demoGames();
   const seen = new Set();
   games = games.filter((g) => (seen.has(g.id) ? false : seen.add(g.id)));
