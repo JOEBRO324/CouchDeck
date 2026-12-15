@@ -226,7 +226,14 @@
   function setHero(g) {
     if (!g) return;
     if (state.view === 'home') {
-      $('#hero-title').textContent = g.name;
+      const title = $('#hero-title');
+      if (title.textContent !== g.name) { // replay the title's slide-in (only animates with Performance mode off)
+        const info = title.parentElement;
+        info.classList.remove('enter');
+        void info.offsetWidth;
+        info.classList.add('enter');
+      }
+      title.textContent = g.name;
       $('#hero-source').textContent = g.source;
       $('#hero-meta').textContent = metaLine(g);
     }
@@ -1198,14 +1205,14 @@
 
   // Generic menu: items = [{ label, run }]. body (optional) = { intro, list: [lines], outro }: text shown above the
   // choices, for warnings that need to say more than one line.
-  function openMenu(title, items, { body, back, scroll, start, wide } = {}) {
+  function openMenu(title, items, { body, back, scroll, start } = {}) {
     step(`Pop-up: ${title}`);
     delete $('#menu').dataset.wake; // a new menu in its place ends a "Waking your PC" wait (see wakeFlow)
     $('#menu-title').textContent = title;
     const text = $('#menu-body');
     text.textContent = '';
     text.hidden = !body;
-    $('#menu .menu-panel').classList.toggle('wide', !!body || !!wide);
+    $('#menu .menu-panel').classList.toggle('wide', !!body);
     if (body) {
       const para = (t, cls) => { if (!t) return; const el = document.createElement('p'); if (cls) el.className = cls; el.textContent = t; text.appendChild(el); };
       para(body.intro);
@@ -1659,8 +1666,7 @@
     $('#nav-discord').hidden = !discordSectionOn();
     requestAnimationFrame(moveNavIndicator);
   }
-  // Settings > Style list (stylelist.js). Heavy ones say so in the picker, for people on weaker PCs.
-  const THEMES = window.CouchDeckStyles.STYLES.map((t) => (t.heavy ? { ...t, desc: `Heavy effects: ${t.desc[0].toLowerCase()}${t.desc.slice(1)}` } : t));
+  const THEMES = window.CouchDeckStyles.STYLES; // Settings > Style list (stylelist.js)
   async function storesMenu() {
     const counts = await deck.sources();
     const hidden = new Set(state.settings.hiddenSources || []);
@@ -1679,11 +1685,11 @@
   }
   function chooseTheme() {
     const cur = state.settings.theme || 'midnight';
-    // 20 styles are taller than the pop-up, so the list scrolls and opens on the current one.
+    // The list opens on the current style and scrolls if it's taller than the pop-up.
     openMenu('Style', THEMES.map((t) => ({
       label: `${t.id === cur ? '✓  ' : '      '}${t.name}  ·  ${t.desc}`,
       run: () => saveSetting({ theme: t.id }),
-    })), { scroll: true, wide: true, start: Math.max(0, THEMES.findIndex((t) => t.id === cur)) });
+    })), { scroll: true, start: Math.max(0, THEMES.findIndex((t) => t.id === cur)) });
   }
   // Add any program: pick it with the Windows file box (mouse), then name it and add launch options with the keyboard.
   async function addGameFlow() {
@@ -1761,8 +1767,7 @@
     const s = state.settings;
     const box = $('#setup-items');
     box.innerHTML = '';
-    box.classList.toggle('grid3', setup.step === 1); // 20 styles fit as three columns in a wider panel
-    $('#setup .setup-panel').classList.toggle('wide', setup.step === 1);
+    box.classList.toggle('grid2', setup.step === 1); // 13 styles fit as two columns
     const dots = $('#setup-dots');
     dots.innerHTML = '';
     for (let i = 0; i < 5; i++) { const d = document.createElement('i'); if (i <= setup.step) d.className = 'on'; dots.appendChild(d); }

@@ -64,27 +64,15 @@ Over a game (the see-through quick menu) and inside CouchDeck, with a device tha
 
 ### Styles
 
-Twenty looks in Settings > Style, each with its own colours, shapes, type and (optional) animated background:
-Midnight, Glass, Monochrome, Paper, Daylight, Sunset, Forest, Ocean, Synthwave, Neon Arcade, Crimson, Retro CRT,
-Terminal, Swiss Console, Amber VFD, Fjord Dusk, Hyperion Cobalt, Terracotta Loft, Arcade Cabinet '86 and E-Ink Ledger.
+Thirteen looks in Settings > Style, each with its own colours, shapes, type and (optional) animated background:
+Midnight, Glass, Monochrome, Paper, Daylight, Sunset, Forest, Ocean, Synthwave, Neon Arcade, Crimson, Retro CRT
+and Terminal.
 
-Hyperion Cobalt and Arcade Cabinet '86 are marked **Heavy effects**: lots of moving layers, blur and glow, for PCs
-with a strong graphics card. Performance mode turns their effects off and keeps a still version of the look.
+With Performance mode **Off**, every style has extra motion of its own (see What's new in 0.4.10). Performance mode
+On and Extreme look the same as before, Settings > Animated backgrounds stops the moving backgrounds, and all of it
+pauses while a game is in front.
 
-![The first thirteen styles](docs/screenshots/styles.jpg)
-
-<details>
-<summary>The seven newest styles (Home)</summary>
-
-| | |
-|---|---|
-| ![Swiss Console](docs/screenshots/styles/swiss-console.jpg) Swiss Console | ![Amber VFD](docs/screenshots/styles/amber-vfd.jpg) Amber VFD |
-| ![Fjord Dusk](docs/screenshots/styles/fjord-dusk.jpg) Fjord Dusk | ![Terracotta Loft](docs/screenshots/styles/terracotta-loft.jpg) Terracotta Loft |
-| ![Hyperion Cobalt](docs/screenshots/styles/hyperion-cobalt.jpg) Hyperion Cobalt (Heavy effects) | ![Hyperion Cobalt in Performance mode](docs/screenshots/styles/hyperion-cobalt-still.jpg) Hyperion Cobalt, Performance mode on |
-| ![Arcade Cabinet '86](docs/screenshots/styles/arcade-cabinet-86.jpg) Arcade Cabinet '86 (Heavy effects) | ![Arcade Cabinet '86 in Performance mode](docs/screenshots/styles/arcade-cabinet-86-still.jpg) Arcade Cabinet '86, Performance mode on |
-| ![E-Ink Ledger](docs/screenshots/styles/e-ink-ledger.jpg) E-Ink Ledger | ![The Style list](docs/screenshots/styles/style-menu.jpg) The Style list in Settings |
-
-</details>
+![All thirteen styles](docs/screenshots/styles.jpg)
 
 ### First-run setup
 
@@ -250,7 +238,7 @@ Discord is on screen (its own section, or discord.com in a web tab). The log is 
 
 **Wake my PC before streaming.** Picking **Stream** on a Steam game now wakes the PC that Steam streams from (your
 main PC, wired to the router) with Wake on LAN, waits until Steam is open on it, then starts the stream. So that PC
-can sleep in between. Also seven new styles (below).
+can sleep in between. The styles also move more with Performance mode Off (below).
 
 - **Picking Stream:** if the PC is already awake with Steam open, the stream starts straight away. If not, CouchDeck
   sends the wake signal and shows **Waking <your PC>** with how long it has waited. B cancels. Once Steam answers on
@@ -270,24 +258,26 @@ can sleep in between. Also seven new styles (below).
 - The wake signal is sent from this PC over Wi-Fi or Ethernet to the whole home network. The PC being woken needs to
   be on Ethernet.
 
-**Seven new styles** in Settings > Style (and in first-run setup), 20 in all:
-- **Swiss Console:** graphite and one signal orange, square corners, a faint 12-column grid, bold flush-left titles,
-  no glow. The selected game gets an orange block shadow.
-- **Amber VFD:** amber readout behind dark glass, like an old hi-fi display: a fine dot mesh over the art, glowing
-  capitals, segmented bars.
-- **Fjord Dusk:** low glare. Muted blue and teal, soft 14px corners, light titles, a mountain ridge on the horizon.
-- **Terracotta Loft:** warm clay, plaster grain and lamplight, serif titles, arched Home tiles and Power buttons.
-- **E-Ink Ledger:** ink on grey, serif titles, monospace figures, ruled rows, no colour or glow. Game art is greyscale
-  until you select it; the focus ring is a thick double line.
-- **Hyperion Cobalt (Heavy effects):** an avionics display: HUD grid, a rotating radar sweep, rising data particles,
-  a scan beam over the screen, frosted panels, and corner brackets that lock on to what you select.
-- **Arcade Cabinet '86 (Heavy effects):** a lit cabinet bezel with scanlines, chasing marquee bulbs, a two-speed
-  starfield, chrome titles with a running shine, a focus ring that cycles pink and cyan, and a blinking INSERT COIN.
+**Livelier styles (Performance mode Off).** Every style now has more going on behind the menus:
+- **Midnight:** an aurora ribbon sways across the top, stars twinkle, a shooting star now and then.
+- **Glass:** a colour wash turns slowly behind the frosted panels, bubbles rise.
+- **Monochrome:** a slow beam of light crosses the screen over drifting hairlines.
+- **Paper:** window light drifts across the page and dust motes float up.
+- **Daylight:** clouds drift by and soft sun rays turn.
+- **Sunset:** cloud bands slide along the horizon, warm sparks rise, the sun breathes faster.
+- **Forest:** fireflies blink, leaves drift down through shafts of light.
+- **Ocean:** bubbles rise, light ripples near the surface, the waves roll faster.
+- **Synthwave:** the grid runs faster, the sun's stripes slide down and it glows, stars twinkle, labels buzz like neon.
+- **Neon Arcade:** show lights sweep up from below, neon rings float, the Home tiles pulse.
+- **Crimson:** a second swarm of sparks and a flickering fire glow from below; the embers now rise.
+- **Retro CRT:** a bright roll bar travels down the screen over faint interference.
+- **Terminal:** green code rain falls behind the menus and a scan line sweeps.
 
-The heavy two are for strong graphics cards. With Performance mode on (or Extreme) their moving layers, blur and glow
-go and a still version of the look stays; Settings > Animated backgrounds stops their backgrounds. The other five add
-nothing that moves. Like every style, all animation pauses while a game is running. The Style list now scrolls and
-opens on your current style, and a saved style this version doesn't know falls back to Midnight.
+In every style the selected game's art drifts slowly, a glint crosses the selected cover and it floats a little, a
+new game's title slides in, the section underline's colours flow and the logo breathes. Text and the focus ring stay
+still. None of this exists in Performance mode On or Extreme, Settings > Animated backgrounds Off stops the backgrounds,
+and everything pauses while a game or another app is in front. The Style list also opens on your current style, and a
+saved style this version doesn't know falls back to Midnight.
 
 ### Setting up your main PC to be woken (once, done by hand)
 

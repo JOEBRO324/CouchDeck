@@ -39,27 +39,3 @@ body.open .panel { transform: none; opacity: 1; }
 .item.muted .slider b { background: rgba(var(--ink),.35); }
 .hints { margin-top: .6rem; display: flex; gap: 1.2rem; justify-content: flex-end; color: var(--muted); font-size: .9rem; font-weight: 600; }
 .hints span b { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; margin-right: .4rem; color: #fff; font-size: .8rem; }
-
-/* The 0.4.10 styles (their colours come from themes.css): corners and type to match the launcher. Nothing moves here,
-   whichever style, so the overlay stays light over a running game. */
-:root:is([data-theme="swiss-console"], [data-theme="e-ink-ledger"]) :is(.panel, .item) { border-radius: 0; }
-:root[data-theme="swiss-console"] .clock { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; letter-spacing: -.035em; }
-:root[data-theme="swiss-console"] .panel { border-left: .35rem solid var(--accent); }
-:root[data-theme="amber-vfd"] .panel { border-radius: .2rem; }
-:root[data-theme="amber-vfd"] .item { border-radius: .1rem; }
-:root[data-theme="amber-vfd"] .clock { font-family: Consolas, "Cascadia Mono", monospace; text-shadow: 0 0 .4rem rgba(255, 176, 32, .6); }
-:root[data-theme="amber-vfd"] .slider b { background: repeating-linear-gradient(90deg, var(--text) 0 .4rem, transparent .4rem .55rem); border-radius: 0; }
-:root[data-theme="fjord-dusk"] .panel { border-radius: 1.1rem; }
-:root[data-theme="fjord-dusk"] .item { border-radius: .75rem; }
-:root[data-theme="fjord-dusk"] .clock { font-weight: 300; }
-:root[data-theme="hyperion-cobalt"] .panel { border-radius: .4rem; }
-:root[data-theme="hyperion-cobalt"] .item { border-radius: .2rem; }
-:root[data-theme="hyperion-cobalt"] .clock { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
-:root[data-theme="hyperion-cobalt"] .title { color: var(--accent); letter-spacing: .2em; }
-:root[data-theme="terracotta-loft"] .item { border-radius: .6rem; }
-:root[data-theme="terracotta-loft"] .clock { font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
-:root[data-theme="arcade-cabinet-86"] .panel { border-radius: .6rem; box-shadow: 0 0 0 .2rem var(--accent), 0 1rem 3rem rgba(0, 0, 0, .5); }
-:root[data-theme="arcade-cabinet-86"] .item { border-radius: .35rem; }
-:root[data-theme="arcade-cabinet-86"] .clock { font-family: "Arial Black", "Segoe UI Black", Impact, sans-serif; font-style: italic; }
-:root[data-theme="e-ink-ledger"] .clock { font-family: Cambria, "Times New Roman", Georgia, serif; }
-:root[data-theme="e-ink-ledger"] .item.focused { border-width: .2rem; }

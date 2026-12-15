@@ -428,7 +428,6 @@ body.still #ambient *, body.perf #ambient * , body.still #ambient::before, body.
 .setup-items { display: flex; flex-direction: column; gap: .5rem; overflow: hidden; }
 .setup-items .setting.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--on-accent); }
 .setup-items .setting.primary .s-value, .setup-items .setting.primary .s-desc { color: var(--on-accent); opacity: .85; }
-.setup-panel.wide { width: 66rem; }
-.setup-items.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.setup-items.grid3 .setting { padding: .75rem 1.1rem; gap: 1rem; }
-.setup-items.grid3 .setting.focused { transform: scale(1.02); }
+.setup-items.grid2 { display: grid; grid-template-columns: 1fr 1fr; }
+.setup-items.grid2 .setting { padding: .75rem 1.1rem; }
+.setup-items.grid2 .setting.focused { transform: scale(1.02); }

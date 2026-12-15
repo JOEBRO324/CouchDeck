@@ -1,7 +1,6 @@
 // The looks in Settings > Style. Each id matches a :root[data-theme="..."] block in themes.css ("midnight" is the
 // default look in styles.css). Shared by the launcher (window.CouchDeckStyles) and the main process and tests
 // (require), so a saved style that no longer exists falls back to Midnight everywhere.
-// heavy: lots of moving layers, blur and glow for strong graphics cards. Performance mode turns all of it off.
 (function (root) {
   const STYLES = [
     { id: 'midnight', name: 'Midnight', desc: 'Blue and violet glow on dark (default)' },
@@ -17,13 +16,6 @@
     { id: 'crimson', name: 'Crimson', desc: 'Red and amber, cut corners, embers' },
     { id: 'crt', name: 'Retro CRT', desc: 'Amber screen with scanlines and flicker' },
     { id: 'terminal', name: 'Terminal', desc: 'Green phosphor, monospace' },
-    { id: 'swiss-console', name: 'Swiss Console', desc: 'Graphite, orange marks, a strict grid' },
-    { id: 'amber-vfd', name: 'Amber VFD', desc: 'Glowing amber readout behind dark glass' },
-    { id: 'fjord-dusk', name: 'Fjord Dusk', desc: 'Calm blue dusk over a mountain ridge' },
-    { id: 'hyperion-cobalt', name: 'Hyperion Cobalt', desc: 'Radar sweep, HUD focus brackets', heavy: true },
-    { id: 'terracotta-loft', name: 'Terracotta Loft', desc: 'Warm clay and plaster, arched tiles' },
-    { id: 'arcade-cabinet-86', name: 'Arcade Cabinet \'86', desc: 'Starfield and chasing marquee lights', heavy: true },
-    { id: 'e-ink-ledger', name: 'E-Ink Ledger', desc: 'Ink on grey, serif and monospace, no glow' },
   ];
   const DEFAULT = 'midnight';
   const isStyle = (id) => typeof id === 'string' && STYLES.some((s) => s.id === id);
