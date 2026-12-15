@@ -19,6 +19,14 @@ let wanted = false;
 let dataDir = null;
 
 function cachePath(userData) { return path.join(userData, 'adblock-engine.bin'); }
+// Which version of the blocking engine wrote the saved list. A list saved by another version can't be read (it
+// happens after an update), so it is loaded and replaced at start, as before, instead of waiting for the first page.
+const ENGINE = (() => { try { return require('@ghostery/adblocker/package.json').version; } catch { return ''; } })();
+function tagPath(userData) { return path.join(userData, 'adblock-engine.ver'); }
+function writeTag(userData) {
+  try { if (fs.readFileSync(tagPath(userData), 'utf8') === ENGINE) return; } catch { /* not written yet */ }
+  try { fs.writeFileSync(tagPath(userData), ENGINE); } catch { /* the list is loaded at start next time */ }
+}
 
 async function build(userData, testFilters) {
   // Test hook (running from source only): a local filter file instead of downloading the real lists.
@@ -26,7 +34,7 @@ async function build(userData, testFilters) {
   if (testFilters) return ElectronBlocker.parse(fs.readFileSync(testFilters, 'utf8'));
   const fetchImpl = (url) => net.fetch(url);
   const engine = await ElectronBlocker.fromLists(fetchImpl, adsAndTrackingLists);
-  try { fs.writeFileSync(cachePath(userData), engine.serialize()); } catch (e) { console.error('adblock cache', e); }
+  try { fs.writeFileSync(cachePath(userData), engine.serialize()); writeTag(userData); } catch (e) { console.error('adblock cache', e); }
   return engine;
 }
 
@@ -35,7 +43,9 @@ function load(userData) {
     const p = cachePath(userData);
     const st = fs.statSync(p);
     const age = Math.max(0, Date.now() - st.mtimeMs);
-    return { engine: ghostery().ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(p))), fresh: age < MAX_AGE, age };
+    const engine = ghostery().ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(p)));
+    writeTag(userData); // this engine reads it
+    return { engine, fresh: age < MAX_AGE, age };
   } catch { return null; } // no cache yet, or it's from an older engine version
 }
 
@@ -79,7 +89,10 @@ function swap(next) {
 // A fresh list on disk waits there until a web page needs it.
 let waiting = false;
 function cacheFresh(userData) {
-  try { return Date.now() - fs.statSync(cachePath(userData)).mtimeMs < MAX_AGE; } catch { return false; }
+  try {
+    if (!ENGINE || fs.readFileSync(tagPath(userData), 'utf8') !== ENGINE) return false;
+    return Date.now() - fs.statSync(cachePath(userData)).mtimeMs < MAX_AGE;
+  } catch { return false; }
 }
 async function start(ses, userData, { enabled, testFilters }) {
   session = ses;
@@ -104,7 +117,7 @@ function ensure() {
   waiting = false;
   const cached = load(dataDir);
   if (cached) swap(cached.engine);
-  scheduleRefresh(dataDir, cached && cached.fresh ? MAX_AGE - cached.age : 1000);
+  scheduleRefresh(dataDir, cached && cached.fresh ? MAX_AGE - cached.age : 0);
 }
 
 function setEnabled(on) {

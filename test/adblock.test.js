@@ -31,11 +31,13 @@ Module._load = function (request, ...rest) {
   return load.call(this, request, ...rest);
 };
 
-function freshAdblock(cacheAgeDays) {
+const ENGINE = require('@ghostery/adblocker/package.json').version;
+function freshAdblock(cacheAgeDays, { tag = ENGINE } = {}) {
   delete require.cache[require.resolve('../src/main/adblock')];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-adblock-'));
   const bin = path.join(dir, 'adblock-engine.bin');
   fs.writeFileSync(bin, 'x');
+  if (tag !== null) fs.writeFileSync(path.join(dir, 'adblock-engine.ver'), tag);
   const t = new Date(Date.now() - cacheAgeDays * 24 * 3600 * 1000);
   fs.utimesSync(bin, t, t);
   calls.length = 0; libLoads = 0;
@@ -76,4 +78,13 @@ test('an old saved list is still read at startup, so a new one can be downloaded
   const done = adblock.start({}, dir, { enabled: true });
   assert.deepStrictEqual(calls.slice(0, 2), ['read list', 'enable']);
   await done;
+});
+
+test('a list saved by another engine version (after an update) is read at startup, as before', async () => {
+  for (const tag of [null, '0.0.1']) {
+    const { adblock, dir } = freshAdblock(1, { tag });
+    await adblock.start({}, dir, { enabled: true });
+    assert.deepStrictEqual(calls.slice(0, 2), ['read list', 'enable'], `tag ${tag}`);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'adblock-engine.ver'), 'utf8'), ENGINE, 'next start can wait again');
+  }
 });
