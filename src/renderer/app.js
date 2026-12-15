@@ -6,7 +6,15 @@
   const VIEWS = ['home', 'library', 'browser', 'settings', 'power'];
   // One collator and one clock format, made once: localeCompare and toLocaleTimeString build a new one on every call.
   const byName = new Intl.Collator().compare;
-  const clockFmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+  const clockText = (() => {
+    // Made once and reused; made again only if the PC's time zone changes, since a format keeps the zone it was made in.
+    let fmt = null, zone = null;
+    return (d) => {
+      const z = d.getTimezoneOffset();
+      if (!fmt || z !== zone) { zone = z; fmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }); }
+      return fmt.format(d);
+    };
+  })();
 
   let upd = { active: false, label: '', pct: 0, text: '' };
   let updateLocked = false;
@@ -419,6 +427,8 @@
   // full picture is several times bigger than the card, and the page keeps every picture it has shown decoded.
   const thumbOf = {}; // cover -> card-sized copy
   let thumbWidth = 0;
+  let thumbSeq = 0;
+  const thumbAt = {}; // cover -> when its latest copy was announced
   function cardWidthPx() {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     return Math.ceil((11.2 * 1.07 * rem * (window.devicePixelRatio || 1)) / 32) * 32; // the biggest card, focused
@@ -428,12 +438,18 @@
     if (w > thumbWidth) { thumbWidth = w; for (const k of Object.keys(thumbOf)) delete thumbOf[k]; } // a bigger screen: sharper copies
     const srcs = games.map((g) => g.cover).filter((c) => typeof c === 'string' && c.startsWith('file:'));
     if (!srcs.length) return Promise.resolve();
-    return deck.thumbs(srcs, thumbWidth).then((found) => { Object.assign(thumbOf, found); useThumbs(found); }).catch(() => {});
+    const asked = thumbSeq;
+    return deck.thumbs(srcs, thumbWidth).then((found) => {
+      // A cover with no copy right now (changed on disk, its copy on the way or not needed) shows its full picture,
+      // unless its new copy was announced while this answer was on its way.
+      for (const s of srcs) if (!found[s] && !(thumbAt[s] > asked)) delete thumbOf[s];
+      Object.assign(thumbOf, found); useThumbs(found);
+    }).catch(() => {});
   }
   function useThumbs(found) {
     $$('img.art').forEach((img) => { const t = found[img.dataset.full]; if (t && img.getAttribute('src') !== t) img.src = t; });
   }
-  deck.onThumb(({ src, url }) => { if (!thumbWidth) return; thumbOf[src] = url; useThumbs({ [src]: url }); });
+  deck.onThumb(({ src, url }) => { if (!thumbWidth) return; thumbAt[src] = ++thumbSeq; thumbOf[src] = url; useThumbs({ [src]: url }); });
   const cardArt = (g) => thumbOf[g.cover] || g.cover;
 
   function setCardArt(c, g) {
@@ -932,7 +948,7 @@
   }
   function renderQuick() {
     const now = new Date();
-    $('#quick-clock').textContent = clockFmt.format(now);
+    $('#quick-clock').textContent = clockText(now);
     renderBattery();
     $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}` : '';
     const box = $('#quick-items');
@@ -2460,7 +2476,7 @@
     toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => (t.hidden = true), 300); }, ms);
   }
   function tick() {
-    $('#clock').textContent = clockFmt.format(new Date());
+    $('#clock').textContent = clockText(new Date());
   }
 
   // Mouse users: clicking nav items works too.

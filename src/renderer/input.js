@@ -18,12 +18,17 @@
   let padType = null; // 'xbox' | 'playstation' | 'generic' | null
   const typeListeners = [];
 
+  // A button handler that throws is reported and skipped, so the controller keeps working and the same press
+  // isn't sent again on the next read.
+  function send(ev) {
+    try { return handler(ev); } catch (err) { console.error('button handler failed', err); }
+  }
   function emit(name, repeat) {
-    if (document.hasFocus()) return handler({ name, repeat: !!repeat });
+    if (document.hasFocus()) return send({ name, repeat: !!repeat });
     // Fallback: a web page has focus but isn't passing the controller on (crashed, error page...).
     // Wait a moment so a page that does have the controller can claim the press first.
     const t = performance.now();
-    setTimeout(() => { if (window.Input.fallback && window.Input.fallback(t)) handler({ name, repeat: !!repeat }); }, 250);
+    setTimeout(() => { if (window.Input.fallback && window.Input.fallback(t)) send({ name, repeat: !!repeat }); }, 250);
   }
 
   function detectType(id) {
@@ -83,7 +88,7 @@
       else if (dir) repeatCheck('s' + dir, t, () => emit(dir, true));
       // Right stick scrolls long lists (Settings, search results).
       const ry = pad.axes[3] || 0;
-      if (Math.abs(ry) > 0.3) handler({ name: 'scroll', value: ry });
+      if (Math.abs(ry) > 0.3) send({ name: 'scroll', value: ry });
     } else {
       active = false;
       // Nothing to read here (the page, a game or another app has focus): check 5 times a second instead of 60.

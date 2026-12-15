@@ -2,7 +2,15 @@
 // It lives in its own small transparent window so the game (or desktop) stays visible behind it.
 (function () {
   const $ = (s) => document.querySelector(s);
-  const clockFmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }); // made once, not on every tick
+  const clockText = (() => {
+    // Made once and reused; made again only if the PC's time zone changes, since a format keeps the zone it was made in.
+    let fmt = null, zone = null;
+    return (d) => {
+      const z = d.getTimezoneOffset();
+      if (!fmt || z !== zone) { zone = z; fmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }); }
+      return fmt.format(d);
+    };
+  })();
   const q = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false, bt: null };
   let mode = 'main'; // or 'output' (the list of sound outputs), or 'bt' (Pair a Bluetooth device)
   // Pair a Bluetooth device: the state comes from the main process (bluetooth.js), the rows from btview.js.
@@ -49,7 +57,7 @@
 
   let renderedKeys = [];
   function render() {
-    $('#clock').textContent = clockFmt.format(new Date());
+    $('#clock').textContent = clockText(new Date());
     $('#game').textContent = q.inGame && q.game ? `Playing ${q.game}` : '';
     const bv = mode === 'bt' ? window.BtView.view(btState, btUi) : null;
     $('#title').textContent = mode === 'output' ? 'Play sound on' : bv ? bv.title : '';
@@ -259,5 +267,5 @@
     if (isOpen) render();
   });
   deck.quick.onBattery((b) => { q.battery = b; if (isOpen) renderBattery(); });
-  setInterval(() => { if (isOpen) $('#clock').textContent = clockFmt.format(new Date()); }, 10000);
+  setInterval(() => { if (isOpen) $('#clock').textContent = clockText(new Date()); }, 10000);
 })();

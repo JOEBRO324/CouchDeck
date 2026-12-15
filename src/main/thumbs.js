@@ -77,12 +77,13 @@ function pump() {
   }, Math.max(15, startAt - Date.now()));
 }
 function makeOne({ src, file, width, key }) {
+  // A changed cover (or a bigger screen) replaces its earlier copy, whether or not it gets a new one.
+  dropOld(src);
   const keepFull = () => { index[key] = { n: '-', s: src }; indexDirty = true; };
   if (!plainPicture(file)) return keepFull(); // see plainPicture()
   const img = nativeImage.createFromPath(file);
   if (img.isEmpty()) return keepFull(); // a format it can't read: the card keeps the full picture
   const size = img.getSize();
-  dropOld(src);
   if (size.width <= width * 1.15) return keepFull(); // already about card size
   const small = img.resize({ width, quality: 'best' });
   const png = /\.png$/i.test(file); // keeps see-through parts see-through
