@@ -1533,6 +1533,7 @@
         : { label: 'Startup animation', desc: 'The couch intro when CouchDeck opens (any button skips it)', value: s.introAnimation !== false ? 'On' : 'Off', run: () => saveSetting({ introAnimation: s.introAnimation === false }) },
       { label: 'Start CouchDeck when the PC turns on', desc: 'Opens fullscreen after you sign in to Windows', value: s.startWithWindows ? 'On' : 'Off', run: () => toggleSetting('startWithWindows') },
       { label: 'Turn on and play', desc: 'Like a console: CouchDeck starts with Windows and keeps the screen if other startup apps pop up, and comes back after sleep. Exit to desktop is in Power options', value: s.consoleStart && s.startWithWindows ? 'On' : 'Off', run: () => consoleStartMenu() },
+      { label: 'Desktop shortcut', desc: 'A CouchDeck icon on the desktop with the couch logo. Each new version replaces it, so it always opens the newest one', value: s.desktopShortcut !== false ? 'On' : 'Off', run: () => saveSetting({ desktopShortcut: s.desktopShortcut === false }) },
       { label: 'Block ads and ad pop-ups in the browser', value: s.adBlock ? 'On' : 'Off', run: () => toggleSetting('adBlock') },
       { label: 'Minimize launcher when a game starts', value: s.minimizeOnLaunch ? 'On' : 'Off', run: () => toggleSetting('minimizeOnLaunch') },
       { label: 'Show demo games if none are installed', value: s.showDemoGames ? 'On' : 'Off', run: async () => { await toggleSetting('showDemoGames'); rescan(); } },

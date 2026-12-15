@@ -4,20 +4,22 @@
 //     is removed only if it ends up empty),
 //   - CouchDeck's data folder in AppData (settings, favorites, playtime, cover cache, browser data, logs),
 //   - leftovers in Temp (update downloads),
-//   - the "start when the PC turns on" entry.
+//   - the "start when the PC turns on" entry,
+//   - the desktop shortcut CouchDeck made (shortcut.js).
 // Games, launchers (Steam, Epic, ...) and anything else are never touched.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { app } = require('electron');
 const { spawn } = require('child_process');
+const { ours } = require('./shortcut');
 
 const APP_FILES = ['CouchDeck.exe', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'chrome_100_percent.pak', 'chrome_200_percent.pak',
   'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll', 'electron_wer.dll', 'ffmpeg.dll', 'icudtl.dat', 'libEGL.dll', 'libGLESv2.dll',
   'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll'];
 const APP_DIRS = ['locales', 'resources'];
 
-function uninstall() {
+function uninstall({ shortcut } = {}) {
   if (process.platform !== 'win32' || !app.isPackaged) throw new Error('Uninstall only works in the installed Windows app');
   const installDir = path.dirname(process.execPath);
   const userData = app.getPath('userData');
@@ -30,6 +32,7 @@ function uninstall() {
   for (const f of APP_FILES) if (fs.existsSync(path.join(installDir, f))) lines.push(`del /f /q ${q(path.join(installDir, f))} >nul 2>&1`);
   for (const d of APP_DIRS) if (fs.existsSync(path.join(installDir, d))) lines.push(`rmdir /s /q ${q(path.join(installDir, d))} >nul 2>&1`);
   lines.push(`rmdir ${q(installDir)} >nul 2>&1`); // only succeeds if nothing else is in the folder
+  if (ours(shortcut) && fs.existsSync(shortcut)) lines.push(`del /f /q ${q(shortcut)} >nul 2>&1`);
   // The data folder is CouchDeck's own (…\AppData\Roaming\couchdeck); refuse anything that doesn't look like it.
   if (/couchdeck$/i.test(path.basename(userData)) && userData.length > 12) lines.push(`rmdir /s /q ${q(userData)} >nul 2>&1`);
   const tmp = os.tmpdir();

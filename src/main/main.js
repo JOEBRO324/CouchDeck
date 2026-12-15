@@ -10,6 +10,7 @@ const discord = require('./discord');
 const steamstream = require('./steamstream');
 const wol = require('./wol');
 const uninstaller = require('./uninstall');
+const shortcut = require('./shortcut');
 const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
@@ -63,6 +64,8 @@ const DEFAULT_SETTINGS = {
   showDemoGames: true,
   adBlock: true, // ads, trackers and ad pop-ups in the built-in browser
   startWithWindows: false,
+  desktopShortcut: true, // a CouchDeck shortcut on the desktop, remade by each new version (shortcut.js)
+  desktopShortcutMade: null, // { version, target, file } of the shortcut CouchDeck last made
   introAnimation: true,
   minimizeOnLaunch: true, // lets Steam/Epic pop-ups (updates, sign-in, cloud sync) show instead of hiding behind the launcher
   homePage: 'https://www.google.com',
@@ -590,6 +593,13 @@ function applyStartup(on) {
   if (process.platform !== 'win32' || DEV) return;
   app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: [] });
 }
+// The desktop shortcut: made or replaced when this version first runs, removed when the setting is turned off.
+function syncShortcut() {
+  try {
+    const made = shortcut.sync(settings, (m) => bugreport.note('shortcut', m));
+    if (made !== undefined) { settings.desktopShortcutMade = made; saveSettings(); }
+  } catch (e) { bugreport.note('shortcut', `failed: ${e.message}`); }
+}
 function readStartup() {
   if (process.platform !== 'win32' || DEV) return !!settings.startWithWindows;
   return app.getLoginItemSettings({ path: process.execPath, args: [] }).openAtLogin;
@@ -1044,7 +1054,7 @@ function openPowerMenu() {
 ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGuide = Date.now(); openQuickMenu(); });
 // The helper and Discord status stop only once the uninstaller has really started (a failed uninstall used to leave
 // the Guide button dead until CouchDeck was restarted).
-ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); return true; });
+ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall({ shortcut: settings.desktopShortcutMade && settings.desktopShortcutMade.file }); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
 ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
 
@@ -1476,6 +1486,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   saveSettings();
   if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
   if ('startWithWindows' in patch || patch.consoleStart === true) applyStartup(settings.startWithWindows);
+  if ('desktopShortcut' in patch) syncShortcut();
   // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
   // it running unseen in the background.
   if (!discordSectionOn() && discordTab) closeDiscord();
@@ -1840,6 +1851,7 @@ app.whenReady().then(() => {
     });
     startHelper();
     startBluetooth();
+    syncShortcut();
     setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
     setInterval(autoCheck, 6 * 3600 * 1000);
   };
