@@ -128,3 +128,21 @@ test('copies of covers that are gone, and stray files, are cleaned up after the 
   const idx = JSON.parse(fs.readFileSync(path.join(ud, 'thumbs', 'index.json'), 'utf8'));
   assert.ok(!Object.values(idx).some((v) => v.s === gone), 'and dropped from the list');
 });
+
+test('a damaged list of copies can never point outside the thumbs folder', async () => {
+  const ud2 = path.join(root, 'ud2');
+  fs.mkdirSync(path.join(ud2, 'thumbs'), { recursive: true });
+  const outside = path.join(root, 'precious.txt');
+  fs.writeFileSync(outside, 'keep me');
+  const src = pic('odd.jpg', 700);
+  const st = fs.statSync(new URL(src));
+  const key = require('crypto').createHash('sha1').update(`${src}|${st.size}|${Math.round(st.mtimeMs)}|192`).digest('hex').slice(0, 20);
+  fs.writeFileSync(path.join(ud2, 'thumbs', 'index.json'), JSON.stringify({ [key]: { n: '../../precious.txt', s: src }, x: { n: 42, s: src }, y: null, z: 'text' }));
+  thumbs.init(ud2, () => {});
+  const found = await thumbs.lookup([src], 192);
+  assert.deepStrictEqual(found, {}, 'the odd entry is ignored, not shown');
+  await done();
+  assert.ok((await thumbs.lookup([src], 192))[src], 'and a proper copy is made in its place');
+  thumbs._prune();
+  assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'keep me', 'nothing outside the folder is touched');
+});

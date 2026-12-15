@@ -20,11 +20,17 @@ let working = false;
 let onReady = () => {};
 let START_DELAY = 3000;
 
+const COPY_NAME = /^[0-9a-f]{20}\.(jpg|png)$/; // the copies' file names
 function init(userData, ready) {
   dir = path.join(userData, 'thumbs');
   onReady = ready || onReady;
-  try { index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')) || {}; } catch { index = {}; }
-  if (typeof index !== 'object' || Array.isArray(index)) index = {};
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')) || {}; } catch { saved = {}; }
+  if (typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+  // Only entries this file could have written: a damaged or edited list can't make CouchDeck show, or delete, a
+  // file outside the thumbs folder, and an odd entry can't stop the copies from working.
+  index = {};
+  for (const [k, v] of Object.entries(saved)) if (v && typeof v.s === 'string' && (v.n === '-' || COPY_NAME.test(v.n))) index[k] = { n: v.n, s: v.s };
 }
 
 // file:///C:/Games/x.jpg -> C:\Games\x.jpg (null for anything that isn't a local file)

@@ -263,7 +263,8 @@ under the hood, and each one was kept only because a side-by-side test showed it
   in the background once it has faded out. The first covers of the Library are still loaded ahead, so it opens with
   its art in place.
 - **Sturdier.** A button action that fails no longer stops the controller, the clock follows a time zone change, and
-  cover copies are written so that a power cut can't leave a broken one.
+  cover copies are written so that a power cut can't leave a broken one. A damaged list of cover copies is ignored
+  instead of pointing at files outside CouchDeck's own folder.
 - **Small startup savings.** The clock and the game lists reuse one formatter instead of building a new one each time.
 
 ## What's new in 0.4.14
