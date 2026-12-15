@@ -240,6 +240,33 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.15
+
+**Lighter on the PC, with nothing taken away.** Every screen, style and setting works as before; the changes are
+under the hood, and each one was kept only because a side-by-side test showed it helps:
+
+- **Lighter game covers.** A cover picture is several times bigger than the card that shows it, and CouchDeck kept
+  every cover it had shown in memory at full size. Cards now show a card-sized copy of each cover, made once in the
+  background the first time (saved with CouchDeck's settings) and reused after that. After scrolling through a
+  200-game Library CouchDeck uses about 170 MB less memory, and scrolling the Library takes less CPU. The covers
+  look the same; game details and the Home background still use the full pictures.
+- **Less work while you just look at the screen.** With a controller connected, CouchDeck used to ask for a fresh
+  screen picture 60 times a second just to read the controller. It now reads the controller on a timer instead, so
+  an idle Home uses about half the CPU it did with Performance mode On or Extreme.
+- **About 19 MB less memory while the browser isn't used.** The ad blocker now loads its list when the first web page
+  opens (a browser tab, a web tile or Discord) instead of at every start. Ads are blocked exactly as before.
+- **No pause while games are found.** The Windows registry reads that find Steam, Epic, GOG, Ubisoft, EA and
+  Battle.net games now run all at once instead of one after the other, and CouchDeck keeps responding while they run.
+- **Quicker moves in the Library.** Each press used to make the page work out its layout twice; it now does it once,
+  so moving around a big Library takes about 40% less work per press.
+- **Hidden sections rest.** A section you aren't looking at (the Library while you're on Home, say) no longer redraws
+  in the background once it has faded out. The first covers of the Library are still loaded ahead, so it opens with
+  its art in place.
+- **Sturdier.** A button action that fails no longer stops the controller, the clock follows a time zone change, and
+  cover copies are written so that a power cut can't leave a broken one. A damaged list of cover copies is ignored
+  instead of pointing at files outside CouchDeck's own folder.
+- **Small startup savings.** The clock and the game lists reuse one formatter instead of building a new one each time.
+
 ## What's new in 0.4.14
 
 **A desktop shortcut that keeps up with updates.** CouchDeck now puts a **CouchDeck** shortcut on the desktop with

@@ -18,12 +18,17 @@
   let padType = null; // 'xbox' | 'playstation' | 'generic' | null
   const typeListeners = [];
 
+  // A button handler that throws is reported and skipped, so the controller keeps working and the same press
+  // isn't sent again on the next read.
+  function send(ev) {
+    try { return handler(ev); } catch (err) { console.error('button handler failed', err); }
+  }
   function emit(name, repeat) {
-    if (document.hasFocus()) return handler({ name, repeat: !!repeat });
+    if (document.hasFocus()) return send({ name, repeat: !!repeat });
     // Fallback: a web page has focus but isn't passing the controller on (crashed, error page...).
     // Wait a moment so a page that does have the controller can claim the press first.
     const t = performance.now();
-    setTimeout(() => { if (window.Input.fallback && window.Input.fallback(t)) handler({ name, repeat: !!repeat }); }, 250);
+    setTimeout(() => { if (window.Input.fallback && window.Input.fallback(t)) send({ name, repeat: !!repeat }); }, 250);
   }
 
   function detectType(id) {
@@ -51,7 +56,7 @@
 
   function loop(t) {
     // Paused while a game runs in performance mode: check back twice a second instead of 60 times.
-    if (window.Input.paused) { active = false; setTimeout(() => requestAnimationFrame(loop), 500); return; }
+    if (window.Input.paused) { active = false; schedule(500); return; }
     // Only read the controller while this window has focus. When a game (or the embedded page) is in front,
     // the launcher stays quiet; the page forwards its own input instead.
     const pad = readPad();
@@ -83,15 +88,36 @@
       else if (dir) repeatCheck('s' + dir, t, () => emit(dir, true));
       // Right stick scrolls long lists (Settings, search results).
       const ry = pad.axes[3] || 0;
-      if (Math.abs(ry) > 0.3) handler({ name: 'scroll', value: ry });
+      if (Math.abs(ry) > 0.3) send({ name: 'scroll', value: ry });
     } else {
       active = false;
       // Nothing to read here (the page, a game or another app has focus): check 5 times a second instead of 60.
-      setTimeout(() => requestAnimationFrame(loop), 200);
+      schedule(200);
       return;
     }
-    requestAnimationFrame(loop);
+    schedule(POLL_MS);
   }
+  // The controller is read on a timer rather than on every animation frame. A requestAnimationFrame loop asked the
+  // page for a new frame 60 times a second for as long as a controller was connected, so Chromium ran a full frame
+  // update (style, paint, compositing) even with nothing moving on screen. 16 ms is still 60 reads a second.
+  // A hidden window (minimized, or covered by a game) reads nothing until it shows again, as the frame loop did.
+  const POLL_MS = 16;
+  let pollTimer = null;
+  function schedule(ms) {
+    clearTimeout(pollTimer);
+    pollTimer = document.hidden ? null : setTimeout(tick, ms);
+  }
+  function tick() {
+    pollTimer = null;
+    try { loop(performance.now()); } finally {
+      // A button handler that throws must not leave the controller dead for the rest of the session.
+      if (!pollTimer && !document.hidden) schedule(POLL_MS);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !pollTimer) schedule(0); });
+  // The window just got focus (the quick menu opening, coming back from a game): read the controller right away
+  // instead of at the next slow check, up to 200 ms later.
+  window.addEventListener('focus', () => { if (!window.Input.paused) schedule(0); });
 
   window.addEventListener('gamepadconnected', (e) => setType(detectType(e.gamepad.id)));
   window.addEventListener('gamepaddisconnected', () => { if (!readPad()) setType(null); });
@@ -106,8 +132,29 @@
 
   // ---------- spatial navigation ----------
   // Picks the nearest visible .focusable in a direction, preferring things in line with the current item.
+  // Is el inside something hidden (or hidden itself)? Same answer as el.closest('[hidden]'), but each ancestor is
+  // looked at once per move instead of once for every item under it (the Library has hundreds of cards).
+  function hiddenCheck() {
+    const memo = new Map();
+    return (el) => {
+      const chain = [];
+      let n = el, hidden = false;
+      while (n) {
+        if (memo.has(n)) { hidden = memo.get(n); break; }
+        chain.push(n);
+        if (n.hasAttribute('hidden')) { hidden = true; break; }
+        n = n.parentElement;
+      }
+      for (const c of chain) memo.set(c, hidden);
+      return hidden;
+    };
+  }
+  function candidates(scope) {
+    const inHidden = hiddenCheck();
+    return [...scope.querySelectorAll('.focusable')].filter((el) => !inHidden(el) && el.offsetParent !== null && !el.disabled);
+  }
   function nearest(current, dir, scope) {
-    const items = [...scope.querySelectorAll('.focusable')].filter((el) => !el.closest('[hidden]') && el.offsetParent !== null && !el.disabled);
+    const items = candidates(scope);
     if (!current) return items[0] || null;
     const a = current.getBoundingClientRect();
     const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
@@ -156,7 +203,7 @@
     if (next && inLine(next)) return next;
     if (!horiz && (next || !wrapVertical)) return next;
     // Wrap: the item furthest the other way that sits in line with this one.
-    const items = [...scope.querySelectorAll('.focusable')].filter((el) => el !== current && !el.closest('[hidden]') && el.offsetParent !== null && !el.disabled && inLine(el));
+    const items = candidates(scope).filter((el) => el !== current && inLine(el));
     let best = null, bestPos = null;
     for (const el of items) {
       const b = el.getBoundingClientRect();
@@ -192,5 +239,5 @@
     stickFree: false,      // true: the left stick drives a cursor instead of D-pad presses
     fallback: null, // set by the app: () => true when the launcher should read the controller without focus
   };
-  requestAnimationFrame(loop);
+  schedule(0);
 })();

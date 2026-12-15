@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld('deck', {
     onAsk: (fn) => on('bug:ask', fn),
   },
   onArt: (fn) => on('lib:art', fn),
+  thumbs: (srcs, width) => ipcRenderer.invoke('art:thumbs', srcs, width),
+  onThumb: (fn) => on('art:thumb', fn),
   onPad: (fn) => on('pad:event', fn),
   onFocus: (fn) => on('window:focus', fn),
   onResize: (fn) => on('window:resized', fn),

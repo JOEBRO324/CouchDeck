@@ -4,6 +4,17 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const deck = window.deck;
   const VIEWS = ['home', 'library', 'browser', 'settings', 'power'];
+  // One collator and one clock format, made once: localeCompare and toLocaleTimeString build a new one on every call.
+  const byName = new Intl.Collator().compare;
+  const clockText = (() => {
+    // Made once and reused; made again only if the PC's time zone changes, since a format keeps the zone it was made in.
+    let fmt = null, zone = null;
+    return (d) => {
+      const z = d.getTimezoneOffset();
+      if (!fmt || z !== zone) { zone = z; fmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }); }
+      return fmt.format(d);
+    };
+  })();
 
   let upd = { active: false, label: '', pct: 0, text: '' };
   let updateLocked = false;
@@ -89,13 +100,16 @@
   function setFocus(el, { silent } = {}) {
     if (!el) return;
     const prev = currentFocus();
+    // Where a card sits, read while the page's layout is still up to date: after the classes below change, reading
+    // it would make the page redo its styles and layout on the spot, and then again for the next frame.
+    const pre = gridSpot(el);
     if (prev && prev !== el) prev.classList.remove('focused');
     el.classList.add('focused');
     if (el.__onFocus) el.__onFocus();
     window.Input.remember(el);
     if (state.overlay) state.overlayFocus = el; else state.focus[state.view] = el;
     if (!silent && prev !== el) window.Sound.play('move');
-    onFocusChanged(el);
+    onFocusChanged(el, pre);
   }
   function move(dir) {
     const cur = currentFocus();
@@ -105,13 +119,13 @@
     else if (dir === 'up' && !state.overlay && state.view !== 'browser') { /* top of the view: nothing above */ }
   }
 
-  function onFocusChanged(el) {
+  function onFocusChanged(el, pre) {
     if (el.closest('#recent-track, #fav-track')) {
-      followCarousel(el);
+      followCarousel(el, pre);
       if (el.dataset.game) setHero(gameById(el.dataset.game));
     }
     if (el.closest('#view-home')) followHome(el);
-    if (el.closest('#grid')) { followGrid(el); setHero(gameById(el.dataset.game)); }
+    if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
     if (el.closest('#settings-list')) followList(el, $('#settings-list'));
     if (el.closest('#search-results')) followList(el, $('#search-results'));
     if (state.view === 'home' && !state.overlay) updateHints();
@@ -131,18 +145,28 @@
     }
     view.style.translate = homeShift ? `0 ${-homeShift}px` : '';
   }
-  function followCarousel(card) {
+  function followCarousel(card, pre) {
     const track = card.closest('.track');
-    const lead = track.parentElement.clientWidth * 0.06;
-    const max = Math.max(0, track.scrollWidth - track.parentElement.clientWidth + lead);
-    const tx = Math.min(max, Math.max(0, card.offsetLeft - lead));
+    const spot = pre && pre.card === card && pre.left !== undefined ? pre : { left: card.offsetLeft, width: track.scrollWidth, box: track.parentElement.clientWidth };
+    const lead = spot.box * 0.06;
+    const max = Math.max(0, spot.width - spot.box + lead);
+    const tx = Math.min(max, Math.max(0, spot.left - lead));
     track.style.transform = `translate3d(${-tx}px,0,0)`;
   }
-  function followGrid(card) {
+  // Focusing a card only changes how it's drawn (raised, glowing), never where anything sits, so its spot in the
+  // Library can be read before the focus moves.
+  function gridSpot(card) {
+    if (!card || !card.classList.contains('card') || !card.isConnected) return null;
+    const parent = card.parentElement;
+    if (parent.id === 'grid') return { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
+    if (parent.classList.contains('track')) return { card, left: card.offsetLeft, width: parent.scrollWidth, box: parent.parentElement.clientWidth };
+    return null;
+  }
+  function followGrid(card, pre) {
     const grid = $('#grid');
-    const box = grid.parentElement;
-    const max = Math.max(0, grid.scrollHeight - box.clientHeight + 40);
-    const ty = Math.min(max, Math.max(0, card.offsetTop - box.clientHeight * 0.22));
+    const spot = pre && pre.card === card && pre.top !== undefined ? pre : { top: card.offsetTop, height: grid.scrollHeight, box: grid.parentElement.clientHeight };
+    const max = Math.max(0, spot.height - spot.box + 40);
+    const ty = Math.min(max, Math.max(0, spot.top - spot.box * 0.22));
     grid.style.transform = `translate3d(0,${-ty}px,0)`;
   }
   function followList(item, list) {
@@ -227,7 +251,9 @@
     if (!g) return;
     if (state.view === 'home') {
       const title = $('#hero-title');
-      if (title.textContent !== g.name) { // replay the title's slide-in (only animates with Performance mode off)
+      // Replay the title's slide-in. It only animates with Performance mode off, so in On and Extreme the page isn't
+      // made to lay itself out an extra time on every move.
+      if (title.textContent !== g.name && !document.body.classList.contains('perf')) {
         const info = title.parentElement;
         info.classList.remove('enter');
         void info.offsetWidth;
@@ -374,10 +400,12 @@
   }
 
   // ---------- game cards ----------
+  const EAGER_CARDS = 72; // about the first three screens of the Library
   const gameById = (id) => state.games.find((g) => g.id === id);
   function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
-  function card(g) {
+  function card(g, { eager } = {}) {
     const c = document.createElement('div');
+    if (eager) c.dataset.eager = '1';
     c.className = 'card focusable';
     c.dataset.game = g.id;
     const h = hue(g.name);
@@ -395,17 +423,50 @@
     return c;
   }
 
+  // Cards show a card-sized copy of the cover when there is one (made in the main process, see thumbs.js): the
+  // full picture is several times bigger than the card, and the page keeps every picture it has shown decoded.
+  const thumbOf = {}; // cover -> card-sized copy
+  let thumbWidth = 0;
+  let thumbSeq = 0;
+  const thumbAt = {}; // cover -> when its latest copy was announced
+  function cardWidthPx() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return Math.ceil((11.2 * 1.07 * rem * (window.devicePixelRatio || 1)) / 32) * 32; // the biggest card, focused
+  }
+  function askThumbs(games) {
+    const w = cardWidthPx();
+    if (w > thumbWidth) { thumbWidth = w; for (const k of Object.keys(thumbOf)) delete thumbOf[k]; } // a bigger screen: sharper copies
+    const srcs = games.map((g) => g.cover).filter((c) => typeof c === 'string' && c.startsWith('file:'));
+    if (!srcs.length) return Promise.resolve();
+    const asked = thumbSeq;
+    return deck.thumbs(srcs, thumbWidth).then((found) => {
+      // A cover with no copy right now (changed on disk, its copy on the way or not needed) shows its full picture,
+      // unless its new copy was announced while this answer was on its way.
+      for (const s of srcs) if (!found[s] && !(thumbAt[s] > asked)) delete thumbOf[s];
+      Object.assign(thumbOf, found); useThumbs(found);
+    }).catch(() => {});
+  }
+  function useThumbs(found) {
+    $$('img.art').forEach((img) => { const t = found[img.dataset.full]; if (t && img.getAttribute('src') !== t) img.src = t; });
+  }
+  deck.onThumb(({ src, url }) => { if (!thumbWidth) return; thumbAt[src] = ++thumbSeq; thumbOf[src] = url; useThumbs({ [src]: url }); });
+  const cardArt = (g) => thumbOf[g.cover] || g.cover;
+
   function setCardArt(c, g) {
     const cover = c.querySelector('.cover');
     if (g.cover && !cover.querySelector('img.art')) {
       const img = document.createElement('img');
       img.className = 'art';
-      img.loading = 'lazy';
+      img.loading = c.dataset.eager ? 'eager' : 'lazy';
       img.decoding = 'async';
       img.alt = '';
+      img.dataset.full = g.cover;
       img.onload = () => c.classList.add('has-art');
-      img.onerror = () => { img.remove(); if (g.icon) setCardArt(c, { icon: g.icon }); };
-      img.src = g.cover;
+      img.onerror = () => {
+        if (img.getAttribute('src') !== g.cover) { img.src = g.cover; return; } // the small copy is gone: the full picture
+        img.remove(); if (g.icon) setCardArt(c, { icon: g.icon });
+      };
+      img.src = cardArt(g);
       cover.appendChild(img);
     } else if (!g.cover && g.icon && !cover.querySelector('.noart-icon')) {
       // No cover anywhere: at least show the game's own icon on its card.
@@ -424,6 +485,7 @@
     if (!g) return;
     Object.assign(g, { cover: found.cover || g.cover, hero: found.hero || g.hero, icon: found.icon || g.icon });
     $$('.card').filter((c) => c.dataset.game === g.id).forEach((c) => setCardArt(c, g));
+    if (thumbWidth) askThumbs([g]); // a cover saved on this PC gets its card-sized copy too
   });
 
   function markFavorite(cardEl, g) {
@@ -473,7 +535,7 @@
     more.dataset.action = 'library';
     track.appendChild(more);
 
-    const favs = state.games.filter((g) => g.favorite).sort((a, b) => a.name.localeCompare(b.name));
+    const favs = state.games.filter((g) => g.favorite).sort((a, b) => byName(a.name, b.name));
     const ft = $('#fav-track');
     ft.innerHTML = '';
     ft.style.transform = '';
@@ -726,11 +788,13 @@
     });
     const list = state.games
       .filter((g) => state.libFilter === 'All' || g.source === state.libFilter)
-      .sort((a, b) => (state.libSort === 'name' ? a.name.localeCompare(b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || a.name.localeCompare(b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
+      .sort((a, b) => (state.libSort === 'name' ? byName(a.name, b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || byName(a.name, b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
-    list.forEach((g) => grid.appendChild(card(g)));
+    // The first screens of covers load right away, so they are ready the moment the Library opens: a hidden
+    // section skips its drawing work, which also keeps its lazy pictures waiting until it shows.
+    list.forEach((g, i) => grid.appendChild(card(g, { eager: i < EAGER_CARDS })));
     $('#lib-count').textContent = list.length;
     $('#lib-empty').hidden = list.length > 0;
     const back = findAgain(was, $('#view-library'));
@@ -884,7 +948,7 @@
   }
   function renderQuick() {
     const now = new Date();
-    $('#quick-clock').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('#quick-clock').textContent = clockText(now);
     renderBattery();
     $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}` : '';
     const box = $('#quick-items');
@@ -1309,7 +1373,7 @@
       const r = add('game', `<span class="r-art"></span><span class="r-name"></span><span class="r-src"></span>`, { action: 'r-game', game: g.id });
       r.querySelector('.r-name').textContent = g.name;
       r.querySelector('.r-src').textContent = g.source;
-      if (g.cover) r.querySelector('.r-art').style.backgroundImage = `url("${g.cover}")`;
+      if (g.cover) r.querySelector('.r-art').style.backgroundImage = `url("${cardArt(g)}")`;
     });
     if (hits.length) web().querySelector('b').textContent = q;
     return hits.length;
@@ -2080,7 +2144,7 @@
   async function refreshStream() {
     toast('Asking Steam for your games…', 3000);
     state.games = await deck.scan({ forceStream: true });
-    renderHome(); renderLibrary({ keep: true });
+    renderHome(); renderLibrary({ keep: true }); askThumbs(state.games);
     const st = await deck.streamStatus();
     const n = state.games.filter((g) => g.stream).length;
     if (!st.account) toast('No Steam account found on this PC. Sign in to the Steam app first', 6000);
@@ -2091,6 +2155,7 @@
     state.games = await deck.scan();
     renderHome();
     renderLibrary({ keep: true });
+    askThumbs(state.games);
     if (announce) {
       const by = {};
       state.games.forEach((g) => { by[g.source] = (by[g.source] || 0) + 1; });
@@ -2411,7 +2476,7 @@
     toastTimer = setTimeout(() => { t.classList.remove('show'); setTimeout(() => (t.hidden = true), 300); }, ms);
   }
   function tick() {
-    $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('#clock').textContent = clockText(new Date());
   }
 
   // Mouse users: clicking nav items works too.
@@ -2425,7 +2490,12 @@
   const gamesSig = (list) => list.map((g) => [g.id, g.name, g.lastPlayed || 0, g.playtime || 0, g.favorite ? 1 : 0, g.stream ? 1 : 0, g.install ? g.install.kind : ''].join('|')).join('\n');
   deck.browser.onState(renderTabs);
   deck.browser.onEmpty(() => showView('home'));
-  deck.onResize(() => { moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
+  let resizeThumbs = null;
+  deck.onResize(() => {
+    // A bigger window or screen makes the cards bigger: sharper copies are made in the background.
+    clearTimeout(resizeThumbs);
+    resizeThumbs = setTimeout(() => { if (state.booted && cardWidthPx() > thumbWidth) askThumbs(state.games); }, 1500);
+    moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
   new ResizeObserver(() => { if (state.view === 'browser') sendBrowserBounds(); }).observe($('#browser-viewport'));
   deck.onFocus((focused) => {
     document.body.classList.toggle('inactive', !focused);
@@ -2438,7 +2508,7 @@
         // Keep cover art found in the background (Battle.net / Epic) for the cards that stay on screen.
         for (const x of g) { const f = artFound[x.id]; if (f) Object.assign(x, { cover: x.cover || f.cover, hero: x.hero || f.hero, icon: x.icon || f.icon }); }
         state.games = g;
-        if (changed) { renderHome(); renderLibrary({ keep: true }); }
+        if (changed) { renderHome(); renderLibrary({ keep: true }); askThumbs(g); }
       }).catch(() => {});
     }
   });
@@ -2457,6 +2527,7 @@
     // was up left Home late, after the logo sound had ended.
     if (window.Intro) await window.Intro.clear();
     state.games = await deck.scan();
+    await Promise.race([askThumbs(state.games), new Promise((r) => setTimeout(r, 250))]); // never holds Home up for long
     state.booted = true;
     renderHome();
     if (!state.settings.setupDone) { const waitIntro = () => ((window.Intro && window.Intro.active) ? setTimeout(waitIntro, 300) : openSetup()); waitIntro(); }

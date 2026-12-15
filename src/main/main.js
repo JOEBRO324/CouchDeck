@@ -14,6 +14,7 @@ const shortcut = require('./shortcut');
 const updater = require('./updater');
 const adblock = require('./adblock');
 const artwork = require('./artwork');
+const thumbs = require('./thumbs');
 const bugreport = require('./bugreport');
 const steaminstall = require('./steaminstall');
 const styles = require('../renderer/stylelist'); // Settings > Style ids
@@ -222,6 +223,7 @@ function createTab(url, { pinned = false } = {}) {
 // The page itself. Built when a tab opens, and again when a sleeping tab is woken up.
 function buildTabView(tab) {
   startupClear(); // web pages need the ad blocker (new tabs, and asleep ones waking up)
+  adblock.ensure(); // its saved list goes into effect before the page's first request
   const pinned = tab.pinned;
   const view = new WebContentsView({
     webPreferences: {
@@ -610,6 +612,12 @@ ipcMain.handle('app:init', () => {
 });
 let sourceCounts = {};
 ipcMain.handle('lib:sources', () => ({ ...sourceCounts }));
+// Card-sized copies of the covers (see thumbs.js).
+let thumbsReady = false;
+ipcMain.handle('art:thumbs', (_e, srcs, width) => {
+  if (!thumbsReady) { thumbs.init(USER_DATA(), (src, url) => sendUi('art:thumb', { src, url })); thumbsReady = true; }
+  return thumbs.lookup(Array.isArray(srcs) ? srcs.filter((x) => typeof x === 'string').slice(0, 5000) : [], width);
+});
 // A full scan reads several registry trees and starts PowerShell (Xbox games), which can freeze the launcher
 // for a moment on a small PC. So scans never run two at a time, and the quick refresh CouchDeck does each time
 // it comes back to the front (after a game, the quick menu, Alt+Tab) reuses a scan from the last minute.
