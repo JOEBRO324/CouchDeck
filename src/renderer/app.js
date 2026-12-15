@@ -398,6 +398,27 @@
     return c;
   }
 
+  // Cards show a card-sized copy of the cover when there is one (made in the main process, see thumbs.js): the
+  // full picture is several times bigger than the card, and the page keeps every picture it has shown decoded.
+  const thumbOf = {}; // cover -> card-sized copy
+  let thumbWidth = 0;
+  function cardWidthPx() {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return Math.ceil((11.2 * 1.07 * rem * (window.devicePixelRatio || 1)) / 32) * 32; // the biggest card, focused
+  }
+  function askThumbs(games) {
+    const w = cardWidthPx();
+    if (w > thumbWidth) { thumbWidth = w; for (const k of Object.keys(thumbOf)) delete thumbOf[k]; } // a bigger screen: sharper copies
+    const srcs = games.map((g) => g.cover).filter((c) => typeof c === 'string' && c.startsWith('file:'));
+    if (!srcs.length) return Promise.resolve();
+    return deck.thumbs(srcs, thumbWidth).then((found) => { Object.assign(thumbOf, found); useThumbs(found); }).catch(() => {});
+  }
+  function useThumbs(found) {
+    $$('img.art').forEach((img) => { const t = found[img.dataset.full]; if (t && img.getAttribute('src') !== t) img.src = t; });
+  }
+  deck.onThumb(({ src, url }) => { if (!thumbWidth) return; thumbOf[src] = url; useThumbs({ [src]: url }); });
+  const cardArt = (g) => thumbOf[g.cover] || g.cover;
+
   function setCardArt(c, g) {
     const cover = c.querySelector('.cover');
     if (g.cover && !cover.querySelector('img.art')) {
@@ -406,9 +427,13 @@
       img.loading = 'lazy';
       img.decoding = 'async';
       img.alt = '';
+      img.dataset.full = g.cover;
       img.onload = () => c.classList.add('has-art');
-      img.onerror = () => { img.remove(); if (g.icon) setCardArt(c, { icon: g.icon }); };
-      img.src = g.cover;
+      img.onerror = () => {
+        if (img.getAttribute('src') !== g.cover) { img.src = g.cover; return; } // the small copy is gone: the full picture
+        img.remove(); if (g.icon) setCardArt(c, { icon: g.icon });
+      };
+      img.src = cardArt(g);
       cover.appendChild(img);
     } else if (!g.cover && g.icon && !cover.querySelector('.noart-icon')) {
       // No cover anywhere: at least show the game's own icon on its card.
@@ -1312,7 +1337,7 @@
       const r = add('game', `<span class="r-art"></span><span class="r-name"></span><span class="r-src"></span>`, { action: 'r-game', game: g.id });
       r.querySelector('.r-name').textContent = g.name;
       r.querySelector('.r-src').textContent = g.source;
-      if (g.cover) r.querySelector('.r-art').style.backgroundImage = `url("${g.cover}")`;
+      if (g.cover) r.querySelector('.r-art').style.backgroundImage = `url("${cardArt(g)}")`;
     });
     if (hits.length) web().querySelector('b').textContent = q;
     return hits.length;
@@ -2083,7 +2108,7 @@
   async function refreshStream() {
     toast('Asking Steam for your games…', 3000);
     state.games = await deck.scan({ forceStream: true });
-    renderHome(); renderLibrary({ keep: true });
+    renderHome(); renderLibrary({ keep: true }); askThumbs(state.games);
     const st = await deck.streamStatus();
     const n = state.games.filter((g) => g.stream).length;
     if (!st.account) toast('No Steam account found on this PC. Sign in to the Steam app first', 6000);
@@ -2094,6 +2119,7 @@
     state.games = await deck.scan();
     renderHome();
     renderLibrary({ keep: true });
+    askThumbs(state.games);
     if (announce) {
       const by = {};
       state.games.forEach((g) => { by[g.source] = (by[g.source] || 0) + 1; });
@@ -2441,7 +2467,7 @@
         // Keep cover art found in the background (Battle.net / Epic) for the cards that stay on screen.
         for (const x of g) { const f = artFound[x.id]; if (f) Object.assign(x, { cover: x.cover || f.cover, hero: x.hero || f.hero, icon: x.icon || f.icon }); }
         state.games = g;
-        if (changed) { renderHome(); renderLibrary({ keep: true }); }
+        if (changed) { renderHome(); renderLibrary({ keep: true }); askThumbs(g); }
       }).catch(() => {});
     }
   });
@@ -2460,6 +2486,7 @@
     // was up left Home late, after the logo sound had ended.
     if (window.Intro) await window.Intro.clear();
     state.games = await deck.scan();
+    await Promise.race([askThumbs(state.games), new Promise((r) => setTimeout(r, 250))]); // never holds Home up for long
     state.booted = true;
     renderHome();
     if (!state.settings.setupDone) { const waitIntro = () => ((window.Intro && window.Intro.active) ? setTimeout(waitIntro, 300) : openSetup()); waitIntro(); }

@@ -245,6 +245,11 @@ Discord is on screen (its own section, or discord.com in a web tab). The log is 
 **Lighter on the PC, with nothing taken away.** Every screen, style and setting works as before; the changes are
 under the hood, and each one was kept only because a side-by-side test showed it helps:
 
+- **Lighter game covers.** A cover picture is several times bigger than the card that shows it, and CouchDeck kept
+  every cover it had shown in memory at full size. Cards now show a card-sized copy of each cover, made once in the
+  background the first time (saved with CouchDeck's settings) and reused after that. After scrolling through a
+  200-game Library CouchDeck uses about 170 MB less memory, and scrolling the Library takes less CPU. The covers
+  look the same; game details and the Home background still use the full pictures.
 - **Less work while you just look at the screen.** With a controller connected, CouchDeck used to ask for a fresh
   screen picture 60 times a second just to read the controller. It now reads the controller on a timer instead, so
   an idle Home uses less than half the CPU it did with Performance mode On or Extreme.
