@@ -116,3 +116,12 @@ test('the logo next to the CouchDeck name is a couch, not a square', () => {
   assert.match(uri, /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 40 26'>.*<\/svg>$/);
   assert.match(css, /body\.extreme \.brand-mark \{ filter: none !important; \}/, 'no glow in Extreme performance mode');
 });
+
+test('the intro video fills a 16:9 box and stays off the video overlay (green side bars on Intel graphics)', () => {
+  const css = fs.readFileSync(path.join(R, 'intro.css'), 'utf8');
+  const rule = css.match(/#intro video, #intro canvas\.still \{([^}]*)\}/)[1];
+  assert.match(rule, /width: min\(100vw, 177\.78vh\); height: min\(56\.25vw, 100vh\)/, 'exactly 16:9, as big as fits');
+  assert.match(rule, /object-fit: fill/, 'no bars drawn inside the video itself');
+  assert.match(rule, /inset: 0; margin: auto/, 'centred without a transform');
+  assert.match(css, /#intro video \{ opacity: \.999; \}/, 'just short of opaque');
+});
