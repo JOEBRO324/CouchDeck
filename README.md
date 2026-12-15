@@ -5,6 +5,8 @@ and Steam Big Picture, with a web browser built in so you never have to leave fu
 
 ## Screenshots
 
+All taken from CouchDeck 0.4.14 in the default Midnight style.
+
 ![Home](docs/screenshots/off/home.jpg)
 
 ### Performance mode Off (the default)
