@@ -252,11 +252,18 @@ under the hood, and each one was kept only because a side-by-side test showed it
   look the same; game details and the Home background still use the full pictures.
 - **Less work while you just look at the screen.** With a controller connected, CouchDeck used to ask for a fresh
   screen picture 60 times a second just to read the controller. It now reads the controller on a timer instead, so
-  an idle Home uses less than half the CPU it did with Performance mode On or Extreme.
+  an idle Home uses about half the CPU it did with Performance mode On or Extreme.
 - **About 19 MB less memory while the browser isn't used.** The ad blocker now loads its list when the first web page
   opens (a browser tab, a web tile or Discord) instead of at every start. Ads are blocked exactly as before.
 - **No pause while games are found.** The Windows registry reads that find Steam, Epic, GOG, Ubisoft, EA and
   Battle.net games now run all at once instead of one after the other, and CouchDeck keeps responding while they run.
+- **Quicker moves in the Library.** Each press used to make the page work out its layout twice; it now does it once,
+  so moving around a big Library takes about 40% less work per press.
+- **Hidden sections rest.** A section you aren't looking at (the Library while you're on Home, say) no longer redraws
+  in the background once it has faded out. The first covers of the Library are still loaded ahead, so it opens with
+  its art in place.
+- **Sturdier.** A button action that fails no longer stops the controller, the clock follows a time zone change, and
+  cover copies are written so that a power cut can't leave a broken one.
 - **Small startup savings.** The clock and the game lists reuse one formatter instead of building a new one each time.
 
 ## What's new in 0.4.14
