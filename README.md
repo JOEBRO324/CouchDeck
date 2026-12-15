@@ -73,6 +73,19 @@ with a strong graphics card. Performance mode turns their effects off and keeps 
 
 ![The first thirteen styles](docs/screenshots/styles.jpg)
 
+<details>
+<summary>The seven newest styles (Home)</summary>
+
+| | |
+|---|---|
+| ![Swiss Console](docs/screenshots/styles/swiss-console.jpg) Swiss Console | ![Amber VFD](docs/screenshots/styles/amber-vfd.jpg) Amber VFD |
+| ![Fjord Dusk](docs/screenshots/styles/fjord-dusk.jpg) Fjord Dusk | ![Terracotta Loft](docs/screenshots/styles/terracotta-loft.jpg) Terracotta Loft |
+| ![Hyperion Cobalt](docs/screenshots/styles/hyperion-cobalt.jpg) Hyperion Cobalt (Heavy effects) | ![Hyperion Cobalt in Performance mode](docs/screenshots/styles/hyperion-cobalt-still.jpg) Hyperion Cobalt, Performance mode on |
+| ![Arcade Cabinet '86](docs/screenshots/styles/arcade-cabinet-86.jpg) Arcade Cabinet '86 (Heavy effects) | ![Arcade Cabinet '86 in Performance mode](docs/screenshots/styles/arcade-cabinet-86-still.jpg) Arcade Cabinet '86, Performance mode on |
+| ![E-Ink Ledger](docs/screenshots/styles/e-ink-ledger.jpg) E-Ink Ledger | ![The Style list](docs/screenshots/styles/style-menu.jpg) The Style list in Settings |
+
+</details>
+
 ### First-run setup
 
 A new install starts with five quick steps: controller check, style, which game stores to show, and startup options.
