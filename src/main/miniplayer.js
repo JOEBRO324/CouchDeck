@@ -2,8 +2,9 @@
 // bottom-right corner with only its video showing (see "mini player" in main.js and tab-preload.js).
 //
 // Chromium's own picture-in-picture window, which CouchDeck used before 0.4.16, opens at 20% of the screen's
-// width. This one has 25% more area: each side is sqrt(1.25) (about 1.118) times as long, so 22.4% of the width.
-const WIDTH_SHARE = 0.2 * Math.sqrt(1.25);
+// width. 0.4.16 gave it 25% more area (22.4% of the width), and 0.4.18 another 25% on top of that: each time each
+// side grows by sqrt(1.25), so now 0.2 * 1.25 = 25% of the width, about 56% more area than the old window.
+const WIDTH_SHARE = 0.2 * 1.25;
 
 // Size and spot inside the launcher window (content size in DIPs), for a video with this width / height ratio.
 // The launcher's sizes are in rem: 1rem = min(width / 120, height / 67.5), and its button hints bar along the

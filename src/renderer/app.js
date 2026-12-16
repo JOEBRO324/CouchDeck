@@ -1630,7 +1630,7 @@
       mode: pw ? 'password' : info.inputType === 'url' ? 'url' : 'text',
       doneLabel: 'Enter',
       compact: true,
-      onDone: (t, submit) => { finishPageTyping(); deck.browser.commit({ text: t, submit: !info.multiline && submit }); },
+      onDone: (t, submit, caret) => { finishPageTyping(); deck.browser.commit({ text: t, submit: !info.multiline && submit, caret }); },
       onCancel: () => finishPageTyping(),
     });
     requestAnimationFrame(() => setTimeout(sendBrowserBounds, 30));
@@ -2340,6 +2340,9 @@
     if (n === 'scroll') return; // lists follow focus already
     if (n === 'ctlmode-cursor') { deck.browser.cmd('ctlMode', { value: 'cursor' }); toast('Controller is back to the cursor'); return; }
     if (window.OSK.isOpen) { window.OSK.handle(ev); return; }
+    // Held LB/RB/X repeat only for the keyboard. A repeat that arrives just after it closed (the button still down)
+    // must not switch sections over and over.
+    if (ev.repeat && ['lb', 'rb', 'x'].includes(n)) return;
     if (n === 'guide') { deck.quick.guide(); return; } // goes through the main process, which also hears the Guide button from Windows
     if (state.overlay === 'quick' && (n === 'left' || n === 'right') && state.overlayFocus && state.overlayFocus.dataset.q === 'volume') {
       return changeVolume(n === 'right' ? 0.05 : -0.05);

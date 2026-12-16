@@ -391,7 +391,9 @@ function popOut(tab) {
   tab.miniWant = id; // cleared when you come back to the tab before the page has answered
   const wc = tab.view.webContents;
   return wc.insertCSS(MINI_CSS, { cssOrigin: 'author' }).then((key) => new Promise((resolve) => {
-    const timer = setTimeout(() => { miniWaits.delete(id); resolve({ ok: false, key }); }, 700);
+    // A busy page on a slow PC (YouTube on a mini PC) can take longer than 0.7 s to answer, which used to mean no
+    // mini player. The page stays on screen under the new tab while it answers, so waiting longer costs nothing.
+    const timer = setTimeout(() => { miniWaits.delete(id); resolve({ ok: false, key }); }, 2000);
     miniWaits.set(id, (r) => { clearTimeout(timer); miniWaits.delete(id); resolve({ ...r, key }); });
     wc.send('mini:on', { id });
   })).then((r) => {

@@ -76,7 +76,7 @@
       for (let i = 0; i < NAMES.length && i < now.length; i++) {
         const n = NAMES[i];
         if (now[i] && !prev[i]) { held[n] = { since: t, last: t }; emit(n); }
-        else if (now[i] && DIRS.includes(n)) repeatCheck(n, t, () => emit(n, true));
+        else if (now[i] && (DIRS.includes(n) || (window.Input.repeatButtons && window.Input.repeatButtons.includes(n)))) repeatCheck(n, t, () => emit(n, true));
         else if (!now[i]) delete held[n];
       }
       prev = now;
@@ -234,6 +234,7 @@
     navigate,
     remember,
     keyboardHook: null,
+    repeatButtons: null, // other buttons that repeat while held, besides directions (the on-screen keyboard sets this)
     paused: false,
     stick: { x: 0, y: 0 }, // raw left stick, while this window has the controller
     stickFree: false,      // true: the left stick drives a cursor instead of D-pad presses

@@ -308,6 +308,12 @@ body.web-fullscreen #topbar, body.web-fullscreen #hints { opacity: 0; }
 .osk-label:empty { display: none; }
 .osk-field { position: relative; display: flex; align-items: center; height: 3.4rem; padding: 0 1.2rem; border-radius: .8rem; background: rgba(0,0,0,.35); border: 1px solid rgba(var(--accent-rgb),.5); font-size: 1.5rem; margin-bottom: 1rem; overflow: hidden; white-space: pre; }
 .osk-caret { display: none; }
+#osk-text { flex: none; }
+/* Long text slides left to keep the cursor in view; the faded edge shows there's more text off that side. */
+.osk-clip { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; overflow: hidden; }
+.osk-clip.more-left { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 2.2rem); }
+.osk-clip.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 2.2rem), transparent 100%); }
+.osk-clip.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 2.2rem, #000 calc(100% - 2.2rem), transparent 100%); }
 #osk-text.selected { background: rgba(var(--accent-rgb),.35); border-radius: .3rem; }
 #osk-text.selected .osk-caret-inline { display: none; }
 .osk-caret-inline { display: inline-block; width: .14rem; height: 1.7rem; background: var(--accent); vertical-align: middle; margin: 0 .05rem; animation: blink 1s steps(1) infinite; }
@@ -325,7 +331,7 @@ body.web-fullscreen #topbar, body.web-fullscreen #hints { opacity: 0; }
 .key.primary.focused { background: var(--ring); }
 .key.pressed { transform: scale(.94); }
 .key.focusable::after { display: none; } /* keys have their own focus look */
-.osk-hints { display: flex; justify-content: center; gap: 1.6rem; margin-top: .9rem; font-size: .95rem; color: var(--muted); }
+.osk-hints { display: flex; justify-content: center; gap: 1.3rem; white-space: nowrap; margin-top: .9rem; font-size: .95rem; color: var(--muted); }
 #osk.compact .key { height: 3rem; }
 #osk.compact .osk-panel { width: 60rem; }
 
