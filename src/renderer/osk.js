@@ -1,6 +1,7 @@
 // Console-style on-screen keyboard. Opens for any text entry: launcher search, browser address bar,
 // and text fields inside web pages. Controller: A types, X deletes, Y space, B cancels, Start = Done/Enter,
-// LT = Shift, RT = symbols, LB/RB move the text cursor. A physical keyboard works too.
+// LT = Shift, RT = symbols, LB/RB move the text cursor (hold to keep moving; X also repeats while held).
+// The text box scrolls so the cursor is always in view. A physical keyboard works too.
 (function () {
   const LETTERS = [
     '1234567890'.split(''),
@@ -22,6 +23,9 @@
   const phEl = document.getElementById('osk-ph');
   const labelEl = document.getElementById('osk-label');
   const hintsEl = document.getElementById('osk-hints');
+  const fieldEl = textEl.parentNode; // .osk-clip: the visible part of the text box
+  // Held down, these repeat like the D-pad (the shared input layer reads this list).
+  const REPEATS = ['lb', 'rb', 'x'];
 
   let opts = null;
   let text = '';
@@ -30,12 +34,14 @@
   let focused = null;
   let lastShiftTap = 0;
   let selected = false; // whole text selected: the next typed character replaces it
+  let scrollX = 0; // how far the text is slid left inside the box, so the cursor stays visible
 
   function open(o) {
     opts = o;
     text = o.value || '';
     caret = text.length;
     selected = !!(o.selectAll && text);
+    scrollX = 0;
     shift = false; caps = false; symbols = false;
     labelEl.textContent = o.label || '';
     phEl.textContent = o.placeholder || '';
@@ -46,6 +52,7 @@
     focus(keysEl.querySelector('[data-k="q"]') || keysEl.querySelector('.key'));
     render();
     window.Input.keyboardHook = physicalKey;
+    window.Input.repeatButtons = REPEATS;
     window.Sound.play('select');
     if (window.OSK.onChange) window.OSK.onChange();
   }
@@ -55,9 +62,10 @@
     const o = opts;
     opts = null;
     window.Input.keyboardHook = null;
+    window.Input.repeatButtons = null;
     el.classList.remove('open');
     setTimeout(() => { if (!opts) el.hidden = true; }, 220);
-    if (commit) o.onDone && o.onDone(text, submit);
+    if (commit) o.onDone && o.onDone(text, submit, caret);
     else o.onCancel && o.onCancel();
     window.Sound.play(commit ? 'select' : 'back');
     if (window.OSK.onChange) window.OSK.onChange();
@@ -130,9 +138,21 @@
     if (shift && !caps) { shift = false; updateCase(); refreshShift(); }
     render();
   }
+  // One step left or right, over whole characters: an emoji (or any character outside the basic set) is two
+  // code units, and stepping into the middle of one split it into two broken characters.
+  const low = (c) => c >= 0xdc00 && c <= 0xdfff, high = (c) => c >= 0xd800 && c <= 0xdbff;
+  function prevPos(i) { return i <= 0 ? 0 : i >= 2 && low(text.charCodeAt(i - 1)) && high(text.charCodeAt(i - 2)) ? i - 2 : i - 1; }
+  function nextPos(i) { return i >= text.length ? text.length : high(text.charCodeAt(i)) && low(text.charCodeAt(i + 1)) ? i + 2 : i + 1; }
   function backspace() {
     if (selected) { text = ''; caret = 0; selected = false; render(); return; }
-    if (caret > 0) { text = text.slice(0, caret - 1) + text.slice(caret); caret--; render(); }
+    if (caret > 0) { const p = prevPos(caret); text = text.slice(0, p) + text.slice(caret); caret = p; render(); }
+  }
+  function moveCaret(to) {
+    const was = caret, wasSel = selected;
+    selected = false;
+    caret = Math.max(0, Math.min(text.length, to));
+    render();
+    return caret !== was || wasSel;
   }
   function refreshShift() {
     const s = keysEl.querySelector('[data-k="shift"]');
@@ -150,8 +170,8 @@
       case 'symbols': symbols = !symbols; build(); break;
       case 'space': insert(' '); break;
       case 'bksp': backspace(); break;
-      case 'left': selected = false; caret = Math.max(0, caret - 1); render(); break;
-      case 'right': selected = false; caret = Math.min(text.length, caret + 1); render(); break;
+      case 'left': if (!moveCaret(selected ? 0 : prevPos(caret))) return; break; // already at the start: no click
+      case 'right': if (!moveCaret(nextPos(caret))) return; break;
       case 'done': close(true, true); return;
       default: insert(shift || caps ? k.toUpperCase() : k);
     }
@@ -159,7 +179,9 @@
   }
 
   function render() {
-    const shown = opts && opts.mode === 'password' ? '•'.repeat(text.length) : text;
+    // Line breaks (from a comment box that already had text) show as a ⏎ mark: the box is a single line.
+    // One character in, one character out, so the cursor position still lines up.
+    const shown = opts && opts.mode === 'password' ? '•'.repeat(text.length) : text.replace(/[\r\n\t]/g, (c) => (c === '\t' ? ' ' : '⏎'));
     textEl.innerHTML = '';
     const before = document.createElement('span'); before.textContent = shown.slice(0, caret);
     const caretEl = document.createElement('span'); caretEl.className = 'osk-caret-inline';
@@ -167,12 +189,35 @@
     textEl.append(before, caretEl, after);
     textEl.classList.toggle('selected', selected);
     phEl.hidden = !!text;
+    follow(caretEl);
     opts && opts.onChange && opts.onChange(text);
   }
 
+  // Slide the text sideways so the cursor stays inside the box, with a little room on either side. The box used
+  // to cut long text off at the right edge, so after the first line's worth you were typing where you couldn't see.
+  // Moving left only slides back once the cursor reaches the left side, like a normal text field.
+  function follow(caretEl) {
+    if (el.hidden) return;
+    const room = fieldEl.clientWidth;
+    const full = textEl.scrollWidth;
+    const left = caretEl.offsetLeft - textEl.offsetLeft; // both measured without the slide (offsets ignore transforms)
+    const at = left + caretEl.offsetWidth;
+    const margin = Math.min(room * 0.2, 48);
+    if (full <= room || room <= 0) scrollX = 0;
+    else {
+      if (at - scrollX > room - margin) scrollX = at - room + margin;
+      if (left - scrollX < margin) scrollX = left - margin;
+      scrollX = Math.max(0, Math.min(scrollX, full - room + 10)); // + 10: a little room after the cursor at the very end
+    }
+    textEl.style.transform = scrollX ? `translateX(${-scrollX}px)` : '';
+    // Faded edges show there's more text off to that side.
+    fieldEl.classList.toggle('more-left', scrollX > 0);
+    fieldEl.classList.toggle('more-right', full - scrollX > room + 10);
+  }
+
   function renderHints(glyph) {
-    hintsEl.innerHTML = [['a', 'Type'], ['x', 'Delete'], ['y', 'Space'], ['lt', 'Shift'], ['rt', 'Symbols'], ['b', 'Cancel'], ['start', opts && opts.mode === 'url' ? 'Go' : 'Done']]
-      .map(([g, t]) => `<span class="hint">${glyph(g)}${t}</span>`).join('');
+    hintsEl.innerHTML = [['a', 'Type'], ['x', 'Delete'], ['y', 'Space'], [['lb', 'rb'], 'Move cursor'], ['lt', 'Shift'], ['rt', 'Symbols'], ['b', 'Cancel'], ['start', opts && opts.mode === 'url' ? 'Go' : 'Done']]
+      .map(([g, t]) => `<span class="hint">${[].concat(g).map(glyph).join('')}${t}</span>`).join('');
   }
 
   // Controller/keyboard events from the shared input layer. Returns true if the keyboard used it.
@@ -186,7 +231,7 @@
     }
     switch (n) {
       case 'a': if (focused) { focused.classList.add('pressed'); setTimeout(() => focused && focused.classList.remove('pressed'), 90); press(focused.dataset.k); } break;
-      case 'x': backspace(); window.Sound.play('key'); break;
+      case 'x': if (ev.repeat && !text) break; backspace(); window.Sound.play('key'); break;
       case 'y': insert(' '); window.Sound.play('key'); break;
       case 'b': close(false); break;
       case 'start': close(true, true); break;
@@ -206,6 +251,8 @@
     if (e.key === 'Backspace') { backspace(); return true; }
     if (e.key === 'ArrowLeft' && !e.altKey) { press('left'); return true; }
     if (e.key === 'ArrowRight' && !e.altKey) { press('right'); return true; }
+    if (e.key === 'Home' || e.key === 'End') { moveCaret(e.key === 'Home' ? 0 : text.length); return true; }
+    if (e.key === 'Delete') { if (selected) backspace(); else if (caret < text.length) { const n = nextPos(caret); text = text.slice(0, caret) + text.slice(n); render(); } return true; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { handle({ name: e.key === 'ArrowUp' ? 'up' : 'down' }); return true; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       navigator.clipboard.readText().then((t) => insert(t.replace(/\s+/g, ' '))).catch(() => {});
@@ -214,6 +261,9 @@
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { insert(e.key); return true; }
     return false;
   }
+
+  // The window changed size: keep the cursor in view at the new width.
+  addEventListener('resize', () => { const c = opts && textEl.querySelector('.osk-caret-inline'); if (c) follow(c); });
 
   window.OSK = { open, close: () => close(false), handle, renderHints, get isOpen() { return !!opts; } };
 })();

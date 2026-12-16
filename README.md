@@ -135,9 +135,9 @@ update replaces it.
 | | X | Toolbar buttons |
 | | View/Select | Back to Home |
 | Keyboard pop-up | A | Type the key |
-| | X / Y | Delete / Space |
+| | X / Y | Delete (hold to keep deleting) / Space |
 | | LT / RT | Shift (tap twice for caps) / Symbols |
-| | LB / RB | Move the text cursor |
+| | LB / RB | Move the text cursor left / right (hold to keep moving). Typing and deleting happen at the cursor |
 | | Start/Menu | Done / Enter |
 | | B | Cancel |
 
@@ -242,6 +242,39 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.18
+
+**The keyboard's text box follows what you type.** Long text used to run off the right edge of the on-screen
+keyboard's text box, so after a line's worth you were typing where you couldn't see (a YouTube comment, a long
+search). The text now slides along so the cursor is always in view, with a faded edge on the side where there's more
+text. It works the same in every performance mode, for web pages, the address bar and search.
+
+**Move the cursor with LB and RB.** LB and RB move the text cursor one character left or right, and holding them
+keeps it moving. Typing, Space and X (delete) all happen where the cursor is, and X now keeps deleting while you
+hold it too. The keyboard's button hints show LB / RB "Move cursor". When you press Enter in a web page, the page's
+own text box keeps its cursor in the same spot. With a physical keyboard, Home and End jump to the start and end,
+and Delete removes the character after the cursor.
+
+![Keyboard with long text](docs/screenshots/keyboard/long-text.jpg)
+![Cursor moved back with LB, typing in the middle](docs/screenshots/keyboard/moved-cursor.jpg)
+
+**An even bigger mini player.** With Performance mode Off or On, the mini player is another 25% larger (a quarter of
+the screen's width now). It still sits above the button hints, and moves to the top-right corner while the keyboard
+or a menu is open.
+
+![Bigger mini player](docs/screenshots/keyboard/mini-player.jpg)
+
+**The mini player shows up every time you switch tabs.** Fixed:
+
+- Switching tabs with LT or RT could switch twice with one press, because a tab you came back to still remembered
+  the buttons from before you left it. With two tabs you landed right back on the video's tab, so no mini player.
+  The same could happen to any button pressed right as a tab came back into view.
+- A muted video (or one with no sound) was paused by Chromium the moment the new tab covered it, so it never went to
+  the mini player. It now goes there and keeps playing. Small muted previews (like YouTube's thumbnails) still don't.
+- A video that was still loading the next bit when you switched didn't count as playing.
+- On a slow PC, a busy page (YouTube) could take longer than CouchDeck waited to say it had a video. It now waits
+  up to 2 seconds; the page stays on screen under the new tab meanwhile, so nothing looks different.
+
 ## What's new in 0.4.17
 
 **Close a game from the controller.** Press the Xbox button during a game and pick **Close game**, right under
@@ -286,7 +319,7 @@ itself instead of being a separate Windows window:
   while the on-screen keyboard or a menu is open, so it doesn't cover the Go key.
 - **Things that work differently:** the mini player now lives inside CouchDeck's window, so it no longer floats over
   the desktop when CouchDeck is minimized. A video that plays with no sound (a muted preview) doesn't go to the mini
-  player, as before. Extreme performance mode still has no mini player.
+  player, as before (0.4.18: a large muted video does). Extreme performance mode still has no mini player.
 
 ## What's new in 0.4.15
 

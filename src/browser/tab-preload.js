@@ -129,7 +129,7 @@ function reportField(el) {
   });
 }
 
-ipcRenderer.on('osk:commit', (_e, { text, submit }) => {
+ipcRenderer.on('osk:commit', (_e, { text, submit, caret }) => {
   const el = lastField;
   if (!el || !el.isConnected) return;
   el.focus();
@@ -145,6 +145,9 @@ ipcRenderer.on('osk:commit', (_e, { text, submit }) => {
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+    // Leave the page's own cursor where it was on the keyboard (moved with LB/RB). Some field types (email,
+    // number) don't allow this and throw: they keep the cursor at the end.
+    if (Number.isInteger(caret) && caret >= 0 && caret <= text.length) { try { el.setSelectionRange(caret, caret); } catch { /* not allowed */ } }
   }
   if (submit) setTimeout(() => ipcRenderer.send('page:input', { kind: 'key', key: 'Return', x: 0, y: 0 }), 30);
 });
@@ -299,7 +302,12 @@ function loop(t) {
   // is in front) the page only checks 5 times a second instead of every frame.
   if (focused) requestAnimationFrame(loop); else setTimeout(() => requestAnimationFrame(loop), 200);
   try {
-    if (focused && !mini) poll(t, dt);
+    // A gap since the last read means the page was away (another tab in front: a hidden page gets no frames, so
+    // the step below that forgets the buttons never ran). Start over, like after losing focus. Without this, the
+    // buttons remembered from before still counted: switching back to this tab with RT held read RT as a new
+    // press and switched again at once, so with two tabs you landed back on the video's tab and no mini player.
+    if (focused && !mini && t - lastPoll > 500) padActive = false; // (a slow frame on a busy page is shorter)
+    if (focused && !mini) { poll(t, dt); lastPoll = t; }
     else padActive = false;
   } catch (e) { if (!loop.warned) { loop.warned = true; console.warn('CouchDeck controller:', e); } }
 }
@@ -315,6 +323,7 @@ function readPad() {
 function axis(v) { return Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD); }
 
 let lastAlive = 0;
+let lastPoll = 0;
 let padActive = false;
 function poll(t, dt) {
   const pad = readPad();
@@ -327,6 +336,7 @@ function poll(t, dt) {
   if (!padActive) {
     padActive = true; prev = now;
     for (const k of ['up', 'down', 'left', 'right']) if (held[k]) held[k] = { since: t, last: t };
+    for (const k of ['lb', 'rb', 'x']) delete held[k]; // still down from before: no repeat until pressed again
   }
   if (ctlMode === 'pass' && mode === 'page') {
     // The page owns the controller. Holding View + Menu together for a second hands it back.
@@ -343,7 +353,10 @@ function poll(t, dt) {
   for (let i = 0; i < NAMES.length && i < now.length; i++) {
     const name = NAMES[i];
     if (now[i] && !prev[i]) { held[name] = { since: t, last: t }; onButton(name, false); }
-    else if (now[i] && held[name] && ['up', 'down', 'left', 'right'].includes(name) && t - held[name].since > 380 && t - held[name].last > 90) {
+    // Directions repeat while held. With the on-screen keyboard open (mode 'forward'), LB/RB (move the text cursor)
+    // and X (delete) do too.
+    else if (now[i] && held[name] && (['up', 'down', 'left', 'right'].includes(name) || (mode === 'forward' && ['lb', 'rb', 'x'].includes(name))) &&
+      t - held[name].since > 380 && t - held[name].last > 90) {
       held[name].last = t; onButton(name, true);
     } else if (!now[i]) delete held[name];
   }
@@ -442,11 +455,27 @@ function svgIcon(d) {
   return { svg, path };
 }
 const PAUSE_D = 'M6 4h4.2v16H6zM13.8 4H18v16h-4.2z', PLAY_D = 'M7 4.2v15.6L20 12z', CLOSE_D = 'M6.4 5L5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z';
+// Chromium pauses a muted (or silent) video by itself as soon as its page is covered, and the new tab covers this
+// one a moment before the mini player question arrives. A video that was playing until the page went out of sight
+// still counts as playing, and starts again in the mini player. A video you paused yourself stays paused.
+let hiddenPause = { video: null, at: 0 };
+document.addEventListener('pause', (e) => {
+  if (e.target instanceof HTMLVideoElement && document.visibilityState === 'hidden') hiddenPause = { video: e.target, at: performance.now() };
+}, true);
+document.addEventListener('play', (e) => { if (e.target === hiddenPause.video) hiddenPause = { video: null, at: 0 }; }, true);
 function playingVideo() {
-  const v = [...document.querySelectorAll('video')].find((x) => !x.paused && !x.ended && x.readyState > 2 && x.offsetWidth > 120);
+  // readyState 2 or more: it has a picture to show. (Only 3 and up counted before, so a video that was still
+  // buffering when you switched tabs didn't go to the mini player.)
+  const shows = (x) => !x.ended && x.readyState >= 2 && x.offsetWidth > 120;
+  let v = [...document.querySelectorAll('video')].find((x) => !x.paused && shows(x));
+  let resume = false;
+  if (!v && hiddenPause.video && hiddenPause.video.isConnected && performance.now() - hiddenPause.at < 3000 && shows(hiddenPause.video) &&
+    hiddenPause.video.offsetWidth > innerWidth * 0.4) { // the page's main video, not a small muted preview (YouTube's thumbnails)
+    v = hiddenPause.video; resume = true;
+  }
   if (!v) return { why: 'no playing video: ' + [...document.querySelectorAll('video')].map((x) => `${x.paused ? 'paused' : 'playing'}/${x.readyState}/${x.offsetWidth}`).join(' ') };
   if (v.disablePictureInPicture) return { why: 'the site turned the mini player off for this video' };
-  return { v };
+  return { v, resume };
 }
 function buildMiniUi() {
   const host = document.createElement('couchdeck-mini');
@@ -514,6 +543,7 @@ ipcRenderer.on('mini:on', (_e, { id }) => {
     return ipcRenderer.send('mini:ready', { id, ok: false, why: 'could not lift the video: ' + e.message });
   }
   mini = { video: v, ui, hadPopover, scroll: { x: scrollX, y: scrollY }, mouse: false, pad: null, padAt: 0 };
+  if (found.resume) { hiddenPause = { video: null, at: 0 }; v.play().catch(() => {}); }
   const redraw = () => drawMini();
   mini.redraw = redraw;
   for (const ev of ['play', 'pause', 'playing']) v.addEventListener(ev, redraw);
@@ -639,3 +669,5 @@ addEventListener('DOMContentLoaded', () => setPointerHidden(true));
 // Moves we injected ourselves (to make hover effects work) land exactly on the controller cursor.
 function synthMove(e) { return Math.abs(e.clientX - cur.x) < 3 && Math.abs(e.clientY - cur.y) < 3; }
 requestAnimationFrame(loop);
+addEventListener('blur', () => { padActive = false; });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') padActive = false; });
