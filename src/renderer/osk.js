@@ -47,6 +47,7 @@
     render();
     window.Input.keyboardHook = physicalKey;
     window.Sound.play('select');
+    if (window.OSK.onChange) window.OSK.onChange();
   }
 
   function close(commit, submit) {
@@ -59,6 +60,7 @@
     if (commit) o.onDone && o.onDone(text, submit);
     else o.onCancel && o.onCancel();
     window.Sound.play(commit ? 'select' : 'back');
+    if (window.OSK.onChange) window.OSK.onChange();
   }
 
   function build() {

@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('deck', {
   minimize: () => ipcRenderer.send('app:minimize'),
   browser: {
     show: (v, leaving) => ipcRenderer.send('browser:show', v, !!leaving),
+    overlay: (open) => ipcRenderer.send('ui:overlay', !!open), // a launcher pop-up is open: the mini player moves up
     bounds: (b) => ipcRenderer.send('browser:bounds', b),
     open: (url, newTab = false) => ipcRenderer.send('browser:open', { url, newTab }),
     cmd: (cmd, extra = {}) => ipcRenderer.send('browser:cmd', { cmd, ...extra }),

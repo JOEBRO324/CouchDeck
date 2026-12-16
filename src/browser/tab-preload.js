@@ -1,6 +1,8 @@
 // Runs inside every web page in the embedded browser (sandboxed, isolated from the page's own scripts).
 // Gives the page a controller cursor: left stick moves it, right stick scrolls, D-pad jumps between links,
-// A clicks. Every other button is forwarded to the launcher UI (tabs, address bar, menus, keyboard).
+// A clicks, R3 (pressing the right stick in) opens the link under the cursor in a new tab. Every other button is
+// forwarded to the launcher UI (tabs, address bar, menus, keyboard).
+// It also turns the page into the mini player when you leave it while a video plays (see "mini player" below).
 const { ipcRenderer, webFrame } = require('electron');
 
 const DEAD = 0.18;
@@ -223,6 +225,9 @@ function pressA() {
   pressedUntil = performance.now() + 120;
   updateCursor();
   setTimeout(updateCursor, 130);
+  // Over the mini player (which sits on top of this page): A is for the mini player, not the page under it.
+  const m = overMini();
+  if (m) { ipcRenderer.send('page:mini-press', m); return; }
   const target = document.elementFromPoint(cur.x, cur.y);
   // Drop-downs open a native list the controller can't reach, so show the choices in the launcher instead.
   const sel = target && target.closest && target.closest('select');
@@ -294,7 +299,7 @@ function loop(t) {
   // is in front) the page only checks 5 times a second instead of every frame.
   if (focused) requestAnimationFrame(loop); else setTimeout(() => requestAnimationFrame(loop), 200);
   try {
-    if (focused) poll(t, dt);
+    if (focused && !mini) poll(t, dt);
     else padActive = false;
   } catch (e) { if (!loop.warned) { loop.warned = true; console.warn('CouchDeck controller:', e); } }
 }
@@ -377,6 +382,211 @@ function poll(t, dt) {
     else if (dir && t - held['s' + dir].since > 380 && t - held['s' + dir].last > 90) { held['s' + dir].last = t; forward(dir, true); }
   }
   updateCursor();
+  syncMiniHover(t);
+}
+
+// ---------- R3: open the link under the cursor in a new tab ----------
+// Like a middle click: the link opens in a tab behind this one. Links inside a frame from another site are looked up
+// by the main process (this script can't see into those frames). Anything that isn't a link: a short note, nothing else.
+function linkAt(doc, x, y) {
+  let el = doc.elementFromPoint(x, y);
+  while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+  if (el && el.tagName === 'IFRAME') {
+    let inner = null;
+    try { inner = el.contentDocument; } catch { /* another site */ }
+    const r = el.getBoundingClientRect();
+    const fx = x - r.left - el.clientLeft, fy = y - r.top - el.clientTop;
+    if (inner) return linkAt(inner, fx, fy);
+    return { frame: { x: fx, y: fy, src: el.src, index: [...document.querySelectorAll('iframe')].indexOf(el) } };
+  }
+  for (let n = el; n; n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null) {
+    if (n.localName !== 'a') continue;
+    if (n.namespaceURI === 'http://www.w3.org/2000/svg') {
+      const h = n.getAttribute('href') || n.getAttribute('xlink:href');
+      if (h) { try { return { url: new URL(h, doc.baseURI).href }; } catch { return { url: '' }; } }
+    } else if (n.href) return { url: String(n.href) };
+  }
+  return { url: '' };
+}
+function pressR3() {
+  pressedUntil = performance.now() + 120;
+  updateCursor();
+  setTimeout(updateCursor, 130);
+  if (overMini()) return; // the mini player has no links
+  // The cursor is a fat dot: when its very centre misses (the gap between two lines of a link), look a few pixels
+  // around it too.
+  let found = linkAt(document, cur.x, cur.y);
+  for (const [dx, dy] of [[0, -6], [0, 6], [-6, 0], [6, 0], [-5, -5], [5, -5], [-5, 5], [5, 5]]) {
+    if (found.url || found.frame) break;
+    found = linkAt(document, Math.min(innerWidth - 1, Math.max(0, cur.x + dx)), Math.min(innerHeight - 1, Math.max(0, cur.y + dy)));
+  }
+  if (found.frame) ipcRenderer.send('page:frame-link', found.frame);
+  else ipcRenderer.send('page:open-link', { url: found.url });
+}
+
+// ---------- mini player ----------
+// Leaving a tab while its video plays: the main process shrinks this page into the bottom-right corner and asks for
+// the video to be lifted above everything else on the page (the browser's "top layer", the same place a page's own
+// pop-ups go), where it fills the small window. A pause/play button and a close button show while the mouse or the
+// controller cursor is over it (and the play button stays while it's paused). Coming back to the tab puts the
+// video back where it was, and the page scrolls back to where you left it.
+let mini = null; // { video, host, ui, scroll, mouse, pad, padAt, timer }
+const SVG = 'http://www.w3.org/2000/svg';
+function svgIcon(d) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.style.cssText = 'width:52%;height:52%;display:block;fill:#fff;';
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', d);
+  svg.appendChild(path);
+  return { svg, path };
+}
+const PAUSE_D = 'M6 4h4.2v16H6zM13.8 4H18v16h-4.2z', PLAY_D = 'M7 4.2v15.6L20 12z', CLOSE_D = 'M6.4 5L5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z';
+function playingVideo() {
+  const v = [...document.querySelectorAll('video')].find((x) => !x.paused && !x.ended && x.readyState > 2 && x.offsetWidth > 120);
+  if (!v) return { why: 'no playing video: ' + [...document.querySelectorAll('video')].map((x) => `${x.paused ? 'paused' : 'playing'}/${x.readyState}/${x.offsetWidth}`).join(' ') };
+  if (v.disablePictureInPicture) return { why: 'the site turned the mini player off for this video' };
+  return { v };
+}
+function buildMiniUi() {
+  const host = document.createElement('couchdeck-mini');
+  host.setAttribute('popover', 'manual');
+  host.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;' +
+    'background:transparent;overflow:hidden;z-index:2147483647;display:block;cursor:default;';
+  const root = host.attachShadow({ mode: 'closed' });
+  const shade = document.createElement('div');
+  shade.style.cssText = 'position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,0) 38%,rgba(0,0,0,0) 62%,rgba(0,0,0,.45));' +
+    'opacity:0;transition:opacity .18s;';
+  const btn = document.createElement('div');
+  btn.style.cssText = 'position:absolute;left:50%;top:50%;width:21vmin;height:21vmin;min-width:44px;min-height:44px;transform:translate(-50%,-50%);' +
+    'border-radius:50%;background:rgba(18,18,22,.62);box-shadow:0 0 0 1.5px rgba(255,255,255,.55),0 6px 18px rgba(0,0,0,.45);' +
+    'display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .18s,transform .12s;';
+  const icon = svgIcon(PAUSE_D);
+  btn.appendChild(icon.svg);
+  const close = document.createElement('div');
+  close.style.cssText = 'position:absolute;right:6px;top:6px;width:30px;height:30px;border-radius:50%;background:rgba(18,18,22,.62);' +
+    'display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .18s;';
+  close.appendChild(svgIcon(CLOSE_D).svg);
+  const dot = document.createElement('div'); // the controller cursor, drawn here because the page under it is covered
+  dot.style.cssText = 'position:absolute;left:0;top:0;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;pointer-events:none;' +
+    'background:radial-gradient(circle,rgba(255,255,255,.95) 0 4px,rgba(91,140,255,.35) 5px 11px,rgba(91,140,255,0) 12px);' +
+    'box-shadow:0 0 0 2px rgba(255,255,255,.85),0 3px 10px rgba(0,0,0,.45);opacity:0;';
+  root.append(shade, btn, close, dot);
+  return { host, shade, btn, icon, close, dot };
+}
+function drawMini() {
+  if (!mini) return;
+  const { video, ui } = mini;
+  const over = mini.mouse || mini.pad;
+  const show = over || video.paused;
+  ui.icon.path.setAttribute('d', video.paused ? PLAY_D : PAUSE_D);
+  ui.btn.style.opacity = show ? '1' : '0';
+  ui.shade.style.opacity = show ? '1' : '0';
+  ui.close.style.opacity = over ? '1' : '0';
+  if (mini.pad) { ui.dot.style.opacity = '1'; ui.dot.style.transform = `translate(${mini.pad.x}px,${mini.pad.y}px)`; } else ui.dot.style.opacity = '0';
+}
+function overClose(x, y) { return x > innerWidth - 46 && y < 46; }
+function miniPress(x, y) {
+  if (!mini) return;
+  const v = mini.video;
+  if (overClose(x, y)) { v.pause(); endMini(); ipcRenderer.send('mini:gone'); return; }
+  if (v.paused) v.play().catch(() => {}); else v.pause();
+  mini.ui.btn.style.transform = 'translate(-50%,-50%) scale(.9)';
+  setTimeout(() => { if (mini) mini.ui.btn.style.transform = 'translate(-50%,-50%)'; }, 120);
+}
+ipcRenderer.on('mini:on', (_e, { id }) => {
+  if (mini) endMini();
+  const found = playingVideo();
+  if (!found.v) return ipcRenderer.send('mini:ready', { id, ok: false, why: found.why });
+  const v = found.v;
+  const ui = buildMiniUi();
+  const hadPopover = v.getAttribute('popover');
+  try {
+    v.setAttribute('data-couchdeck-mini', '');
+    v.setAttribute('popover', 'manual');
+    v.showPopover();
+    (document.body || document.documentElement).appendChild(ui.host);
+    ui.host.showPopover(); // after the video, so it sits above it
+  } catch (e) {
+    v.removeAttribute('data-couchdeck-mini');
+    if (hadPopover === null) v.removeAttribute('popover'); else v.setAttribute('popover', hadPopover);
+    ui.host.remove();
+    return ipcRenderer.send('mini:ready', { id, ok: false, why: 'could not lift the video: ' + e.message });
+  }
+  mini = { video: v, ui, hadPopover, scroll: { x: scrollX, y: scrollY }, mouse: false, pad: null, padAt: 0 };
+  const redraw = () => drawMini();
+  mini.redraw = redraw;
+  for (const ev of ['play', 'pause', 'playing']) v.addEventListener(ev, redraw);
+  ui.host.addEventListener('pointerenter', () => { if (mini) { mini.mouse = true; drawMini(); } });
+  ui.host.addEventListener('pointermove', () => { if (mini && !mini.mouse) { mini.mouse = true; drawMini(); } });
+  ui.host.addEventListener('pointerleave', () => { if (mini) { mini.mouse = false; drawMini(); } });
+  ui.host.addEventListener('click', (e) => { e.stopPropagation(); miniPress(e.clientX, e.clientY); });
+  for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'contextmenu']) ui.host.addEventListener(ev, (e) => { e.stopPropagation(); if (ev === 'dblclick' || ev === 'contextmenu') e.preventDefault(); });
+  // The site took the video away (or closed its pop-up layer): the mini player has nothing left to show.
+  mini.timer = setInterval(() => {
+    if (!mini) return;
+    if (!mini.video.isConnected || !mini.video.matches(':popover-open')) { endMini(); ipcRenderer.send('mini:gone'); return; }
+    if (mini.pad && performance.now() - mini.padAt > 3000) { mini.pad = null; drawMini(); } // controls fade when the cursor rests
+  }, 500);
+  drawMini();
+  const ratio = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
+  ipcRenderer.send('mini:ready', { id, ok: true, aspect: ratio });
+});
+function endMini() {
+  if (!mini) return;
+  const m = mini;
+  mini = null;
+  clearInterval(m.timer);
+  for (const ev of ['play', 'pause', 'playing']) m.video.removeEventListener(ev, m.redraw);
+  try { if (m.ui.host.matches(':popover-open')) m.ui.host.hidePopover(); } catch { /* gone */ }
+  m.ui.host.remove();
+  try { if (m.video.matches(':popover-open')) m.video.hidePopover(); } catch { /* gone */ }
+  m.video.removeAttribute('data-couchdeck-mini');
+  if (m.hadPopover === null) m.video.removeAttribute('popover'); else m.video.setAttribute('popover', m.hadPopover);
+  // The page is about to grow back to full size: put it back where you were reading.
+  const back = () => { if (Math.abs(scrollY - m.scroll.y) > 2 || Math.abs(scrollX - m.scroll.x) > 2) scrollTo(m.scroll.x, m.scroll.y); };
+  const until = performance.now() + 800;
+  const onResize = () => { if (performance.now() < until) back(); else removeEventListener('resize', onResize); };
+  addEventListener('resize', onResize);
+  setTimeout(() => { back(); removeEventListener('resize', onResize); }, 820);
+}
+ipcRenderer.on('mini:off', () => endMini());
+// The controller cursor of the page you're on, over this mini player (null: it left). In this page's pixels.
+ipcRenderer.on('mini:cursor', (_e, p) => {
+  if (!mini) return;
+  const z = zoom();
+  mini.pad = p ? { x: p.x / z, y: p.y / z } : null;
+  mini.padAt = performance.now();
+  drawMini();
+});
+ipcRenderer.on('mini:press', (_e, p) => {
+  if (!mini || !p) return;
+  const z = zoom();
+  mini.pad = { x: p.x / z, y: p.y / z };
+  mini.padAt = performance.now();
+  miniPress(p.x / z, p.y / z);
+  drawMini();
+});
+
+// The other side: on the page you're looking at, where the mini player sits (in this view's DIPs), so the
+// controller cursor can point at it. The mini player covers that part of the page.
+let miniRect = null;
+let miniHover = null;
+ipcRenderer.on('pad:mini-rect', (_e, r) => { miniRect = r && r.w > 0 && r.h > 0 ? r : null; if (!miniRect) miniHover = null; });
+function overMini() {
+  if (!miniRect || mode !== 'page' || ctlMode !== 'cursor') return null;
+  const z = zoom();
+  const x = cur.x * z - miniRect.x, y = cur.y * z - miniRect.y;
+  return x >= 0 && y >= 0 && x < miniRect.w && y < miniRect.h ? { x: Math.round(x), y: Math.round(y) } : null;
+}
+function syncMiniHover(t) {
+  if (!miniRect && !miniHover) return;
+  const idle = t - cur.shownAt > 6000; // the cursor faded out: so do the mini player's controls
+  const p = idle ? null : overMini();
+  if (p && miniHover && p.x === miniHover.x && p.y === miniHover.y) return;
+  if (!p && !miniHover) return;
+  miniHover = p;
+  ipcRenderer.send('page:mini-cursor', p);
 }
 
 const KEYS = { up: 'Up', down: 'Down', left: 'Left', right: 'Right', a: 'Return', b: 'Escape' };
@@ -390,6 +600,7 @@ function onButton(name, repeat) {
   if (name === 'a') return pressA();
   if (['up', 'down', 'left', 'right'].includes(name)) return jump(name);
   if (name === 'ls') { sendInput('click', { button: 'right' }); return; }
+  if (name === 'rs') { pressR3(); return; }
   if (name === 'b') {
     // Inside a page, B goes back; if a page dialog is focused, B sends Escape first.
     const a = deepActive();
