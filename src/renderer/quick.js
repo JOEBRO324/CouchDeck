@@ -13,6 +13,9 @@
   })();
   const q = { volume: null, mute: false, outputs: [], battery: '', inGame: false, game: null, helper: false, bt: null };
   let mode = 'main'; // or 'output' (the list of sound outputs), or 'bt' (Pair a Bluetooth device)
+  // Close game: 'close' (are you sure?), 'closing' (waiting for it), 'stuck' (still open), 'notfound' (no program found)
+  const CLOSE_MODES = ['close', 'closing', 'stuck', 'notfound'];
+  let closeInfo = {}; // { what, reason } from the last check
   // Pair a Bluetooth device: the state comes from the main process (bluetooth.js), the rows from btview.js.
   let btState = null;
   let btUi = {};
@@ -34,11 +37,29 @@
       return list;
     }
     if (mode === 'output') {
-      for (const o of q.outputs) list.push({ key: 'o:' + o.id, label: o.name, value: o.isDefault ? '✓' : '', run: () => { deck.quick.output(o.id); mode = 'main'; focus = q.inGame ? 3 : 2; render(); } });
+      for (const o of q.outputs) list.push({ key: 'o:' + o.id, label: o.name, value: o.isDefault ? '✓' : '', run: () => { deck.quick.output(o.id); backToMain('output'); } });
       if (!q.outputs.length) list.push({ key: 'none', label: 'No sound outputs found', run: () => {} });
       return list;
     }
+    if (mode === 'close') {
+      list.push({ key: 'close:yes', label: 'Close game', value: closeInfo.what || '', danger: true, run: () => closeGame('polite') });
+      list.push({ key: 'close:no', label: 'Cancel', run: () => backToMain('closegame') });
+      return list;
+    }
+    if (mode === 'closing') { list.push({ key: 'closing', label: 'Waiting for it to close…', run: () => {} }); return list; }
+    if (mode === 'stuck') {
+      list.push({ key: 'stuck:back', label: '▶  Back to the game', primary: true, run: resume });
+      list.push({ key: 'stuck:force', label: 'Force close', value: 'Unsaved is lost', danger: true, run: () => closeGame('force') });
+      list.push({ key: 'stuck:wait', label: 'Keep waiting', run: () => closeGame('wait') });
+      return list;
+    }
+    if (mode === 'notfound') {
+      list.push({ key: 'nf:back', label: '▶  Back to the game', primary: true, run: resume });
+      list.push({ key: 'nf:ok', label: 'OK', run: () => backToMain('closegame') });
+      return list;
+    }
     if (q.inGame) list.push({ key: 'resume', label: q.game ? `▶  Resume ${q.game}` : '▶  Resume game', primary: true, run: resume });
+    if (q.inGame) list.push({ key: 'closegame', label: 'Close game', run: askClose });
     if (q.helper) {
       list.push({ key: 'volume', label: `Volume ${q.volume === null ? '' : Math.round(q.volume * 100) + '%'}`, slider: true, muted: q.mute, run: () => deck.quick.mute(!q.mute) });
       list.push({ key: 'mute', label: q.mute ? 'Sound is muted' : 'Mute', value: q.mute ? 'Unmute' : '', run: () => deck.quick.mute(!q.mute) });
@@ -58,11 +79,12 @@
   let renderedKeys = [];
   function render() {
     $('#clock').textContent = clockText(new Date());
-    $('#game').textContent = q.inGame && q.game ? `Playing ${q.game}` : '';
+    $('#game').textContent = q.inGame && q.game ? `Playing ${q.game}${q.playingMins >= 1 ? '  ·  ' + minsText(q.playingMins) : ''}` : '';
     const bv = mode === 'bt' ? window.BtView.view(btState, btUi) : null;
-    $('#title').textContent = mode === 'output' ? 'Play sound on' : bv ? bv.title : '';
+    const ct = closeText();
+    $('#title').textContent = mode === 'output' ? 'Play sound on' : bv ? bv.title : ct ? ct.title : '';
     const note = $('#note');
-    note.textContent = bv ? bv.note : '';
+    note.textContent = bv ? bv.note : ct ? ct.note : '';
     if (bv && bv.pin) { const p = document.createElement('span'); p.className = 'pin'; p.textContent = bv.pin; note.appendChild(p); }
     renderBattery();
     const box = $('#items');
@@ -93,7 +115,7 @@
     const hint = (color, glyph, text) => { const s = document.createElement('span'); const b = document.createElement('b'); b.style.background = color; b.textContent = glyph; s.append(b, text); hints.appendChild(s); };
     hint('#3fb950', 'A', 'Select');
     if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Adjust');
-    hint('#e5534b', 'B', mode === 'main' ? 'Close' : 'Back');
+    if (mode !== 'closing') hint('#e5534b', 'B', mode === 'main' ? 'Close' : 'Back');
     mark();
   }
   function mark() {
@@ -101,6 +123,50 @@
       el.classList.toggle('focused', i === focus);
       if (i === focus && mode === 'bt') el.scrollIntoView({ block: 'nearest' });
     });
+  }
+
+  function minsText(m) {
+    const h = Math.floor(m / 60), r = m % 60;
+    return h ? `${h} h${r ? ` ${r} min` : ''}` : `${r} min`;
+  }
+  // Back to the main list, on the row this came from.
+  function backToMain(key) {
+    mode = 'main'; renderedKeys = [];
+    focus = Math.max(0, items().findIndex((it) => it.key === key));
+    render();
+  }
+
+  // ---------- Close game ----------
+  function closeText() {
+    const g = q.game || 'the game';
+    if (mode === 'close') return { title: `Close ${g}?`, note: 'Anything you haven\'t saved will be lost.' };
+    if (mode === 'closing') return { title: `Closing ${g}…`, note: 'If the game asks whether to quit, go back to it to answer.' };
+    if (mode === 'stuck') return { title: `${g} is still open`, note: 'It may be asking whether you want to quit. Go back to answer it, or force it to close.' };
+    if (mode === 'notfound') return { title: `CouchDeck can't close ${g}`, note: closeInfo.reason === 'helper' ? 'CouchDeck\'s Windows helper isn\'t running right now. Close it from the game\'s own menu.' : 'CouchDeck couldn\'t find the game\'s program. Close it from the game\'s own menu.' };
+    return null;
+  }
+  let closeAsk = 0;
+  async function askClose() {
+    const ask = ++closeAsk;
+    const info = await deck.game.closeCheck().catch(() => ({ reason: 'helper' }));
+    if (ask !== closeAsk || !isOpen || mode !== 'main') return; // the menu moved on meanwhile
+    if (info.reason === 'nogame') { q.inGame = false; render(); return; }
+    closeInfo = info;
+    mode = info.reason ? 'notfound' : 'close';
+    renderedKeys = [];
+    focus = mode === 'close' ? 1 : 0; // on Cancel: a stray A press must not close the game
+    render();
+  }
+  async function closeGame(how) {
+    mode = 'closing'; focus = 0; renderedKeys = [];
+    render();
+    const r = await deck.game.close(how).catch(() => 'helper');
+    if (!CLOSE_MODES.includes(mode)) return; // the menu was closed and opened again meanwhile
+    if (r === 'closed' || r === 'nogame') { mode = 'main'; return; } // CouchDeck comes forward and puts this menu away
+    if (r === 'stuck') mode = 'stuck';
+    else { closeInfo = { reason: r }; mode = 'notfound'; }
+    focus = 0; renderedKeys = [];
+    if (isOpen) render();
   }
 
   let wakeTimer = null;
@@ -239,8 +305,10 @@
     if (name === 'down') { focus = (focus + 1) % list.length; btMoved = mode === 'bt'; mark(); return; }
     const cur = list[focus];
     if (mode === 'bt' && (name === 'b' || name === 'start')) { btAct(window.BtView.backAct(btState, btUi)); return; }
+    if (CLOSE_MODES.includes(mode) && (name === 'b' || name === 'start')) { if (mode !== 'closing') backToMain('closegame'); return; }
+    if (mode === 'closing' && name === 'a') return;
     if (name === 'left' || name === 'right') {
-      if (mode === 'bt') return;
+      if (mode !== 'main') return;
       // Left/right only ever change the row you're on; they never move up or down.
       if (cur && cur.key === 'volume') changeVolume(name === 'left' ? -0.05 : 0.05);
       else if (cur && cur.key === 'output' && q.outputs.length > 1) {
@@ -253,7 +321,7 @@
       return;
     }
     if (name === 'a' && cur) { cur.run(); return; }
-    if (name === 'b' || name === 'start') { if (mode === 'output') { mode = 'main'; focus = q.inGame ? 3 : 2; render(); } else close(); }
+    if (name === 'b' || name === 'start') { if (mode === 'output') backToMain('output'); else close(); }
   }
 
   // A click on the dimmed area outside the menu closes it, like Steam's overlay.
