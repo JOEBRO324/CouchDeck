@@ -817,9 +817,12 @@
     acts.innerHTML = '';
     acts.dataset.row = 'actions';
     const steamGame = g.source === 'Steam' && /^steam:\d+$/.test(g.id);
+    const running = !!(runningGame && runningGame.id === g.id);
     const items = [
       // Still downloading (or being removed) in Steam: what Steam is doing instead of Play.
-      g.install ? ['status', '⏳  ' + installText(g.install)] : ['play', g.stream ? '▶  Stream' : '▶  Play'],
+      // Already running (started from CouchDeck): back to it, or close it.
+      running ? ['resume', '▶  Resume'] : g.install ? ['status', '⏳  ' + installText(g.install)] : ['play', g.stream ? '▶  Stream' : '▶  Play'],
+      ...(running ? [['closegame', 'Close game']] : []),
       ...(g.stream ? [['install', '⬇  Install']] : []),
       ['fav', g.favorite ? '★  Remove from favorites' : '☆  Add to favorites'],
       ...(g.stream ? [['steampage', 'Show in Steam']] : []),
@@ -831,7 +834,7 @@
     ];
     items.forEach(([a, t]) => {
       const b = document.createElement('button');
-      b.className = 'btn focusable' + (a === 'play' || a === 'status' ? ' primary' : '');
+      b.className = 'btn focusable' + (a === 'play' || a === 'status' || a === 'resume' ? ' primary' : '');
       b.dataset.action = 'd-' + a;
       b.textContent = t;
       acts.appendChild(b);
@@ -864,6 +867,55 @@
       const why = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
       toast(`Couldn't launch ${g.name}: ${why}`, 5000);
     }
+  }
+
+  // ---------- Close game ----------
+  // The game CouchDeck started that is still running ({ id, name }), for Resume / Close game on its page.
+  let runningGame = null;
+  deck.game.onSession((g) => {
+    runningGame = g || null;
+    // Its page is open: swap Play for Resume / Close game (or back).
+    if (state.overlay === 'details' && state.detailsGame) openDetails(state.detailsGame, { silent: true });
+  });
+  // Same steps as the quick menu over a game: are you sure, then the polite close (the game may ask "Quit?"),
+  // then, if it's still open, force close or back to the game. Cancel is focused first, so a stray A press can't
+  // close the game.
+  async function closeGameFlow() {
+    const info = await deck.game.closeCheck().catch(() => ({ reason: 'helper' }));
+    if (info.reason === 'nogame') { closeOverlay({ silent: true }); toast('The game has already closed'); return; }
+    const g = info.name || 'the game';
+    if (info.reason) { cantClose(g, info.reason); return; }
+    openMenu(`Close ${g}?`, [
+      { label: info.what ? `Close game (${info.what})` : 'Close game', danger: true, keep: true, run: () => runClose('polite', g) },
+      { label: 'Cancel', run: () => {} },
+    ], { body: { intro: 'Anything you haven\'t saved will be lost.' }, start: 1 });
+  }
+  let closingTitle = null;
+  async function runClose(how, g) {
+    const title = `Closing ${g}…`;
+    closingTitle = title;
+    openMenu(title, [{ label: '▶  Back to the game', keep: true, run: () => { closingTitle = null; closeOverlay({ silent: true }); deck.quick.resume(); } }],
+      { body: { intro: 'If the game asks whether to quit, go back to it to answer.' } });
+    const r = await deck.game.close(how).catch(() => 'helper');
+    const stillHere = closingTitle === title && state.overlay === 'menu' && $('#menu-title').textContent === title;
+    closingTitle = null;
+    if (r === 'closed' || r === 'nogame') { if (stillHere) closeOverlay({ silent: true }); return; }
+    if (!stillHere) return; // gone back to the game, or moved on: the quick menu can start again from there
+    if (r === 'stuck') {
+      openMenu(`${g} is still open`, [
+        { label: '▶  Back to the game', run: () => deck.quick.resume() },
+        { label: 'Force close (unsaved progress is lost)', danger: true, keep: true, run: () => runClose('force', g) },
+        { label: 'Keep waiting', keep: true, run: () => runClose('wait', g) },
+      ], { body: { intro: 'It may be asking whether you want to quit. Go back to answer it, or force it to close.' } });
+      return;
+    }
+    cantClose(g, r);
+  }
+  function cantClose(g, reason) {
+    openMenu(`CouchDeck can't close ${g}`, [
+      { label: '▶  Back to the game', run: () => deck.quick.resume() },
+      { label: 'OK', run: () => {} },
+    ], { body: { intro: reason === 'helper' ? 'CouchDeck\'s Windows helper isn\'t running right now. Close it from the game\'s own menu.' : 'CouchDeck couldn\'t find the game\'s program. Close it from the game\'s own menu.' } });
   }
 
   // ---------- overlays ----------
@@ -960,7 +1012,7 @@
     const now = new Date();
     $('#quick-clock').textContent = clockText(now);
     renderBattery();
-    $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}` : '';
+    $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}${quick.playingMins >= 1 ? '  ·  ' + playtimeText(quick.playingMins * 60) : ''}` : '';
     const box = $('#quick-items');
     const focusedKey = state.overlayFocus && state.overlayFocus.dataset.q;
     box.innerHTML = '';
@@ -978,6 +1030,7 @@
       return b;
     };
     if (quick.inGame) add('resume', '▶  Resume game', '', () => { closeOverlay({ silent: true }); deck.quick.resume(); }, 'primary');
+    if (quick.inGame) add('closegame', 'Close game', '', () => closeGameFlow());
     if (quick.helper) {
       const sl = document.createElement('span'); sl.className = 'q-slider';
       const bar = document.createElement('b'); bar.style.width = `${Math.round((quick.volume ?? 0) * 100)}%`; sl.appendChild(bar);
@@ -2216,6 +2269,8 @@
       case 'power': powerAction(el.dataset.value); break;
       case 'filter': state.libFilter = el.dataset.value; renderLibrary(); window.Sound.play('select'); break;
       case 'd-play': { const g = state.detailsGame; closeOverlay({ silent: true }); launchGame(g); break; }
+      case 'd-resume': closeOverlay({ silent: true }); deck.quick.resume(); break;
+      case 'd-closegame': closeGameFlow(); break;
       case 'd-guides': openWeb(`${state.detailsGame.name} guide`, true); break;
       case 'd-install': installFlow(state.detailsGame); break;
       case 'd-uninstall': uninstallGameFlow(state.detailsGame, !!state.detailsGame.install); break;

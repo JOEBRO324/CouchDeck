@@ -182,6 +182,8 @@ function scanSteam() {
           lastPlayed: Number(st.LastPlayed || 0) * 1000, // 0 = never played (LastUpdated is the patch date, not play time)
           sizeBytes: Number(st.SizeOnDisk || 0),
           storePlaytime: played[id] || 0, // seconds, from Steam
+          // The game's own folder: its programs are the ones "Close game" closes (see gameproc.js).
+          installDir: st.installdir ? path.join(lib, 'steamapps', 'common', st.installdir) : '',
           // Local cache first (works offline), Steam CDN as fallback.
           cover: firstExisting([path.join(cache, 'library_600x900.jpg'), ...findInDir(cache, /library_600x900/)]) ||
             `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`,
@@ -260,6 +262,7 @@ function epicGame({ appName, name, namespace, itemId, installLocation, exe, size
     cover: null,
     hero: null,
     iconPath: installLocation && exe ? path.join(installLocation, exe) : '',
+    installDir: installLocation || '',
     watchExe: exe ? [path.basename(exe)] : undefined, // lets CouchDeck come back to the front when the game closes
     launch: { type: 'url', url: `com.epicgames.launcher://apps/${encodeURIComponent(id)}?action=launch&silent=true` },
   };
@@ -457,6 +460,7 @@ function scanBattleNet() {
       launch: { type: 'exe', path: clientExe, args: [known && known[2] ? `--exec=launch ${known[2]}` : `--game=${uid}`], viaLauncher: true },
       watchExe: known ? known[3] : [],
       artKey: known ? known[0] : '', // used to find cover art (see artwork.js)
+      installDir: e.InstallLocation || '',
       iconPath: (e.DisplayIcon || '').replace(/^"|"?,-?\d+$|"$/g, ''),
     });
   }
@@ -479,6 +483,7 @@ function scanGog() {
       games.push({
         id: `gog:${id}`, name: e.gameName, source: 'GOG', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
         iconPath: e.exe,
+        installDir: e.path || path.dirname(e.exe),
         launch: { type: 'exe', path: e.exe, args: (e.launchParam || '').trim() ? splitArgs(e.launchParam) : [], cwd: e.workingDir || undefined },
       });
     }
@@ -500,7 +505,7 @@ function scanUbisoft() {
     if (!fs.existsSync(dir)) { log(`Ubisoft: ${id}: folder missing (${dir})`); continue; }
     const name = names[id] || prettyFolder(path.basename(dir.replace(/\\+$/, '')));
     log(`Ubisoft: ${name}: added`);
-    games.push({ id: `ubisoft:${id}`, name, source: 'Ubisoft', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null, launch: { type: 'url', url: `uplay://launch/${id}/0` } });
+    games.push({ id: `ubisoft:${id}`, name, source: 'Ubisoft', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null, installDir: dir, launch: { type: 'url', url: `uplay://launch/${id}/0` } });
   }
   if (process.platform === 'win32') log(`Ubisoft: ${games.length} game(s) found`);
   return games;
@@ -521,6 +526,7 @@ function scanEA() {
     games.push({
       id: `ea:${ids[0]}`, name: e.DisplayName, source: 'EA', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
       iconPath: (e.DisplayIcon || '').replace(/^"|"?,\s*-?\d+$|"$/g, ''),
+      installDir: e.InstallLocation,
       launch: { type: 'url', url: `origin2://game/launch?offerIds=${encodeURIComponent(ids.join(','))}&autoDownload=1` },
     });
   }
@@ -562,6 +568,7 @@ function scanXbox() {
           games.push({
             id: `xbox:${x.pfn}`, name, source: 'Xbox', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
             iconPath: x.exe && x.dir ? path.join(x.dir, x.exe) : '',
+            installDir: x.dir || '',
             watchExe: x.exe ? [path.basename(x.exe)] : undefined,
             launch: { type: 'appsfolder', target: `shell:AppsFolder\\${x.pfn}!${x.app}` },
           });

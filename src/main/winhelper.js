@@ -270,6 +270,76 @@ public static class CDBox {
   }
 }
 
+// A game's running programs, for "Close game" and for telling when a game started through a store's launcher ends.
+// Find() lists the programs whose full path is inside one of the game's folders, is one of its exact programs, or
+// has one of its program names, plus the program behind "hint" (the window that was in front when the quick menu
+// opened). CouchDeck itself decides which of them are the game (gameproc.js). Close() asks their windows to close,
+// the same as Alt+F4, so the game can save or ask first.
+public class CDProc { public int pid; public string path; public bool window; public bool hint; }
+public static class CDProcs {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder s, ref int size);
+  static string PathOf(int pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION: allowed for most programs, games included
+    if (h == IntPtr.Zero) return null;
+    try { var sb = new System.Text.StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+    finally { CloseHandle(h); }
+  }
+  // Programs that have a visible top-level window (not owned by another window).
+  static Dictionary<int, bool> Windowed() {
+    var d = new Dictionary<int, bool>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true; // 4 = GW_OWNER
+      uint pid; GetWindowThreadProcessId(h, out pid); if (pid != 0) d[(int)pid] = true; return true;
+    }, IntPtr.Zero);
+    return d;
+  }
+  static string Low(string s) { return (s ?? "").Trim().Replace('/', '\\').TrimEnd('\\').ToLowerInvariant(); }
+  public static CDProc[] Find(string[] dirs, string[] paths, string[] names, long hint) {
+    var list = new List<CDProc>();
+    var wins = Windowed();
+    int hintPid = 0;
+    if (hint != 0) { uint hp; GetWindowThreadProcessId(new IntPtr(hint), out hp); hintPid = (int)hp; }
+    var ds = new List<string>(); foreach (string d in dirs ?? new string[0]) { string x = Low(d); if (x.Length > 3) ds.Add(x + "\\"); }
+    var ps = new List<string>(); foreach (string p in paths ?? new string[0]) { string x = Low(p); if (x.Length > 3) ps.Add(x); }
+    var ns = new List<string>(); foreach (string n in names ?? new string[0]) { string x = Low(n); if (x.Length > 0) ns.Add(x); }
+    int me = System.Diagnostics.Process.GetCurrentProcess().Id;
+    foreach (var p in System.Diagnostics.Process.GetProcesses()) {
+      int pid = p.Id; p.Dispose();
+      if (pid <= 4 || pid == me) continue;
+      bool isHint = pid == hintPid;
+      if (ds.Count == 0 && ps.Count == 0 && ns.Count == 0 && !isHint) continue;
+      string full = PathOf(pid); if (full == null) continue;
+      string low = full.ToLowerInvariant();
+      string file = System.IO.Path.GetFileName(low);
+      bool hit = isHint || ps.Contains(low) || ns.Contains(file);
+      if (!hit) foreach (string d in ds) if (low.StartsWith(d)) { hit = true; break; }
+      if (!hit) continue;
+      list.Add(new CDProc { pid = pid, path = full, window = wins.ContainsKey(pid), hint = isHint });
+    }
+    return list.ToArray();
+  }
+  // WM_CLOSE to each visible main window of these programs. Returns how many windows were asked.
+  public static int Close(int[] pids) {
+    var want = new Dictionary<int, bool>(); foreach (int p in pids ?? new int[0]) want[p] = true;
+    int n = 0;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (want.ContainsKey((int)pid)) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); n++; }
+      return true;
+    }, IntPtr.Zero);
+    return n;
+  }
+}
+
 public class CDOutput { public string id; public string name; public bool isDefault; }
 
 public static class CDAudio {
@@ -335,6 +405,8 @@ while ($true) {
           if ([bool]$cmd.value) { [CDBox]::Start([string]$cmd.name); $boxUntil = [DateTime]::UtcNow.Ticks + 3000000000; $boxGoneSaid = $false } else { [CDBox]::Stop() }
           Say @{ type = 'log'; message = "steam box $([bool]$cmd.value)" }
         }
+        'procs'  { $list = [CDProcs]::Find([string[]]@($cmd.dirs | Where-Object { $_ }), [string[]]@($cmd.paths | Where-Object { $_ }), [string[]]@($cmd.names | Where-Object { $_ }), [long]$cmd.hint); Say @{ type = 'procs'; id = $cmd.id; list = @($list) } }
+        'closewin' { $n = [CDProcs]::Close([int[]]@($cmd.pids | Where-Object { $_ })); Say @{ type = 'closewin'; id = $cmd.id; count = $n } }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
       }
     } catch { Say @{ type = 'error'; message = "$_" } }
@@ -420,7 +492,7 @@ function start(dir) {
       try {
         const msg = JSON.parse(line);
         if (msg.type === 'ready') ready = true;
-        if (msg.type !== 'audio' && msg.type !== 'battery' && msg.type !== 'buttons') log(line);
+        if (msg.type !== 'audio' && msg.type !== 'battery' && msg.type !== 'buttons' && msg.type !== 'procs') log(line); // procs: program paths, every few seconds during some games
         emit(msg);
       } catch { /* partial or odd line */ }
     }
@@ -448,6 +520,8 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'mute') f.mute = cmd.value;
   if (cmd.cmd === 'output') f.out = cmd.value;
   if (cmd.cmd === 'battery') return setTimeout(() => emit({ type: 'battery', value: '2:2' }), 30);
+  if (cmd.cmd === 'procs') return setTimeout(() => emit({ type: 'procs', id: cmd.id, list: [] }), 30);
+  if (cmd.cmd === 'closewin') return setTimeout(() => emit({ type: 'closewin', id: cmd.id, count: 0 }), 30);
   if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
   if (cmd.cmd === 'steambox') { // test hook: Steam's box shows, then closes (COUCHDECK_FAKE_BOX=ms it stays up)
     if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); fakeState.boxWin = setTimeout(() => emit({ type: 'boxwin', title: `Install - ${cmd.name || 'game'}`, match: 'title matches' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
@@ -467,7 +541,24 @@ function send(cmd) {
   if (!proc || !ready) return false;
   try { proc.stdin.write(JSON.stringify(cmd) + '\n'); return true; } catch { return false; }
 }
+// A command that answers: resolves with the helper's reply (same type and id), or null if it didn't come in time,
+// the helper isn't running, or it stopped meanwhile.
+let nextId = 0;
+function request(cmd, ms = 4000) {
+  return new Promise((resolve) => {
+    const id = ++nextId;
+    let timer = null;
+    const done = (v) => { clearTimeout(timer); listeners = listeners.filter((f) => f !== hear); resolve(v); };
+    const hear = (msg) => {
+      if (msg && msg.type === cmd.cmd && Number(msg.id) === id) done(msg);
+      else if (msg && msg.type === 'stopped') done(null);
+    };
+    listeners.push(hear);
+    timer = setTimeout(() => done(null), ms);
+    if (!send({ ...cmd, id })) done(null);
+  });
+}
 function stop() { stopping = true; if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; ready = false; } }
 function isReady() { return ready; }
 
-module.exports = { logPath, start, startFake, fakeAddOutput, stop, on, send, isReady };
+module.exports = { logPath, start, startFake, fakeAddOutput, stop, on, send, request, isReady };

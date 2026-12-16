@@ -5,6 +5,7 @@ const fs = require('fs');
 const { exec, execFile } = require('child_process');
 const library = require('./library');
 const winhelper = require('./winhelper');
+const gameproc = require('./gameproc');
 const bluetooth = require('./bluetooth');
 const discord = require('./discord');
 const steamstream = require('./steamstream');
@@ -78,6 +79,7 @@ const DEFAULT_SETTINGS = {
   ],
   recent: {}, // gameId -> timestamp of last launch from CouchDeck
   playtime: {}, // gameId -> seconds played, counted by CouchDeck
+  playtimeExtra: {}, // Steam games: { base, add } = Steam's total when CouchDeck counted, and the seconds counted since
   favorites: [], // gameIds
   wakePc: null, // { mac, ip, name, auto }: the PC Steam streams from, woken before a Stream game (wol.js)
 };
@@ -101,7 +103,7 @@ function loadSettings() {
   }
   // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-  for (const k of ['recent', 'playtime']) if (!isObj(settings[k])) settings[k] = {};
+  for (const k of ['recent', 'playtime', 'playtimeExtra']) if (!isObj(settings[k])) settings[k] = {};
   for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
   // First-run setup: only for a brand-new install; people updating from an older version skip it.
   if (settings.setupDone === undefined) settings.setupDone = existed;
@@ -795,7 +797,7 @@ ipcMain.handle('lib:scan', async (_e, opts = {}) => {
   games = scannedGames.filter((g) => !hidden.has(g.source));
   for (const g of games) {
     if (settings.recent[g.id]) g.lastPlayed = Math.max(g.lastPlayed || 0, settings.recent[g.id]);
-    g.playtime = Math.max(g.storePlaytime || 0, (settings.playtime || {})[g.id] || 0); // seconds
+    g.playtime = shownPlaytime(g); // seconds
     g.favorite = (settings.favorites || []).includes(g.id);
   }
   artwork.apply(games, USER_DATA(), (found) => sendUi('lib:art', found)); // Battle.net / Epic covers
@@ -870,12 +872,29 @@ ipcMain.handle('lib:launch', async (_e, id) => {
 // launcher while it has focus. So we watch the game and pull the launcher back to the front when it ends.
 let gameSession = null;
 const pollEvery = () => (extremeMode() ? 8000 : liteMode() ? 5000 : 3000);
+function markRunning(s) {
+  s.seenRunning = true;
+  s.runningSince = Date.now();
+  if (!s.firstSeen) s.firstSeen = s.runningSince; // for "Playing for 42 min" (runningSince restarts at each save)
+}
+// The game is over (or we stopped waiting for it): tell the launcher, which swaps Resume / Close game back to Play.
+function endSession() {
+  if (!gameSession) return;
+  gameSession = null;
+  discord.setPlaying(null);
+  sendUi('game:session', null);
+}
 function watchGame(game, child) {
-  const s = { game, started: Date.now(), seenRunning: false };
+  const s = { game, started: Date.now(), seenRunning: false, child: child || null };
   gameSession = s;
   bugreport.note('game', `started ${game.name} (${game.source || 'game'})`);
   discord.setPlaying(game, settings.discordPresence !== false); // "Playing <game> via CouchDeck" on Discord
-  if (child) { s.seenRunning = true; s.runningSince = Date.now(); child.once('exit', () => { if (gameSession === s) returnToLauncher(); }); return; }
+  sendUi('game:session', { id: game.id, name: game.name });
+  if (child) {
+    markRunning(s);
+    child.once('exit', () => { s.childGone = true; if (gameSession === s) returnToLauncher(); });
+    return;
+  }
   // Games started through a launcher (Battle.net): watch for the game's own process instead.
   if (game.watchExe && game.watchExe.length && process.platform === 'win32') {
     const names = game.watchExe.map((n) => n.toLowerCase());
@@ -884,9 +903,9 @@ function watchGame(game, child) {
       execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
         if (gameSession !== s) return;
         const running = !err && String(out).toLowerCase().split(/\r?\n/).some((l) => names.includes((l.match(/^"([^"]+)"/) || [])[1]));
-        if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
+        if (running && !s.seenRunning) { markRunning(s); }
         if (s.seenRunning && !running) return returnToLauncher();
-        if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; discord.setPlaying(null); return; }
+        if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
         setTimeout(pollExe, pollEvery());
       });
     };
@@ -894,7 +913,8 @@ function watchGame(game, child) {
     return;
   }
   const steamId = game.id.startsWith('steam:') ? game.id.slice(6) : null;
-  if (!steamId || process.platform !== 'win32') return; // Epic/links: we can't tell when they end; window focus still works
+  if (process.platform !== 'win32') return;
+  if (!steamId) { watchByFolder(s); return; }
   // Steam sets HKCU\Software\Valve\Steam\RunningAppID while a game runs.
   const poll = () => {
     if (gameSession !== s) return;
@@ -902,14 +922,125 @@ function watchGame(game, child) {
       if (gameSession !== s) return;
       const m = !err && String(out).match(/RunningAppID\s+REG_DWORD\s+0x([0-9a-f]+)/i);
       const running = m ? parseInt(m[1], 16) : 0;
-      if (running && !s.seenRunning) { s.seenRunning = true; s.runningSince = Date.now(); }
+      if (running && !s.seenRunning) { markRunning(s); }
       if (s.seenRunning && !running) return returnToLauncher();
       // Gave up waiting for the game to start (cancelled, failed update...): stop watching after 10 minutes.
-      if (!s.seenRunning && Date.now() - s.started > 600000) { gameSession = null; discord.setPlaying(null); return; }
+      if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
       setTimeout(poll, pollEvery());
     });
   };
   setTimeout(poll, pollEvery());
+}
+// Epic (without a known game program), Ubisoft, EA, Xbox, GOG and custom shortcuts: the game is running while a
+// program from its install folder (or the shortcut's program) is. This is what counts their playtime and brings
+// CouchDeck back when they close. The Windows helper does the looking, in one quick pass over the running programs.
+function watchByFolder(s) {
+  if (!gameproc.hasTargets(gameTargets(s))) return; // a web link or an unknown launcher: no way to tell when it ends
+  let misses = 0;
+  const poll = async () => {
+    if (gameSession !== s) return;
+    const list = winhelper.isReady() ? await gameProcs(s, { useHint: false }) : null;
+    if (gameSession !== s) return;
+    if (list) {
+      const running = list.length > 0;
+      if (running && !s.seenRunning) markRunning(s);
+      misses = running ? 0 : misses + 1;
+      // Two looks in a row, so a game that restarts itself (a launcher handing over to the game) isn't taken as closed.
+      if (s.seenRunning && misses >= 2) return returnToLauncher();
+    }
+    if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
+    setTimeout(poll, pollEvery());
+  };
+  setTimeout(poll, pollEvery());
+}
+// What to look for to find the game's programs (gameproc.js). Worked out once per game session.
+function gameTargets(s) {
+  if (s.targets) return s.targets;
+  const l = s.game.launch || {};
+  let shortcutTarget = '';
+  if (l.type === 'exe' && /\.lnk$/i.test(l.path || '') && process.platform === 'win32') {
+    try { shortcutTarget = shell.readShortcutLink(l.path).target || ''; } catch { /* not a readable shortcut */ }
+  }
+  s.targets = gameproc.targets(s.game, { childPath: s.child ? l.path : '', shortcutTarget });
+  return s.targets;
+}
+// The game's running programs: [{ pid, path, window }], or null when that can't be told right now (the helper
+// isn't running or didn't answer). useHint: also take the program whose window was in front when the quick menu
+// opened, if nothing else is found (for games CouchDeck knows no folder for).
+async function gameProcs(s, { useHint = true } = {}) {
+  const t = gameTargets(s);
+  if (process.platform === 'win32' && winhelper.isReady()) {
+    const hint = useHint && s.window ? String(s.window) : '0';
+    if (!gameproc.hasTargets(t) && hint === '0') return [];
+    const r = await winhelper.request({ cmd: 'procs', dirs: t.dirs, paths: t.paths, names: t.names, hint });
+    if (!r) return null;
+    return gameproc.pick(r.list, t, { useHint });
+  }
+  // Without the helper (or away from Windows): only a game CouchDeck started itself.
+  if (s.child && !s.childGone && s.child.pid) return [{ pid: s.child.pid, path: (s.game.launch || {}).path || '', window: true }];
+  return process.platform === 'win32' ? null : [];
+}
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+// ---------- Close game ----------
+// From the quick menu (or the game's page while it runs). First the polite way, like Alt+F4: the game's windows
+// are asked to close, so it can save or ask "Quit?". If it's still open after a few seconds, the menu offers to
+// force it closed (anything unsaved is lost) or go back to the game to answer it.
+ipcMain.handle('game:closeCheck', async () => {
+  const s = gameSession;
+  if (!s) return { reason: 'nogame' };
+  const list = await gameProcs(s);
+  if (gameSession !== s) return { reason: 'nogame' };
+  if (list === null) return { name: s.game.name, reason: 'helper' };
+  return { name: s.game.name, what: gameproc.describe(list), reason: list.length ? '' : 'notfound' };
+});
+ipcMain.handle('game:close', (_e, how) => closeGame(['force', 'wait'].includes(how) ? how : 'polite'));
+// Resolves with 'closed', 'stuck' (still open after the wait), 'notfound', 'helper' (can't look right now) or 'nogame'.
+async function closeGame(how) {
+  const s = gameSession;
+  if (!s) return 'nogame';
+  if (s.closeJob) return s.closeJob; // a second press while it's already closing waits for the same answer
+  const done = () => {
+    const mins = s.firstSeen ? Math.round((Date.now() - s.firstSeen) / 60000) : 0;
+    if (gameSession === s) returnToLauncher();
+    if (quickVisible()) { quickWin.webContents.send('quick:hide'); quickPrevWindow = null; hideQuickMenu(); }
+    sendUi('toast', { text: mins >= 1 ? `Closed ${s.game.name}. You played ${playedText(mins)} this time` : `Closed ${s.game.name}`, ms: 5000 });
+    return 'closed';
+  };
+  s.closeJob = (async () => {
+    let pids = s.closePids || [];
+    if (how !== 'wait' || !pids.length) {
+      const list = await gameProcs(s);
+      if (gameSession !== s) return done();
+      if (list === null) return 'helper';
+      if (!list.length) return 'notfound';
+      // Programs with a window are the game itself; done once they're gone (a launcher stub or crash reporter
+      // without a window can linger a moment longer).
+      const windowed = list.filter((x) => x.window);
+      pids = (windowed.length ? windowed : list).map((x) => Number(x.pid));
+      s.closePids = pids;
+      bugreport.note('game', `${how === 'force' ? 'force closing' : 'closing'} ${s.game.name} (${gameproc.describe(list)})`);
+      const all = list.map((x) => Number(x.pid));
+      if (process.platform !== 'win32') for (const pid of all) { try { process.kill(pid, how === 'force' ? 'SIGKILL' : 'SIGTERM'); } catch { /* gone */ } }
+      else if (how === 'force') await new Promise((r) => execFile('taskkill', ['/F', '/T', ...all.flatMap((p) => ['/PID', String(p)])], { windowsHide: true }, () => r()));
+      else await winhelper.request({ cmd: 'closewin', pids: all });
+    }
+    const until = Date.now() + (how === 'force' ? 5000 : 8000);
+    while (Date.now() < until) {
+      await wait(500);
+      if (gameSession !== s) return done(); // the game's own watch saw it end
+      if (!pids.some(pidAlive)) break;
+    }
+    if (gameSession === s && pids.some(pidAlive)) return 'stuck';
+    return done();
+  })().finally(() => { s.closeJob = null; });
+  return s.closeJob;
+}
+function playedText(mins) {
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
 }
 // While a game runs, performance mode makes CouchDeck nearly idle: web tabs are unloaded (they reopen the next
 // time the browser is shown), the launcher page stops reading the controller and pauses its animations, and
@@ -975,16 +1106,38 @@ function restoreTabs({ allAsleep = false } = {}) {
   return true;
 }
 // Time played is counted from when we saw the game running until it closed (only for games we can watch).
-function recordPlaytime(s) {
+// quiet: a save partway through a game (see the 5-minute save below); the launcher hears about it at the end.
+function recordPlaytime(s, { quiet = false } = {}) {
   if (!s || !s.runningSince) return;
   const secs = Math.round((Date.now() - s.runningSince) / 1000);
   if (secs < 20 || secs > 86400) return;
+  const id = s.game.id;
   settings.playtime = settings.playtime || {};
-  settings.playtime[s.game.id] = (settings.playtime[s.game.id] || 0) + secs;
+  settings.playtime[id] = (settings.playtime[id] || 0) + secs;
+  const g = games.find((x) => x.id === id);
+  // Steam keeps its own total, but only writes it to disk now and then. Until it has caught up, the time
+  // CouchDeck counted is added on top, so the game page doesn't show the total from before this session.
+  if (g && g.storePlaytime) {
+    settings.playtimeExtra = settings.playtimeExtra || {};
+    const had = settings.playtimeExtra[id];
+    const e = had && had.base === g.storePlaytime ? had : { base: g.storePlaytime, add: 0 };
+    e.add += secs;
+    settings.playtimeExtra[id] = e;
+  }
   saveSettings();
-  const g = games.find((x) => x.id === s.game.id);
-  if (g) g.playtime = Math.max(g.storePlaytime || 0, settings.playtime[s.game.id]);
-  sendUi('lib:playtime', { id: s.game.id, playtime: g ? g.playtime : settings.playtime[s.game.id] });
+  if (g) g.playtime = shownPlaytime(g);
+  if (!quiet) sendUi('lib:playtime', { id, playtime: g ? g.playtime : settings.playtime[id] });
+}
+// The total shown for a game: the larger of the store's own count and CouchDeck's, plus, for Steam, what
+// CouchDeck counted since Steam last saved its total.
+function shownPlaytime(g) {
+  let t = Math.max(g.storePlaytime || 0, (settings.playtime || {})[g.id] || 0);
+  const extra = (settings.playtimeExtra || {})[g.id];
+  if (extra) {
+    if ((g.storePlaytime || 0) > extra.base) delete settings.playtimeExtra[g.id]; // Steam has saved a newer total
+    else t = Math.max(t, extra.base + extra.add);
+  }
+  return t;
 }
 // ---------- Guide button quick menu ----------
 // The Guide button comes from the Windows helper (Chromium doesn't report it), so it also works while a game is
@@ -1320,7 +1473,8 @@ ipcMain.handle('quick:state', () => {
   if (bt && !extremeMode()) bt.check();
   else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
   const w = wakeView();
-  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null };
+  const since = gameSession && gameSession.firstSeen;
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, gameId: gameSession ? gameSession.game.id : null, playingMins: since ? Math.floor((Date.now() - since) / 60000) : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null };
 });
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -1589,18 +1743,19 @@ function logLauncherConsole(wc, label) {
 
 // Exiting CouchDeck or turning the PC off while a game is still running: count the time played so far
 // (it used to be lost). The clock restarts, so the same minutes are never counted twice.
-function savePlaytimeNow() {
+function savePlaytimeNow({ quiet = false } = {}) {
   const s = gameSession;
   if (!s || !s.runningSince) return;
   if (Date.now() - s.runningSince < 20000) return; // too short to count yet: keep the clock running so it isn't lost
-  recordPlaytime(s);
+  recordPlaytime(s, { quiet });
   s.runningSince = Date.now();
 }
+// Every 5 minutes of a game, the time so far is saved, so a crash or a power cut costs at most those 5 minutes.
+setInterval(() => { if (gameSession && gameSession.runningSince && Date.now() - gameSession.runningSince >= 290000) savePlaytimeNow({ quiet: true }); }, 300000);
 function returnToLauncher() {
-  if (gameSession) bugreport.note('game', `${gameSession.game.name} closed after ${bugreport.uptime(Date.now() - (gameSession.runningSince || gameSession.started))}`);
+  if (gameSession) bugreport.note('game', `${gameSession.game.name} closed after ${bugreport.uptime(Date.now() - (gameSession.firstSeen || gameSession.started))}`);
   recordPlaytime(gameSession);
-  gameSession = null;
-  discord.setPlaying(null);
+  endSession();
   exitGameMode();
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();

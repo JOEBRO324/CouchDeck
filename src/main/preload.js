@@ -66,6 +66,11 @@ contextBridge.exposeInMainWorld('deck', {
   uninstall: () => ipcRenderer.invoke('app:uninstall'),
   discordAvailable: () => ipcRenderer.invoke('discord:available'),
   onGameState: (fn) => on('game:state', fn),
+  game: {
+    closeCheck: () => ipcRenderer.invoke('game:closeCheck'), // { name, what, reason }
+    close: (how) => ipcRenderer.invoke('game:close', how), // 'polite' | 'force' | 'wait' -> 'closed' | 'stuck' | 'notfound' | 'helper' | 'nogame'
+    onSession: (fn) => on('game:session', fn), // { id, name } while a game runs, null when it ends
+  },
   quick: {
     state: () => ipcRenderer.invoke('quick:state'),
     guide: () => ipcRenderer.send('pad:guide'),

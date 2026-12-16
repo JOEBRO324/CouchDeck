@@ -242,6 +242,31 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.17
+
+**Close a game from the controller.** Press the Xbox button during a game and pick **Close game**, right under
+Resume. It also shows on the game's page in CouchDeck while it runs, next to **Resume** (which replaces Play there).
+
+- **Asks first.** "Close Hades?" with the game's program name, and Cancel picked, so a stray A press closes nothing.
+- **The polite way first.** CouchDeck asks the game's windows to close, the same as Alt+F4, so a game can save or
+  ask "Quit?". When it's gone, CouchDeck comes back with a note like "Closed Hades. You played 42 min this time".
+- **If it won't close.** After 8 seconds the menu says the game is still open and offers **Back to the game** (to
+  answer its quit question), **Force close** (anything unsaved is lost) and **Keep waiting**.
+- **Only the game.** CouchDeck closes programs from the game's own install folder (or its exact program, for games
+  you added yourself). Store apps like Steam, Epic, Battle.net or Discord are never closed, even if they sit inside
+  that folder, and a folder that's too wide to be one game's (like Program Files or a whole drive) is never used.
+- Works in every performance mode: over the game in Off and On, inside CouchDeck in Extreme.
+
+**Playtime for more games.** CouchDeck already counted time for Steam and for games it starts itself. It now also
+counts Epic, GOG, Ubisoft, EA and Xbox games, and shortcuts you added, by watching for a program from the game's
+install folder. That also brings CouchDeck back to the front when those games close, which used to work only for
+Steam, Battle.net and games CouchDeck started itself.
+
+- The quick menu shows how long you've been playing ("Playing Hades · 42 min").
+- Time played is saved every 5 minutes during a game, so a crash or a power cut loses at most 5 minutes.
+- Steam games: the game page no longer drops back to Steam's older total right after you play. Steam only writes
+  its own total now and then, so CouchDeck adds the time it counted until Steam catches up.
+
 ## What's new in 0.4.16
 
 **Open links in a new tab with R3.** In the browser, press the right stick in (R3) with the cursor on a link and it
@@ -804,7 +829,8 @@ Lighter on small PCs, with nothing taken away:
 - Not yet tried on real Windows hardware or with a physical controller. Controller input was tested with a simulated
   controller at the browser's Gamepad API level on Linux, so Windows focus handling after games is untested.
 - Netflix, Disney+, Prime Video and other DRM video sites won't play (stock Electron has no Widevine), so their tiles were removed.
-- No playtime tracking or "close game" button yet; launching only.
+- Close game and playtime for Epic, GOG, Ubisoft, EA and Xbox games are untested on real Windows (built from how
+  those stores lay out their install folders).
 - GOG and Xbox/Microsoft Store games aren't scanned yet; add them to `games.json` for now.
 - Cover art lookups for Battle.net/Epic need internet the first time; the Wikipedia source was not reachable from the
   build sandbox, so it is untested.
