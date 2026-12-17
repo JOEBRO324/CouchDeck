@@ -403,7 +403,8 @@ function popOut(tab) {
       // Also when the page didn't answer in time: a page that answers late has already lifted its video and laid
       // the mini player's buttons over the whole page, and nothing would take them down again (the page was stuck
       // under a big pause button when you came back to it). Pages answer in order, so this lands after a late answer.
-      if (!wc.isDestroyed()) wc.send('mini:off');
+      // It names this request: when you left the tab again in the meantime, the page has a newer mini player to keep.
+      if (!wc.isDestroyed()) wc.send('mini:off', { id });
       if (!wc.isDestroyed()) setTimeout(() => wc.removeInsertedCSS(r.key).catch(() => {}), 500);
       if (tab.miniWant === id) tab.miniWant = 0;
       return false;

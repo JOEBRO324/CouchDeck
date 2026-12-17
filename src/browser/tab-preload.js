@@ -533,7 +533,9 @@ function miniPress(x, y) {
   mini.ui.btn.style.transform = 'translate(-50%,-50%) scale(.9)';
   setTimeout(() => { if (mini) mini.ui.btn.style.transform = 'translate(-50%,-50%)'; }, 120);
 }
+let miniAsked = 0; // the newest mini player request this page has handled
 ipcRenderer.on('mini:on', (_e, { id }) => {
+  miniAsked = id;
   if (mini) endMini();
   const found = playingVideo();
   if (!found.v) return ipcRenderer.send('mini:ready', { id, ok: false, why: found.why });
@@ -590,7 +592,10 @@ function endMini() {
   addEventListener('resize', onResize);
   setTimeout(() => { back(); removeEventListener('resize', onResize); }, 820);
 }
-ipcRenderer.on('mini:off', () => endMini());
+// An answer that came too late, or isn't wanted any more, is taken back with its request's id. Leave the tab, come
+// back and leave again quickly, and that can arrive after the newer request has already lifted the video: the mini
+// player then showed the whole page shrunk, with no video and no buttons. Only the newest request's undo counts.
+ipcRenderer.on('mini:off', (_e, p) => { if (p && p.id && p.id !== miniAsked) return; endMini(); });
 // The controller cursor of the page you're on, over this mini player (null: it left). In this page's pixels.
 ipcRenderer.on('mini:cursor', (_e, p) => {
   if (!mini) return;
