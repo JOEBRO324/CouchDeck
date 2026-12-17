@@ -242,6 +242,23 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.19
+
+**Web pages use less power while you read them.** With a controller connected, every web page used to check it
+on every screen refresh, which made the page redraw 60 times a second even when nothing on it moved. Pages now check
+the controller on a short timer while the sticks rest and no button is down, and go back to checking on every
+refresh the moment you move a stick or press something, so the cursor and scrolling move exactly as smoothly as
+before. On a test PC with a page open and nobody touching anything, CouchDeck used about half the CPU in Performance
+mode Off and Extreme (Off 6.4% to 3.4%, Extreme 6.4% to 3.2%) and a quarter less with it On (8.8% to 6.6%).
+Stick moves, scrolling, D-pad taps and held D-pad repeats behave the same as in 0.4.18.
+
+**Mini player fixes.**
+- On a busy page (YouTube on a slow PC), leaving a tab could leave the page covered by the mini player's big pause
+  button when you came back to it, with the video stuck where the mini player had put it. The page answered the
+  mini player question a moment too late, and nothing took the mini player down again. Now it's always put away.
+- Coming back to a tab you had only just left, while its page was still deciding about the mini player, could show
+  the other tab on top of it for a few seconds. The tab you're on is now always the one in front.
+
 ## What's new in 0.4.18
 
 **The keyboard's text box follows what you type.** Long text used to run off the right edge of the on-screen
