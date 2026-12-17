@@ -264,6 +264,9 @@ Performance mode: Off 6.4% to 3.4%, On 8.8% to 3.7%, Extreme 6.4% to 3.2%.
   mini player question a moment too late, and nothing took the mini player down again. Now it's always put away.
 - Coming back to a tab you had only just left, while its page was still deciding about the mini player, could show
   the other tab on top of it for a few seconds. The tab you're on is now always the one in front.
+- Leaving a video tab, coming straight back and leaving again before a busy page had caught up could leave the
+  mini player showing the whole page shrunk into the corner, with no video and no buttons. The mini player now
+  always holds the video.
 
 ## What's new in 0.4.18
 
