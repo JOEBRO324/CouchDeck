@@ -139,6 +139,10 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 .card .cover { position: relative; aspect-ratio: 2 / 3; border-radius: var(--r-card, .9rem); overflow: hidden; background: var(--surface); box-shadow: 0 .6rem 1.6rem rgba(0,0,0,.45); }
 .card .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .4s; }
 .card.has-art .cover img { opacity: 1; }
+/* A cover that loads while its section is hidden shows at once instead of fading in. A fade that started just as the
+   section finished hiding (content-visibility) never ended: Chromium then drew the hidden menus 15 to 60 times a
+   second behind a web page until Home came back. The section is out of sight then, so nothing looks different. */
+.view:not(.active) .card .cover img { transition: none; }
 .noart { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 1rem; font-weight: 800; font-size: 1.15rem; line-height: 1.15; color: #fff; text-shadow: 0 .1rem .5rem rgba(0,0,0,.4);
   background: linear-gradient(160deg, hsl(var(--h) 55% 42%), hsl(calc(var(--h) + 40) 50% 18%)); }
 .card.has-art .noart { visibility: hidden; }

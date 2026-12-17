@@ -248,9 +248,15 @@ Discord is on screen (its own section, or discord.com in a web tab). The log is 
 on every screen refresh, which made the page redraw 60 times a second even when nothing on it moved. Pages now check
 the controller on a short timer while the sticks rest and no button is down, and go back to checking on every
 refresh the moment you move a stick or press something, so the cursor and scrolling move exactly as smoothly as
-before. On a test PC with a page open and nobody touching anything, CouchDeck used about half the CPU in Performance
-mode Off and Extreme (Off 6.4% to 3.4%, Extreme 6.4% to 3.2%) and a quarter less with it On (8.8% to 6.6%).
-Stick moves, scrolling, D-pad taps and held D-pad repeats behave the same as in 0.4.18.
+before. Stick moves, scrolling, D-pad taps and held D-pad repeats behave the same as in 0.4.18.
+
+**The hidden menus stop drawing behind web pages.** With Performance mode On, a game cover that finished loading
+just as Home slid away started a fade that never ended, and Chromium kept redrawing the hidden Home screen 15 to 60
+times a second until you went back to it. Covers in a section you can't see now show at once instead of fading in,
+so nothing looks different and the hidden menus stay still.
+
+On a test PC with a page open and nobody touching anything, CouchDeck used about half the CPU or less in every
+Performance mode: Off 6.4% to 3.4%, On 8.8% to 3.7%, Extreme 6.4% to 3.2%.
 
 **Mini player fixes.**
 - On a busy page (YouTube on a slow PC), leaving a tab could leave the page covered by the mini player's big pause
