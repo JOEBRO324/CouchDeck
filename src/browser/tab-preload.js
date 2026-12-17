@@ -75,11 +75,15 @@ function ensureCursor() {
 function updateCursor() {
   if (!document.documentElement) return;
   ensureCursor();
-  dot.style.transform = `translate(${cur.x}px,${cur.y}px)` + (pressedUntil > performance.now() ? ' scale(.8)' : '');
+  // Only written when it changed: the cursor is redrawn on every controller read, and a write, even of the same
+  // value, makes the page work out its styles again.
+  const transform = `translate(${cur.x}px,${cur.y}px)` + (pressedUntil > performance.now() ? ' scale(.8)' : '');
+  if (dot.style.transform !== transform) dot.style.transform = transform;
   // Fades out when the stick hasn't moved for a while; much sooner while a video is fullscreen.
   const idle = performance.now() - cur.shownAt > (document.fullscreenElement ? 2500 : 6000);
   const hidden = mode !== 'page' || ctlMode !== 'cursor' || idle;
-  dot.style.opacity = hidden ? '0' : '1';
+  const opacity = hidden ? '0' : '1';
+  if (dot.style.opacity !== opacity) dot.style.opacity = opacity;
   // The page's own Windows mouse pointer is hidden while the controller is in use (see pointerHidden).
   if (!hidden && !pointerHidden && padActive) setPointerHidden(true);
 }
@@ -288,6 +292,7 @@ ipcRenderer.on('select:pick', (_e, index) => {
 
 // ---------- controller loop ----------
 let lastT = performance.now();
+let padBusyAt = -1e9; // last read with a stick tilted or a button down
 let lastMoveSent = 0;
 let edgePush = 0;
 let exited = false;
@@ -295,12 +300,16 @@ let exited = false;
 ipcRenderer.on('pad:cursor-at', (_e, { x, y }) => { const z = zoom(); cur.init = true; cur.x = Math.min(innerWidth - 2, Math.max(1, x / z)); cur.y = Math.max(1, y / z); cur.shownAt = performance.now(); updateCursor(); });
 function loop(t) {
   if (!cur.init && innerWidth > 0) { cur.init = true; cur.x = innerWidth / 2; cur.y = innerHeight * 0.4; }
-  const dt = Math.min(50, t - lastT) / 1000;
+  const dt = Math.max(0, Math.min(50, t - lastT)) / 1000; // (a frame time can sit a hair before a timer read)
   lastT = t;
   const focused = document.hasFocus() && document.visibilityState === 'visible';
   // Schedule first, so one error on an odd page can't stop the controller. Without focus (a menu or another app
-  // is in front) the page only checks 5 times a second instead of every frame.
-  if (focused) requestAnimationFrame(loop); else setTimeout(() => requestAnimationFrame(loop), 200);
+  // is in front) the page only checks 5 times a second instead of every frame. While the sticks rest and no
+  // button is down the controller is read on a 16 ms timer instead of every frame: asking for frames makes the
+  // page draw 60 times a second even when nothing on it moves. The cursor and scrolling still move frame by frame.
+  if (!focused) setTimeout(() => requestAnimationFrame(loop), 200);
+  else if (t - padBusyAt < 300) requestAnimationFrame(loop);
+  else setTimeout(() => loop(performance.now()), 16);
   try {
     // A gap since the last read means the page was away (another tab in front: a hidden page gets no frames, so
     // the step below that forgets the buttons never ran). Start over, like after losing focus. Without this, the
@@ -331,6 +340,7 @@ function poll(t, dt) {
   // Tell the launcher we have the controller, so it doesn't act on the same presses.
   if (t - lastAlive > 400) { lastAlive = t; ipcRenderer.send('pad:alive'); }
   const now = pad.buttons.map((b) => b.pressed || b.value > 0.5);
+  if (now.some(Boolean) || pad.axes.some((v) => Math.abs(v) >= DEAD)) padBusyAt = t;
   // Page just got focus back: ignore buttons still held from the press that moved focus here.
   // Directions still held start their repeat over, instead of firing at once from the earlier press.
   if (!padActive) {
@@ -523,7 +533,9 @@ function miniPress(x, y) {
   mini.ui.btn.style.transform = 'translate(-50%,-50%) scale(.9)';
   setTimeout(() => { if (mini) mini.ui.btn.style.transform = 'translate(-50%,-50%)'; }, 120);
 }
+let miniAsked = 0; // the newest mini player request this page has handled
 ipcRenderer.on('mini:on', (_e, { id }) => {
+  miniAsked = id;
   if (mini) endMini();
   const found = playingVideo();
   if (!found.v) return ipcRenderer.send('mini:ready', { id, ok: false, why: found.why });
@@ -580,7 +592,10 @@ function endMini() {
   addEventListener('resize', onResize);
   setTimeout(() => { back(); removeEventListener('resize', onResize); }, 820);
 }
-ipcRenderer.on('mini:off', () => endMini());
+// An answer that came too late, or isn't wanted any more, is taken back with its request's id. Leave the tab, come
+// back and leave again quickly, and that can arrive after the newer request has already lifted the video: the mini
+// player then showed the whole page shrunk, with no video and no buttons. Only the newest request's undo counts.
+ipcRenderer.on('mini:off', (_e, p) => { if (p && p.id && p.id !== miniAsked) return; endMini(); });
 // The controller cursor of the page you're on, over this mini player (null: it left). In this page's pixels.
 ipcRenderer.on('mini:cursor', (_e, p) => {
   if (!mini) return;

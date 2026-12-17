@@ -400,7 +400,11 @@ function popOut(tab) {
     const still = tab.miniWant === id && tab.view && !wc.isDestroyed() && !gameMode && !extremeMode() && win && !win.isDestroyed();
     if (DEV) console.log('POPOUT', r.ok ? 'ok' : (r.why || 'none'), still ? '' : '(not wanted any more)');
     if (!r.ok || !still) {
-      if (r.ok && !wc.isDestroyed()) wc.send('mini:off');
+      // Also when the page didn't answer in time: a page that answers late has already lifted its video and laid
+      // the mini player's buttons over the whole page, and nothing would take them down again (the page was stuck
+      // under a big pause button when you came back to it). Pages answer in order, so this lands after a late answer.
+      // It names this request: when you left the tab again in the meantime, the page has a newer mini player to keep.
+      if (!wc.isDestroyed()) wc.send('mini:off', { id });
       if (!wc.isDestroyed()) setTimeout(() => wc.removeInsertedCSS(r.key).catch(() => {}), 500);
       if (tab.miniWant === id) tab.miniWant = 0;
       return false;
@@ -534,12 +538,20 @@ function openInTab(url, newTab) {
   else activeTab.view.webContents.loadURL(toUrl(url));
 }
 
+// The tab view drawn on top of the others, not counting the mini player.
+function topTabView() {
+  const views = win.contentView.children.filter((v) => !(miniTab && v === miniTab.view));
+  return views[views.length - 1];
+}
 function layoutBrowser() {
   if (!win) return;
   if (activeTab && activeTab !== miniTab) {
     const show = browserVisible;
     const children = win.contentView.children;
-    if (show && !children.includes(activeTab.view)) win.contentView.addChildView(activeTab.view);
+    // Adding a view that is already there puts it on top. Needed when you come back to a tab that was still on
+    // screen (its page hadn't said yet whether a video goes to the mini player): the tab you had just opened sat
+    // over it until that page answered, up to a few seconds.
+    if (show && (!children.includes(activeTab.view) || topTabView() !== activeTab.view)) win.contentView.addChildView(activeTab.view);
     if (!show && children.includes(activeTab.view)) win.contentView.removeChildView(activeTab.view);
     if (show) {
       const [w, h] = win.getContentSize();
