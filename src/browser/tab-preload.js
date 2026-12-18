@@ -346,7 +346,12 @@ let exited = false;
 // The cursor coming back down from the toolbar: continue from where it crossed.
 ipcRenderer.on('pad:cursor-at', (_e, { x, y }) => { const z = zoom(); cur.init = true; cur.x = Math.min(innerWidth - 2, Math.max(1, x / z)); cur.y = Math.max(1, y / z); cur.shownAt = performance.now(); updateCursor(); });
 function loop(t) {
-  if (!cur.init && innerWidth > 0) { cur.init = true; cur.x = innerWidth / 2; cur.y = innerHeight * 0.4; }
+  if (!cur.init && innerWidth > 0) {
+    cur.init = true; cur.x = innerWidth / 2; cur.y = innerHeight * 0.4;
+    // Loaded without focus (reloaded from the toolbar, a background tab): no second cursor in the middle while the
+    // toolbar's cursor is in use. It shows when the controller comes back to this page.
+    if (!document.hasFocus()) cur.shownAt = -1e9;
+  }
   const dt = Math.max(0, Math.min(50, t - lastT)) / 1000; // (a frame time can sit a hair before a timer read)
   lastT = t;
   const focused = document.hasFocus() && document.visibilityState === 'visible';

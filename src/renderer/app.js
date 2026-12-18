@@ -1517,7 +1517,7 @@
   // ---------- controller cursor over the browser toolbar ----------
   // Pushing the page cursor past the top of the page hands it to this cursor, so back/forward, the address bar,
   // the ☆ button, tabs and the top bar can be pointed at like with a mouse. Moving back down returns to the page.
-  const tc = { x: 0, y: 0, el: null, last: 0, hover: null };
+  const tc = { x: 0, y: 0, el: null, last: 0, since: 0, hover: null };
   function toolbarCursorEl() {
     if (!tc.el) {
       tc.el = document.createElement('div');
@@ -1535,7 +1535,7 @@
     window.Input.stickFree = true;
     deck.browser.cmd('focusUi');
     toolbarCursorEl().style.display = 'block';
-    tc.last = performance.now();
+    tc.last = tc.since = performance.now();
     updateHints();
     requestAnimationFrame(toolbarCursorLoop);
   }
@@ -2484,7 +2484,16 @@
   deck.onPad(onButton); // input forwarded from inside web pages
   // If the page in front stops passing the controller on, read it here so the user is never stuck.
   let padAliveAt = 0;
-  deck.browser.onPadAlive(() => { padAliveAt = performance.now(); });
+  deck.browser.onPadAlive(() => {
+    padAliveAt = performance.now();
+    // The page has the controller again (it took focus some other way, like coming back from another app): the
+    // toolbar's cursor would only sit there frozen, so hand it to the page. (Not just after it took over from the page,
+    // when a last message from the page can still be on its way.)
+    if (state.browserFocus === 'cursor' && padAliveAt - tc.since > 800) {
+      deck.browser.cmd('cursorAt', { value: { x: tc.x - $('#browser-viewport').getBoundingClientRect().left, y: 4 } }); // carries on from there
+      state.browserFocus = 'page'; leaveToolbarCursor(); updateHints();
+    }
+  });
   window.Input.fallback = (pressedAt) => !steamBox && state.view === 'browser' && !state.overlay && !window.OSK.isOpen &&
     performance.now() - padAliveAt > 1200 && (pressedAt === undefined || padAliveAt < pressedAt - 400);
   // A plain message, or { text, ms, pulse } for one that should stay up longer (Steam starting, say).

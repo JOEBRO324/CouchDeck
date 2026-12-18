@@ -92,12 +92,33 @@ function swap(next) {
   apply();
 }
 
-// ---------- YouTube: the list's own fixes, run before the page's first script ----------
-// YouTube now stitches some ads into the video itself, and the lists (uBlock Origin's) answer with small scripts
-// that change how the page asks for the video, so the answer comes back without ads. Those scripts only work if
-// they run before YouTube's own. The blocking library runs them after a round trip to this process, when the page
-// has already started, which on YouTube is too late, so ads got through. For YouTube pages the tab's preload asks
-// for them at once (earlyScripts) and runs them before anything else on the page.
+// ---------- YouTube: the list's ad-removing fixes, run before the page's first script ----------
+// The lists (uBlock Origin's) answer YouTube's ads with small scripts. Those only work if they run before YouTube's
+// own, but the blocking library runs them after a round trip to this process, when the page has already started,
+// so ads got through. For YouTube pages the tab's preload asks for them at once (earlyScripts) and runs them before
+// anything else on the page.
+// Only the ones that take ads out of what YouTube sends back run early (EARLY_KINDS). The others change what the
+// page itself asks YouTube for, or rewrite YouTube's own scripts; the copy of the lists the library downloads has
+// versions of those that uBlock Origin has since withdrawn, and run early they stopped YouTube loading at all
+// (0.4.20). They stay with the library, which runs them late, as before 0.4.20.
+const EARLY_KINDS = new Set(['jsonPrune', 'jsonPruneFetchResponse', 'jsonPruneXhrResponse', 'setConstant',
+  'trustedReplaceFetchResponse', 'trustedReplaceXhrResponse']);
+// The name of the list script a piece of code runs (its last "(function name(" call), and its first argument.
+function scriptKind(code) {
+  const calls = [...String(code).matchAll(/\(function ([A-Za-z$_][\w$]*)\(/g)];
+  const name = calls.length ? calls[calls.length - 1][1] : '';
+  const arg = (String(code).match(/\}\)\(\.\.\.\[`([^`]*)`/g) || []).pop() || '';
+  let first = '';
+  try { first = decodeURIComponent(arg.replace(/^\}\)\(\.\.\.\[`/, '').replace(/`$/, '')); } catch { first = arg; }
+  return { name, first };
+}
+function earlyKind(code) {
+  const { name, first } = scriptKind(code);
+  if (!EARLY_KINDS.has(name)) return false;
+  // Ad fields only: a setting of YouTube's own (ytcfg experiment flags) is one of the withdrawn fixes.
+  if (name === 'setConstant' && !/ad(Placements|Slots)|playerAds/i.test(first)) return false;
+  return true;
+}
 const EARLY_SITES = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i;
 let earlyAll = false; // test hook (running from source only): every page counts as YouTube
 function earlySite(url) {
@@ -119,18 +140,27 @@ function earlyScripts(url) {
       getBaseRules: false, getInjectionRules: true, getExtendedRules: false, getRulesFromHostname: true, getRulesFromDOM: false,
     });
     if (active === false || !scripts || !scripts.length) return null;
-    return scripts; // each one runs on its own, as the library runs them (they reuse the same names)
+    const early = scripts.filter(earlyKind);
+    return early.length ? early : null; // each one runs on its own, as the library runs them (they reuse names)
   } catch (e) { console.error('Ad blocker YouTube scripts:', e.message); return null; }
 }
 // ...and the library's own late copy of the same scripts is skipped on those pages (styles still go in).
+// ...and the library's late copy of those same scripts is skipped on those pages (its other scripts and its
+// styles still go in, as before).
 function lateOnlyStyles(engine) {
   const late = engine.onInjectCosmeticFilters;
   if (typeof late !== 'function' || late.couchdeck) return;
   const wrapped = (event, url, msg) => {
     const frame = event && event.senderFrame;
     if (msg === undefined && frame && !frame.parent && earlySite(url)) {
-      const sender = event.sender;
-      event = { frameId: event.frameId, processId: event.processId, sender: { insertCSS: (css, o) => sender.insertCSS(css, o), executeJavaScript: () => Promise.resolve() } };
+      const ran = new Set(earlyScripts(url) || []);
+      if (ran.size) {
+        const sender = event.sender;
+        event = { frameId: event.frameId, processId: event.processId, senderFrame: frame, sender: {
+          insertCSS: (css, o) => sender.insertCSS(css, o),
+          executeJavaScript: (code, g) => (ran.has(code) ? Promise.resolve() : sender.executeJavaScript(code, g)),
+        } };
+      }
     }
     return late(event, url, msg);
   };
@@ -193,4 +223,4 @@ function isBlockedPopup(url, sourceUrl) {
   return false;
 }
 
-module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, earlyScripts, earlySite };
+module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, earlyScripts, earlySite, earlyKind };
