@@ -5,7 +5,8 @@
 //   - CouchDeck's data folder in AppData (settings, favorites, playtime, cover cache, browser data, logs),
 //   - leftovers in Temp (update downloads),
 //   - the "start when the PC turns on" entry,
-//   - the desktop shortcut CouchDeck made (shortcut.js).
+//   - the desktop shortcut CouchDeck made (shortcut.js),
+//   - CouchDeck's registration as the app for Game Bar links (gamebar.js).
 // Games, launchers (Steam, Epic, ...) and anything else are never touched.
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +14,7 @@ const os = require('os');
 const { app } = require('electron');
 const { spawn } = require('child_process');
 const { ours } = require('./shortcut');
+const gamebar = require('./gamebar');
 
 const APP_FILES = ['CouchDeck.exe', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'chrome_100_percent.pak', 'chrome_200_percent.pak',
   'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll', 'electron_wer.dll', 'ffmpeg.dll', 'icudtl.dat', 'libEGL.dll', 'libGLESv2.dll',
@@ -24,6 +26,7 @@ function uninstall({ shortcut } = {}) {
   const installDir = path.dirname(process.execPath);
   const userData = app.getPath('userData');
   try { app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args: [] }); } catch { /* not registered */ }
+  gamebar.remove();
 
   const q = (p) => `"${p}"`;
   const lines = ['@echo off', 'set n=0', ':wait',

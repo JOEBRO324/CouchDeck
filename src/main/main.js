@@ -19,6 +19,7 @@ const thumbs = require('./thumbs');
 const bugreport = require('./bugreport');
 const steaminstall = require('./steaminstall');
 const miniplayer = require('./miniplayer');
+const gamebar = require('./gamebar');
 const styles = require('../renderer/stylelist'); // Settings > Style ids
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
@@ -46,7 +47,9 @@ app.commandLine.appendSwitch('disable-features', ['HardwareMediaKeyHandling', 'M
 if (EXTREME_AT_START) app.commandLine.appendSwitch('disable-smooth-scrolling');
 
 // Only one copy of the launcher at a time; a second start just brings the first forward.
-const gotLock = app.requestSingleInstanceLock();
+// A start by Windows for a Game Bar link (a controller turning on, see gamebar.js) does nothing and closes at once.
+const LINK_START = gamebar.isLinkStart();
+const gotLock = !LINK_START && app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
 let win = null;
@@ -240,7 +243,7 @@ function buildTabView(tab) {
       partition: 'persist:web',
       backgroundThrottling: true,
       spellcheck: false, // typing is done with the on-screen keyboard; the spellchecker only costs memory
-      additionalArguments: [...(FAKEPAD ? ['--couchdeck-fakepad'] : []), ...(settings.adBlock ? ['--couchdeck-adblock'] : []), ...(DEV && process.env.COUCHDECK_YT_TEST ? ['--couchdeck-yt-test'] : [])],
+      additionalArguments: [...(FAKEPAD ? ['--couchdeck-fakepad'] : []), ...(DEV && process.env.COUCHDECK_YT_TEST ? ['--couchdeck-yt-test'] : [])],
     },
   });
   view.setBackgroundColor('#ffffff');
@@ -258,6 +261,14 @@ function buildTabView(tab) {
   });
   wc.on('will-navigate', (e, u) => { if (!WEB_URL.test(u)) e.preventDefault(); });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, pushTabState);
+  if (DEV && process.env.COUCHDECK_CURSOR_LOG) wc.on('cursor-changed', (_e, type) => console.log('CURSOR', type)); // test hook
+  // A frame that loads while the controller is in use gets the hidden pointer too.
+  wc.on('did-frame-finish-load', (_e, isMain, pid, rid) => {
+    if (isMain || !tab.pointerCss || tab.pointerCss === 'pending') return;
+    const { webFrameMain } = require('electron');
+    const f = webFrameMain.fromId(pid, rid);
+    if (f) framesPointer(wc, true, f);
+  });
   wc.on('did-navigate', (_e, u) => { tab.pointerCss = null; if (tab === miniTab) popIn(tab); bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} opened ${siteOf(u)}`); });
   // For bug reports: only the site and the error, never the page's own console output (Discord messages, sign-ins).
   wc.on('did-fail-load', (_e, code, desc, u, mainFrame) => { if (mainFrame && code !== -3) bugreport.note('web', `${tab.pinned ? 'Discord tab' : `tab ${tab.id}`} couldn't load ${siteOf(u)}: ${desc} (${code})`); });
@@ -678,6 +689,7 @@ function createWindow() {
     };
     win.webContents.once('did-finish-load', () => setTimeout(async () => {
       for (const k of (process.env.SHOT_KEYS || '').split(',').filter(Boolean)) {
+        if (DEV && process.env.COUCHDECK_CURSOR_LOG) console.log('KEY', k); // test hook
         if (k === 'wait') { await sleep(1500); continue; }
         if (k.startsWith('qshot:')) { if (quickWin) fs.writeFileSync(path.join(path.dirname(SCREENSHOT), k.slice(6)), (await quickWin.webContents.capturePage()).toPNG()); continue; }
         if (k.startsWith('xpad:')) { const bit = { up: 1, down: 2, left: 4, right: 8, a: 0x1000, b: 0x2000 }[k.slice(5)] || 0; if (quickPrevBits < 0) quickButtons(0); quickButtons(bit); await sleep(120); quickButtons(0); await sleep(400); continue; }
@@ -1796,7 +1808,16 @@ ipcMain.handle('settings:set', (_e, patch) => {
   // ...and turning "Start CouchDeck when the PC turns on" off turns it off too, so it can't come back on by itself later.
   if (patch.startWithWindows === false) settings.consoleStart = false;
   saveSettings();
-  if ('adBlock' in patch) adblock.setEnabled(settings.adBlock);
+  if ('adBlock' in patch) {
+    adblock.setEnabled(settings.adBlock);
+    // YouTube's fixes go in when its page starts, so an open YouTube page loads again to take the change.
+    let reloaded = 0;
+    for (const t of [...tabs, discordTab]) {
+      if (!t || !t.view || t.view.webContents.isDestroyed()) continue;
+      if (adblock.earlySite(t.view.webContents.getURL())) { t.view.webContents.reload(); reloaded++; }
+    }
+    if (reloaded) sendUi('toast', reloaded > 1 ? 'Reloaded your YouTube tabs so the change takes effect' : 'Reloaded YouTube so the change takes effect');
+  }
   if ('startWithWindows' in patch || patch.consoleStart === true) applyStartup(settings.startWithWindows);
   if ('desktopShortcut' in patch) syncShortcut();
   // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
@@ -2059,18 +2080,47 @@ function nudgePointer(wc, offset = { x: 0, y: 0 }) {
 ipcMain.on('ui:pointer-hidden', () => { if (win && !win.isDestroyed()) nudgePointer(win.webContents); });
 // Hide the Windows mouse pointer over a page while the controller is in use (the controller cursor shows instead).
 const HIDE_POINTER_CSS = '*, *::before, *::after { cursor: none !important; }';
+// Frames inside the page (an embedded video, a comment box, an ad) don't get the page's style, so the Windows
+// pointer showed over them: they get the same rule, added and taken away the same way.
+const FRAME_POINTER_JS = (hide) => `(() => { try {
+  const d = document, k = '__couchdeckPointer';
+  const sheets = d.adoptedStyleSheets.filter((s) => s !== d[k]);
+  if (${hide ? 'true' : 'false'}) {
+    if (!d[k]) { const s = new CSSStyleSheet(); s.replaceSync(${JSON.stringify(HIDE_POINTER_CSS)}); Object.defineProperty(d, k, { value: s, configurable: true }); }
+    d.adoptedStyleSheets = [...sheets, d[k]];
+  } else d.adoptedStyleSheets = sheets;
+} catch { /* an odd frame */ } })()`;
+function framesPointer(wc, hide, only) {
+  let frames = [];
+  try { frames = only ? [only] : wc.mainFrame.framesInSubtree.filter((f) => f !== wc.mainFrame); } catch { return; }
+  for (const f of frames) { try { f.executeJavaScript(FRAME_POINTER_JS(hide)).catch(() => {}); } catch { /* frame gone */ } }
+}
 ipcMain.on('page:hide-pointer', async (e, hide) => {
   const tab = tabFromSender(e.sender);
   if (!tab) return;
   const wc = tab.view.webContents;
   if (hide && !tab.pointerCss) {
     tab.pointerCss = 'pending';
-    try { tab.pointerCss = await wc.insertCSS(HIDE_POINTER_CSS, { cssOrigin: 'user' }); nudgePointer(wc, tab.view.getBounds()); } catch { tab.pointerCss = null; }
+    try { tab.pointerCss = await wc.insertCSS(HIDE_POINTER_CSS, { cssOrigin: 'user' }); framesPointer(wc, true); nudgePointer(wc, tab.view.getBounds()); } catch { tab.pointerCss = null; }
   } else if (!hide && tab.pointerCss && tab.pointerCss !== 'pending') {
     const key = tab.pointerCss;
     tab.pointerCss = null;
+    framesPointer(wc, false);
     try { await wc.removeInsertedCSS(key); } catch { /* page changed */ }
   }
+});
+// A YouTube page starting: the ad blocker's fixes for it, run by the tab's preload before the page's own scripts.
+// { on: blocker on, scripts: the list's scripts or null (no list yet: the preload uses its own small fallback) }.
+ipcMain.on('page:adblock', (e, url) => {
+  let reply = { on: false, scripts: null };
+  try {
+    if (tabFromSender(e.sender) && adblock.earlySite(String(url || ''))) {
+      startupClear(); // (a tab is being made, so this already ran; just in case)
+      const scripts = adblock.earlyScripts(String(url));
+      reply = { on: adblock.isEnabled(), scripts };
+    }
+  } catch (err) { console.error('page:adblock', err); }
+  e.returnValue = reply;
 });
 // A drop-down (<select>) in a page: show its options as a launcher menu instead of the native pop-up.
 ipcMain.on('page:cursor-exit', (e, { x }) => { if (tabFromSender(e.sender) === activeTab && browserVisible) sendUi('browser:cursor-exit', { x: browserBounds.x + Number(x || 0) }); });
@@ -2090,6 +2140,9 @@ ipcMain.on('page:input', (e, ev) => {
     const clickCount = ev.clickCount === 2 ? 2 : 1;
     wc.sendInputEvent({ type: 'mouseDown', x, y, button: ev.button || 'left', clickCount });
     wc.sendInputEvent({ type: 'mouseUp', x, y, button: ev.button || 'left', clickCount });
+    // Clicked on a scrollbar: the pointer then rests just beside it, so Windows' own arrow doesn't stay up.
+    const hx = Math.round(Number(ev.hx)), hy = Math.round(Number(ev.hy));
+    if (Number.isFinite(hx) && Number.isFinite(hy) && (hx !== x || hy !== y)) wc.sendInputEvent({ type: 'mouseMove', x: hx, y: hy });
   } else if (ev.kind === 'key') {
     wc.sendInputEvent({ type: 'keyDown', keyCode: ev.key });
     if (ev.key === 'Return') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
@@ -2126,10 +2179,12 @@ function startupClear() {
 ipcMain.on('app:startupClear', () => startupClear());
 
 app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); });
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', (_e, argv) => { if (gamebar.isLinkStart(argv)) return; if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;
   loadSettings();
+  // No Game Bar on this PC: become the app for its links, so turning a controller on stops showing Windows' pop-up.
+  setTimeout(() => gamebar.sync().catch((e) => console.error('Game Bar links:', e.message)), 8000);
   bugreport.note('app', `CouchDeck ${app.getVersion()} started; performance mode ${settings.extremePerformance ? 'Extreme' : settings.performanceMode ? 'On' : 'Off'}`);
   app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') bugreport.note('app', `${d.type} process stopped: ${d.reason} (${d.exitCode})`); });
   app.on('render-process-gone', (_e, wc, d) => { if (!tabFromSender(wc) && d.reason !== 'clean-exit') bugreport.note('app', `a CouchDeck page crashed: ${d.reason} (${d.exitCode})`); });
@@ -2194,6 +2249,7 @@ app.whenReady().then(() => {
     adblock.start(session.fromPartition('persist:web'), USER_DATA(), {
       enabled: settings.adBlock,
       testFilters: DEV ? process.env.COUCHDECK_ADBLOCK_FILTERS : undefined,
+      youtubeTest: DEV && !!process.env.COUCHDECK_YT_TEST,
     });
     startHelper();
     startBluetooth();

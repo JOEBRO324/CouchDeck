@@ -242,6 +242,30 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.20
+
+**YouTube ads are blocked again.** YouTube now puts some ads right into the video stream, and the ad lists answer
+with small fixes that change how the page asks for the video so the answer comes back without ads. Those fixes only
+work if they run before YouTube's own scripts, and CouchDeck ran them a moment too late, so ads got through. On
+YouTube pages CouchDeck now runs them before anything else on the page. The blocker still updates its lists by
+itself, so it keeps up as YouTube changes.
+
+**Turning the ad blocker off or on now works on open YouTube tabs.** The switch used to reach only tabs opened
+after you changed it. Open YouTube tabs now reload when you flip it, with a short message saying so.
+
+**No more Windows pointer at the edge of the screen.** With the controller cursor over a page's scroll bar (the
+right edge of most pages, or a side panel's own scroll bar) or over something inside a frame, Chromium showed the
+Windows arrow, and Windows drew it wherever the real mouse was, often at the very edge of the screen. The Windows
+pointer now stays hidden there too. The controller cursor still reaches the edge, and clicking a scroll bar works
+as before.
+
+**No more "Get an app to open this ms-gamebar link" pop-up.** Turning a controller on makes Windows open a Game Bar
+link. On a PC without Xbox Game Bar, Windows has no app for it and shows that pop-up on top of everything, which
+blocks CouchDeck until you close it with a mouse. When Game Bar isn't installed, CouchDeck now registers itself
+(for your Windows account only) as the app for those links and quietly ignores them, so nothing pops up and
+whatever is on screen stays there. If Game Bar is installed, its links are left to it. Uninstalling CouchDeck
+removes the registration. If you install Game Bar later, Windows may ask once which app to use for these links.
+
 ## What's new in 0.4.19
 
 **Web pages use less power while you read them.** With a controller connected, every web page used to check it

@@ -88,7 +88,54 @@ function apply() {
 function swap(next) {
   if (blocker && session && blocker.isBlockingEnabled(session)) blocker.disableBlockingInSession(session);
   blocker = next;
+  if (blocker) lateOnlyStyles(blocker);
   apply();
+}
+
+// ---------- YouTube: the list's own fixes, run before the page's first script ----------
+// YouTube now stitches some ads into the video itself, and the lists (uBlock Origin's) answer with small scripts
+// that change how the page asks for the video, so the answer comes back without ads. Those scripts only work if
+// they run before YouTube's own. The blocking library runs them after a round trip to this process, when the page
+// has already started, which on YouTube is too late, so ads got through. For YouTube pages the tab's preload asks
+// for them at once (earlyScripts) and runs them before anything else on the page.
+const EARLY_SITES = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i;
+let earlyAll = false; // test hook (running from source only): every page counts as YouTube
+function earlySite(url) {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) && (earlyAll || EARLY_SITES.test(u.hostname));
+  } catch { return false; }
+}
+// The scripts for a page (a list), or null (blocker off, no list yet, or not YouTube).
+function earlyScripts(url) {
+  if (!earlySite(url)) return null;
+  ensure();
+  if (!wanted || !blocker) return null;
+  const hostname = new URL(url).hostname;
+  const domain = hostname.split('.').slice(-2).join('.');
+  try {
+    const { active, scripts } = blocker.getCosmeticsFilters({
+      url, hostname, domain,
+      getBaseRules: false, getInjectionRules: true, getExtendedRules: false, getRulesFromHostname: true, getRulesFromDOM: false,
+    });
+    if (active === false || !scripts || !scripts.length) return null;
+    return scripts; // each one runs on its own, as the library runs them (they reuse the same names)
+  } catch (e) { console.error('Ad blocker YouTube scripts:', e.message); return null; }
+}
+// ...and the library's own late copy of the same scripts is skipped on those pages (styles still go in).
+function lateOnlyStyles(engine) {
+  const late = engine.onInjectCosmeticFilters;
+  if (typeof late !== 'function' || late.couchdeck) return;
+  const wrapped = (event, url, msg) => {
+    const frame = event && event.senderFrame;
+    if (msg === undefined && frame && !frame.parent && earlySite(url)) {
+      const sender = event.sender;
+      event = { frameId: event.frameId, processId: event.processId, sender: { insertCSS: (css, o) => sender.insertCSS(css, o), executeJavaScript: () => Promise.resolve() } };
+    }
+    return late(event, url, msg);
+  };
+  wrapped.couchdeck = true;
+  engine.onInjectCosmeticFilters = wrapped;
 }
 
 // A fresh list on disk waits there until a web page needs it.
@@ -99,9 +146,10 @@ function cacheFresh(userData) {
     return Date.now() - fs.statSync(cachePath(userData)).mtimeMs < MAX_AGE;
   } catch { return false; }
 }
-async function start(ses, userData, { enabled, testFilters }) {
+async function start(ses, userData, { enabled, testFilters, youtubeTest }) {
   session = ses;
   wanted = !!enabled;
+  earlyAll = !!youtubeTest;
   if (testFilters) {
     try { swap(await build(userData, testFilters)); } catch (e) { console.error('Ad blocker test filters:', e.message); }
     return;
@@ -125,6 +173,7 @@ function ensure() {
   scheduleRefresh(dataDir, cached && cached.fresh ? MAX_AGE - cached.age : 0);
 }
 
+function isEnabled() { return wanted; }
 function setEnabled(on) {
   wanted = !!on;
   if (waiting) return; // the saved list goes into effect, on or off, when the first page opens
@@ -144,4 +193,4 @@ function isBlockedPopup(url, sourceUrl) {
   return false;
 }
 
-module.exports = { start, ensure, setEnabled, isBlockedPopup };
+module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, earlyScripts, earlySite };

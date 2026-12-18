@@ -10,14 +10,18 @@ const Module = require('module');
 
 const calls = [];
 let libLoads = 0;
+let lastEngine = null;
 const fakeEngine = () => {
   const on = new Set();
-  return {
+  return lastEngine = {
     isBlockingEnabled: (s) => on.has(s),
     enableBlockingInSession: (s) => { on.add(s); calls.push('enable'); },
     disableBlockingInSession: (s) => { on.delete(s); calls.push('disable'); },
     match: () => ({ match: true }),
     serialize: () => new Uint8Array([1]),
+    getCosmeticsFilters: ({ hostname }) => ({ active: true, styles: '', scripts: [`one(${hostname})`, `two(${hostname})`] }),
+    // like the library: an arrow function property, looked up on each call
+    onInjectCosmeticFilters: (event) => { event.sender.insertCSS('css'); event.sender.executeJavaScript('script'); },
   };
 };
 const fakeLib = {
@@ -87,4 +91,32 @@ test('a list saved by another engine version (after an update) is read at startu
     assert.deepStrictEqual(calls.slice(0, 2), ['read list', 'enable'], `tag ${tag}`);
     assert.strictEqual(fs.readFileSync(path.join(dir, 'adblock-engine.ver'), 'utf8'), ENGINE, 'next start can wait again');
   }
+});
+
+test('YouTube pages get the list\'s scripts up front, one by one, and only while the blocker is on', async () => {
+  const { adblock, dir } = freshAdblock(1);
+  await adblock.start({}, dir, { enabled: true });
+  assert.strictEqual(adblock.earlyScripts('https://example.com/'), null, 'other sites keep the usual way');
+  assert.deepStrictEqual(calls, [], 'and do not read the list for this');
+  assert.deepStrictEqual(adblock.earlyScripts('https://www.youtube.com/watch?v=x'), ['one(www.youtube.com)', 'two(www.youtube.com)']);
+  assert.ok(adblock.earlyScripts('https://m.youtube.com/'), 'any YouTube address');
+  assert.strictEqual(adblock.earlyScripts('file:///youtube.com'), null);
+  adblock.setEnabled(false);
+  assert.strictEqual(adblock.earlyScripts('https://www.youtube.com/'), null, 'turned off: nothing runs');
+});
+
+test('the library\'s late copy of those scripts is skipped on YouTube, its styles still go in', async () => {
+  const { adblock, dir } = freshAdblock(1);
+  await adblock.start({}, dir, { enabled: true });
+  adblock.ensure();
+  const engineDone = [];
+  const sender = { insertCSS: (c) => engineDone.push(c), executeJavaScript: (j) => { engineDone.push(j); return Promise.resolve(); } };
+  const main = { parent: null }; const sub = { parent: main };
+  const eng = lastEngine; // the stand-in read in ensure(), with the wrapped handler in place
+  eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://www.youtube.com/watch?v=x', undefined);
+  assert.deepStrictEqual(engineDone, ['css'], 'YouTube page: styles only');
+  engineDone.length = 0;
+  eng.onInjectCosmeticFilters({ sender, senderFrame: sub }, 'https://www.youtube.com/embed/x', undefined);
+  eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://example.com/', undefined);
+  assert.deepStrictEqual(engineDone, ['css', 'script', 'css', 'script'], 'frames inside a page and other sites: as before');
 });
