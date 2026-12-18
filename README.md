@@ -259,6 +259,13 @@ Windows arrow, and Windows drew it wherever the real mouse was, often at the ver
 pointer now stays hidden there too. The controller cursor still reaches the edge, and clicking a scroll bar works
 as before.
 
+**No more "Get an app to open this ms-gamebar link" pop-up.** Turning a controller on makes Windows open a Game Bar
+link. On a PC without Xbox Game Bar, Windows has no app for it and shows that pop-up on top of everything, which
+blocks CouchDeck until you close it with a mouse. When Game Bar isn't installed, CouchDeck now registers itself
+(for your Windows account only) as the app for those links and quietly ignores them, so nothing pops up and
+whatever is on screen stays there. If Game Bar is installed, its links are left to it. Uninstalling CouchDeck
+removes the registration. If you install Game Bar later, Windows may ask once which app to use for these links.
+
 ## What's new in 0.4.19
 
 **Web pages use less power while you read them.** With a controller connected, every web page used to check it

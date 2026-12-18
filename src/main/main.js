@@ -19,6 +19,7 @@ const thumbs = require('./thumbs');
 const bugreport = require('./bugreport');
 const steaminstall = require('./steaminstall');
 const miniplayer = require('./miniplayer');
+const gamebar = require('./gamebar');
 const styles = require('../renderer/stylelist'); // Settings > Style ids
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
@@ -46,7 +47,9 @@ app.commandLine.appendSwitch('disable-features', ['HardwareMediaKeyHandling', 'M
 if (EXTREME_AT_START) app.commandLine.appendSwitch('disable-smooth-scrolling');
 
 // Only one copy of the launcher at a time; a second start just brings the first forward.
-const gotLock = app.requestSingleInstanceLock();
+// A start by Windows for a Game Bar link (a controller turning on, see gamebar.js) does nothing and closes at once.
+const LINK_START = gamebar.isLinkStart();
+const gotLock = !LINK_START && app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
 let win = null;
@@ -2176,10 +2179,12 @@ function startupClear() {
 ipcMain.on('app:startupClear', () => startupClear());
 
 app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); });
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', (_e, argv) => { if (gamebar.isLinkStart(argv)) return; if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   if (!gotLock) return;
   loadSettings();
+  // No Game Bar on this PC: become the app for its links, so turning a controller on stops showing Windows' pop-up.
+  setTimeout(() => gamebar.sync().catch((e) => console.error('Game Bar links:', e.message)), 8000);
   bugreport.note('app', `CouchDeck ${app.getVersion()} started; performance mode ${settings.extremePerformance ? 'Extreme' : settings.performanceMode ? 'On' : 'Off'}`);
   app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') bugreport.note('app', `${d.type} process stopped: ${d.reason} (${d.exitCode})`); });
   app.on('render-process-gone', (_e, wc, d) => { if (!tabFromSender(wc) && d.reason !== 'clean-exit') bugreport.note('app', `a CouchDeck page crashed: ${d.reason} (${d.exitCode})`); });
