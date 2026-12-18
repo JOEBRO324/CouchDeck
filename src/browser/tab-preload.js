@@ -16,7 +16,22 @@ let lastField = null;
 let host = null, dot = null;
 
 const YT_TEST = process.argv.includes('--couchdeck-yt-test'); // test hook: treat every page as YouTube
-if (process.argv.includes('--couchdeck-adblock') && (YT_TEST || /(^|\.)youtube\.com$/i.test(location.hostname))) {
+// YouTube: the ad blocker's own fixes for it (from uBlock Origin's lists) run here, before the page's first script.
+// They change how the page asks for the video so YouTube answers without ads (it now also stitches ads into the
+// video, which the older trick below can't remove). Asked for every time a YouTube page starts, so turning the
+// blocker on or off takes effect on the next page.
+let ytAds = null;
+if (/^https?:$/.test(location.protocol) && (YT_TEST || /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i.test(location.hostname))) {
+  try { ytAds = ipcRenderer.sendSync('page:adblock', location.href); } catch { ytAds = null; }
+}
+if (ytAds && ytAds.on && ytAds.scripts) {
+  // Runs at once in the page's own world (not held back by the page's script rules), before YouTube's scripts.
+  for (const code of ytAds.scripts) {
+    try { webFrame.executeJavaScript(code).catch(() => {}); } catch (e) { console.warn('CouchDeck: YouTube ad fix not applied', e); }
+  }
+} else if (ytAds && ytAds.on) {
+  // No list yet (the very first start, still downloading): the older trick, which takes the ad list out of the
+  // video's details.
   try {
     require('electron').contextBridge.executeInMainWorld({
       func: () => {
@@ -100,7 +115,39 @@ function setPointerHidden(v) {
 const zoom = () => webFrame.getZoomFactor();
 function sendInput(kind, extra = {}) {
   const z = zoom();
-  ipcRenderer.send('page:input', { kind, x: cur.x * z, y: cur.y * z, ...extra });
+  // Moves go to the controller cursor's spot, but never onto a scrollbar (see hoverSpot). A click goes exactly
+  // where the cursor is, and the pointer then rests on the nearby spot off the scrollbar.
+  const h = hoverSpot(cur.x, cur.y);
+  if (kind === 'move') ipcRenderer.send('page:input', { kind, x: h.x * z, y: h.y * z, ...extra });
+  else ipcRenderer.send('page:input', { kind, x: cur.x * z, y: cur.y * z, hx: h.x * z, hy: h.y * z, ...extra });
+}
+// Chromium shows the normal arrow over a scrollbar whatever the page asks for, and that arrow is Windows' own mouse
+// pointer, drawn wherever the real mouse sits (often at the edge of the screen). So with the controller cursor at
+// the left or right edge of a page (the page's scrollbar, or a scrolling panel's), the Windows pointer popped up.
+// The mouse moves we send stop just short of any scrollbar instead; the controller cursor itself still goes there.
+function hoverSpot(x, y) {
+  const de = document.documentElement;
+  if (!de) return { x, y };
+  // The page's own scrollbars: right (or left on right-to-left pages) and bottom.
+  const cw = de.clientWidth, ch = de.clientHeight;
+  if (cw > 4 && cw < innerWidth - 1) {
+    const rtl = getComputedStyle(de).direction === 'rtl';
+    const left = rtl ? innerWidth - cw : 0;
+    x = Math.min(Math.max(x, left + 2), left + cw - 3);
+  }
+  if (ch > 4 && ch < innerHeight - 1) y = Math.min(y, ch - 3);
+  // A scrolling box's scrollbar (a side panel, a chat list...): the box itself is what's under the point.
+  let el = document.elementFromPoint(x, y);
+  while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
+  if (!el || el === de || el === document.body || !(el.clientWidth >= 0)) return { x, y };
+  const sx = el.offsetWidth - el.clientWidth, sy = el.offsetHeight - el.clientHeight; // borders and scrollbars
+  if (!(sx > 0 || sy > 0)) return { x, y };
+  const r = el.getBoundingClientRect();
+  const left = r.left + el.clientLeft, right = left + el.clientWidth;
+  const top = r.top + el.clientTop, bottom = top + el.clientHeight;
+  if (el.clientWidth > 4 && (x < left || x >= right)) x = Math.min(Math.max(x, left + 1), right - 2);
+  if (el.clientHeight > 4 && (y < top || y >= bottom)) y = Math.min(Math.max(y, top + 1), bottom - 2);
+  return { x, y };
 }
 function forward(name, repeat = false) { ipcRenderer.send('pad:forward', { type: 'btn', name, repeat }); }
 
