@@ -242,6 +242,18 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.21
+
+**YouTube loads again with the ad blocker on.** 0.4.20 ran every YouTube fix from the ad lists before YouTube's own
+scripts. Some of those fixes are old ones the list makers have since withdrawn, and running them that early stopped
+YouTube from loading at all. Now only the fixes that take ads out of what YouTube sends run early; the rest run later,
+the way they did before 0.4.20. Some ads that YouTube puts straight into the video may still get through.
+
+**One controller cursor after pressing back, forward or reload in the toolbar.** Pressing one of these left the
+toolbar's cursor frozen up there while a second cursor showed up in the middle of the page. The toolbar keeps the
+controller while the page loads now, so the cursor stays where it was and carries on from there; push down to go
+back into the page.
+
 ## What's new in 0.4.20
 
 **YouTube ads are blocked again.** YouTube now puts some ads right into the video stream, and the ad lists answer

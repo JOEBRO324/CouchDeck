@@ -11,6 +11,15 @@ const Module = require('module');
 const calls = [];
 let libLoads = 0;
 let lastEngine = null;
+// Shaped like the library's compiled list scripts: helpers, then the call "(function name(...){...})(...[`arg`,...])".
+const listScript = (name, arg, host) => `function safeSelf(){}(function ${name}(...e){x(e)})(...[\`${encodeURIComponent(arg)}\`,\`${host}\`])`;
+const PRUNE = (h) => listScript('jsonPrune', 'playerResponse.adPlacements playerAds', h);
+const RESPONSE = (h) => listScript('trustedReplaceFetchResponse', '"adSlots"', h);
+const AD_FIELD = (h) => listScript('setConstant', 'ytInitialPlayerResponse.adPlacements', h);
+const FLAG = (h) => listScript('setConstant', 'ytcfg.data_.EXPERIMENT_FLAGS.all_web_enable_network_machine', h);
+const REQUEST = (h) => listScript('trustedJsonEditXhrRequest', '[?..userAgent*="channel"]..client+={"clientScreen":"CHANNEL"}', h);
+const SCRIPT_EDIT = (h) => listScript('replaceNodeText', 'script', h);
+const listScripts = (h) => [PRUNE(h), RESPONSE(h), AD_FIELD(h), FLAG(h), REQUEST(h), SCRIPT_EDIT(h)];
 const fakeEngine = () => {
   const on = new Set();
   return lastEngine = {
@@ -19,9 +28,12 @@ const fakeEngine = () => {
     disableBlockingInSession: (s) => { on.delete(s); calls.push('disable'); },
     match: () => ({ match: true }),
     serialize: () => new Uint8Array([1]),
-    getCosmeticsFilters: ({ hostname }) => ({ active: true, styles: '', scripts: [`one(${hostname})`, `two(${hostname})`] }),
+    getCosmeticsFilters: ({ hostname }) => ({ active: true, styles: '', scripts: listScripts(hostname) }),
     // like the library: an arrow function property, looked up on each call
-    onInjectCosmeticFilters: (event) => { event.sender.insertCSS('css'); event.sender.executeJavaScript('script'); },
+    onInjectCosmeticFilters: (event, url) => {
+      event.sender.insertCSS('css');
+      for (const code of listScripts(new URL(url).hostname)) event.sender.executeJavaScript(code);
+    },
   };
 };
 const fakeLib = {
@@ -93,19 +105,21 @@ test('a list saved by another engine version (after an update) is read at startu
   }
 });
 
-test('YouTube pages get the list\'s scripts up front, one by one, and only while the blocker is on', async () => {
+test('YouTube pages get the list\'s ad-removing scripts up front, one by one, and only while the blocker is on', async () => {
   const { adblock, dir } = freshAdblock(1);
   await adblock.start({}, dir, { enabled: true });
   assert.strictEqual(adblock.earlyScripts('https://example.com/'), null, 'other sites keep the usual way');
   assert.deepStrictEqual(calls, [], 'and do not read the list for this');
-  assert.deepStrictEqual(adblock.earlyScripts('https://www.youtube.com/watch?v=x'), ['one(www.youtube.com)', 'two(www.youtube.com)']);
+  const h = 'www.youtube.com';
+  assert.deepStrictEqual(adblock.earlyScripts('https://www.youtube.com/watch?v=x'), [PRUNE(h), RESPONSE(h), AD_FIELD(h)],
+    'only the ones that take ads out of what YouTube sends back; not its settings, requests or scripts (0.4.20 broke YouTube)');
   assert.ok(adblock.earlyScripts('https://m.youtube.com/'), 'any YouTube address');
   assert.strictEqual(adblock.earlyScripts('file:///youtube.com'), null);
   adblock.setEnabled(false);
   assert.strictEqual(adblock.earlyScripts('https://www.youtube.com/'), null, 'turned off: nothing runs');
 });
 
-test('the library\'s late copy of those scripts is skipped on YouTube, its styles still go in', async () => {
+test('the library\'s late copy of the early scripts is skipped on YouTube, the rest and its styles still go in', async () => {
   const { adblock, dir } = freshAdblock(1);
   await adblock.start({}, dir, { enabled: true });
   adblock.ensure();
@@ -113,10 +127,13 @@ test('the library\'s late copy of those scripts is skipped on YouTube, its style
   const sender = { insertCSS: (c) => engineDone.push(c), executeJavaScript: (j) => { engineDone.push(j); return Promise.resolve(); } };
   const main = { parent: null }; const sub = { parent: main };
   const eng = lastEngine; // the stand-in read in ensure(), with the wrapped handler in place
+  const y = 'www.youtube.com', e = 'example.com';
   eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://www.youtube.com/watch?v=x', undefined);
-  assert.deepStrictEqual(engineDone, ['css'], 'YouTube page: styles only');
+  assert.deepStrictEqual(engineDone, ['css', FLAG(y), REQUEST(y), SCRIPT_EDIT(y)], 'YouTube page: styles and the scripts not already run early');
   engineDone.length = 0;
   eng.onInjectCosmeticFilters({ sender, senderFrame: sub }, 'https://www.youtube.com/embed/x', undefined);
+  assert.deepStrictEqual(engineDone, ['css', ...listScripts(y)], 'frames inside a page: as before');
+  engineDone.length = 0;
   eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://example.com/', undefined);
-  assert.deepStrictEqual(engineDone, ['css', 'script', 'css', 'script'], 'frames inside a page and other sites: as before');
+  assert.deepStrictEqual(engineDone, ['css', ...listScripts(e)], 'other sites: as before');
 });

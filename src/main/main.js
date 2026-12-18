@@ -275,7 +275,13 @@ function buildTabView(tab) {
   // The page preload starts fresh on every page load, so remind it of this tab's controller mode.
   wc.on('dom-ready', () => { if (tab.ctlMode && tab.ctlMode !== 'cursor') wc.send('pad:ctlmode', tab.ctlMode); if (tab === activeTab) syncMiniRect(); });
   // A mouse click on the mini player shouldn't leave the keyboard and controller with it: hand focus back.
-  wc.on('focus', () => { if (tab === miniTab) setImmediate(focusAfterMini); });
+  wc.on('focus', () => {
+    if (tab === miniTab) setImmediate(focusAfterMini);
+    // Back, forward or reload from the toolbar: Chromium gives the page focus as it loads. Hand it back, or the
+    // toolbar's controller cursor froze up there while the page started its own in the middle.
+    else if (tab.keepUiFocus > Date.now() && tab === activeTab) setImmediate(() => { if (tab.keepUiFocus > Date.now() && win && !win.isDestroyed()) win.webContents.focus(); });
+  });
+  wc.on('did-stop-loading', () => { if (tab.keepUiFocus) setTimeout(() => { tab.keepUiFocus = 0; }, 400); });
   wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; pushTabState(); });
   wc.on('enter-html-full-screen', () => { tab.fullscreen = true; layoutBrowser(); pushTabState(); });
   wc.on('leave-html-full-screen', () => { tab.fullscreen = false; layoutBrowser(); pushTabState(); });
@@ -1880,6 +1886,7 @@ ipcMain.on('browser:show', async (_e, visible, leaving) => {
     if (seq !== showSeq) return; // shown again in the meantime
   }
   browserVisible = !!visible;
+  for (const t of tabs) t.keepUiFocus = 0; // back to the page (or away from the browser)
   if (visible && activeTab) popIn(activeTab);
   if (browserVisible && !tabs.length && !(activeTab && activeTab === discordTab) && !restoreTabs()) createTab(settings.homePage);
   // No tab in front (Discord was closed from Settings, or crashed, while it was showing): show the last web tab
@@ -1897,6 +1904,9 @@ ipcMain.on('browser:bounds', (_e, b) => {
 ipcMain.on('browser:open', (_e, { url, newTab }) => { openInTab(url, newTab); });
 ipcMain.on('browser:cmd', (_e, { cmd, id, value }) => {
   const wc = activeTab && activeTab.view.webContents;
+  // Pressed in the toolbar (the launcher has focus): it keeps focus while the page loads (see the tab's 'focus').
+  if (activeTab && ['back', 'forward', 'reload', 'home'].includes(cmd) && win.webContents.isFocused()) activeTab.keepUiFocus = Date.now() + 10000;
+  if (['focusPage', 'cursorAt', 'switchTab', 'cycleTab'].includes(cmd)) for (const t of tabs) t.keepUiFocus = 0; // the page is wanted
   switch (cmd) {
     case 'back': if (wc && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break;
     case 'forward': if (wc && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break;
