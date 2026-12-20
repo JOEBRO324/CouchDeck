@@ -434,6 +434,8 @@ body.still #ambient *, body.perf #ambient * , body.still #ambient::before, body.
 
 /* ---------- first-run setup ---------- */
 #setup { background: rgba(var(--bg-rgb), .9); }
+/* Performance modes drop the blur, so the Home screen showed through sharp behind the setup text; cover it more. */
+body.perf #setup { background: rgba(var(--bg-rgb), .97); }
 .setup-panel { position: absolute; left: 50%; top: 50%; width: 46rem; max-height: 86%; transform: translate(-50%, -48%) scale(.97); transition: transform .35s var(--spring);
   display: flex; flex-direction: column; gap: .4rem; }
 #setup.open .setup-panel { transform: translate(-50%, -50%); }
@@ -442,9 +444,20 @@ body.still #ambient *, body.perf #ambient * , body.still #ambient::before, body.
 .setup-dots i.on { background: linear-gradient(90deg, var(--accent), var(--accent2)); }
 .setup-panel h2 { margin: 0; font-size: 2.6rem; font-weight: 800; letter-spacing: -.01em; }
 #setup-sub { margin: .2rem 0 1.2rem; color: var(--muted); font-size: 1.15rem; line-height: 1.45; max-width: 40rem; }
-.setup-items { display: flex; flex-direction: column; gap: .5rem; overflow: hidden; }
-.setup-items .setting.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--on-accent); }
-.setup-items .setting.primary .s-value, .setup-items .setting.primary .s-desc { color: var(--on-accent); opacity: .85; }
-.setup-items.grid2 { display: grid; grid-template-columns: 1fr 1fr; }
+/* The list used to clip its rows (overflow: hidden) while the selected row slid .5rem to the right, so the selected
+   box lost its right edge and most of its focus ring, and the right edges didn't line up. Now nothing is clipped and
+   the selected row grows a little from its centre instead, so every box shows in full and the edges stay in line. */
+.setup-items { display: flex; flex-direction: column; gap: .5rem; overflow: visible; }
+.setup-items .setting { min-width: 0; }
+.setup-items .setting > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.setup-items .s-value { flex-shrink: 0; max-width: 40%; text-align: right; }
+.setup-items .setting.focused { transform: scale(1.012); z-index: 1; }
+/* Text on the highlighted row: white was hard to read on the light accent colours of several styles, so these rows
+   use dark text unless a style sets --setup-on-accent itself. The #setup id keeps the accent colour even where a
+   style (Glass) restyles every .setting, which used to leave the highlighted row looking like the others. */
+#setup .setup-items .setting.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--setup-on-accent, #0b0d12); }
+#setup .setup-items .setting.primary .s-label { font-weight: 700; }
+#setup .setup-items .setting.primary .s-value, #setup .setup-items .setting.primary .s-desc { color: var(--setup-on-accent, #0b0d12); opacity: .9; }
+.setup-items.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .setup-items.grid2 .setting { padding: .75rem 1.1rem; }
 .setup-items.grid2 .setting.focused { transform: scale(1.02); }

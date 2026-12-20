@@ -242,6 +242,17 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.22
+
+**First-time setup shows every box in full.** The list of choices cut off the edges of the selected box, so its
+outline and right side went missing and the boxes didn't line up. The selected box now grows a little from its middle
+instead of sliding right, and nothing gets cut off, in every style and in Performance mode Off, On and Extreme.
+
+**Easier to read highlighted rows in setup.** Get started, Continue and the style you're on used white text, which was
+hard to read on the lighter colours of several styles (Glass, Ocean, Synthwave, Crimson, Sunset, Midnight). They use
+dark text there now, and Glass shows its highlighted row in colour again. With Performance mode On or Extreme, the
+Home screen no longer shows through sharp behind the setup text.
+
 ## What's new in 0.4.21
 
 **YouTube loads again with the ad blocker on.** 0.4.20 ran every YouTube fix from the ad lists before YouTube's own
