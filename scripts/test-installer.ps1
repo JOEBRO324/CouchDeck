@@ -2,6 +2,8 @@
 # machines): install into a folder with a space in its name, start CouchDeck, update over it the way the built-in
 # updater does, then uninstall the way Settings > Uninstall CouchDeck does, checking what each step leaves behind.
 # Usage: scripts\test-installer.ps1 -Setup dist\CouchDeck-x.y.z-setup.exe
+# (Start-Process -Wait would also wait for CouchDeck, which the update script starts and which keeps running, so
+# each step waits for its own process only.)
 param([Parameter(Mandatory = $true)][string]$Setup)
 $ErrorActionPreference = 'Stop'
 $failed = 0
@@ -22,7 +24,8 @@ $version = (Get-Item $Setup).Name -replace '^CouchDeck-(.+)-setup\.exe$', '$1'
 function AppsEntry { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'CouchDeck*' } }
 
 Write-Host "== Install $version into $dir"
-$p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+$p = Start-Process -FilePath $Setup -ArgumentList '/S', "/D=$dir" -PassThru
+$p.WaitForExit()
 Check ($p.ExitCode -eq 0) "setup exit code 0 (got $($p.ExitCode))"
 Check (Test-Path $exe) 'CouchDeck.exe is in the chosen folder'
 Check (Test-Path $uninstaller) 'the uninstaller is next to it'
@@ -54,7 +57,8 @@ $script = Join-Path $env:TEMP 'couchdeck-update-test.cmd'
 $env:CD_SETUP = $Setup; $env:CD_DIR = $dir; $env:CD_EXE = $exe; $env:CD_LOG = $log; $env:CD_PID = $dead.Id; $env:CD_OUT = $script
 node -e "require('./test/_electron-stub'); const u = require('./src/main/updater'); require('fs').writeFileSync(process.env.CD_OUT, u.swapScript({ kind: 'setup', pid: Number(process.env.CD_PID), setup: process.env.CD_SETUP, installDir: process.env.CD_DIR, exe: process.env.CD_EXE, log: process.env.CD_LOG }))"
 Get-Content $script | Write-Host
-$p = Start-Process -FilePath cmd.exe -ArgumentList '/c', "`"$script`"" -Wait -PassThru -WindowStyle Hidden
+$p = Start-Process -FilePath cmd.exe -ArgumentList '/c', "`"$script`"" -PassThru -WindowStyle Hidden
+if (-not $p.WaitForExit(300000)) { Check $false 'update script finished within 5 minutes' }
 Check ((Get-Content $log -Raw) -match 'setup exit 0') "silent update finished ($((Get-Content $log -Raw).Trim()))"
 Start-Sleep -Seconds 5
 Check ($null -ne (Get-Process CouchDeck -ErrorAction SilentlyContinue)) 'CouchDeck started again after the update'
@@ -71,7 +75,8 @@ New-ItemProperty -Path $runKey -Name 'electron.app.CouchDeck' -Value "`"$exe`"" 
 New-ItemProperty -Path $runKey -Name 'SomethingElse' -Value '"C:\Other\other.exe"' -PropertyType String -Force | Out-Null
 New-Item -Path 'HKCU:\Software\Classes\ms-gamebar\shell\open\command' -Force | Out-Null
 Set-Item -Path 'HKCU:\Software\Classes\ms-gamebar\shell\open\command' -Value "`"$exe`" `"--gamebar-link`" `"%1`""
-$p = Start-Process -FilePath $uninstaller -ArgumentList '/S', '--delete-app-data' -Wait -PassThru
+$p = Start-Process -FilePath $uninstaller -ArgumentList '/S', '--delete-app-data' -PassThru
+$p.WaitForExit()
 # The uninstaller copies itself to Temp and carries on from there: wait for it to finish.
 for ($i = 0; $i -lt 90 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
 Start-Sleep -Seconds 3
