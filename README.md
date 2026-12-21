@@ -87,8 +87,15 @@ Discord section aren't shown. Your own games show their real cover art.*
 
 ## Run it on Windows
 
-**Quickest:** download the newest `CouchDeck-x.y.z-win.zip` from [Releases](https://github.com/JOEBRO324/couchdeck/releases), unzip it anywhere (for example `C:\CouchDeck`) and run `CouchDeck.exe`.
-Windows SmartScreen may warn because the app isn't signed yet: choose "More info", then "Run anyway".
+**Easiest:** download the newest `CouchDeck-x.y.z-setup.exe` from [Releases](https://github.com/JOEBRO324/couchdeck/releases)
+and run it. It asks whether to install for just you or everyone on the PC and which folder to use, then puts
+CouchDeck on the desktop and in the Start menu. Remove it like any other program (Settings > Apps, or Settings >
+Uninstall CouchDeck inside the app).
+
+**Without installing:** download `CouchDeck-x.y.z-win.zip` instead, unzip it anywhere (for example `C:\CouchDeck`)
+and run `CouchDeck.exe`.
+
+Windows SmartScreen may warn about either one because the app isn't signed yet: choose "More info", then "Run anyway".
 
 **From source:** install Node.js 20 or newer, then in this folder:
 
@@ -96,7 +103,7 @@ Windows SmartScreen may warn because the app isn't signed yet: choose "More info
 npm install
 npm start            # fullscreen
 npm run windowed     # in a window, handy while tweaking
-npm run dist         # builds an installer and a portable .exe into dist/
+npm run dist         # builds the setup .exe and the zip into dist/
 ```
 
 To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns on".
@@ -188,6 +195,7 @@ src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/shortcut.js      the desktop shortcut, remade by each new version
+src/main/updater.js       Check for updates: newest zip or setup from GitHub, swapped in after CouchDeck closes
 src/main/steamstream.js   owned-but-not-installed Steam games for Remote Play streaming
 src/main/wol.js           Wake my PC: Wake on LAN for the PC Steam streams from, and finding it on the network
 src/main/bugreport.js     Report a bug: the short in-memory log, the GitHub issue page, finding Google Drive, writing reports
@@ -196,6 +204,8 @@ src/main/steaminstall.js  installing and uninstalling Steam games through Steam'
 src/browser/tab-preload.js controller cursor and text-field detection inside web pages
 src/renderer/             the launcher UI (index.html, styles.css, themes.css, stylelist.js, app.js, input.js, osk.js, sound.js)
 scripts/make-icon.js      makes the shortcut's couch icon (src/renderer/assets/couchdeck.ico)
+build/installer.nsh       extra clean-up for the setup program's uninstaller
+scripts/test-installer.ps1 installs, updates and uninstalls the setup on Windows (the "Installer test" workflow)
 test/                     checks that run without Windows or Electron: `npm test` (Node 20 or newer)
 ```
 
@@ -241,6 +251,28 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.24
+
+**A regular installer.** Each release now has `CouchDeck-0.4.24-setup.exe` next to the zip. Run it and it asks
+whether to install for just you (the default, no admin needed) or for everyone on the PC, lets you pick the folder,
+and puts CouchDeck on the desktop and in the Start menu. CouchDeck then shows up in Windows' Apps list, where you can
+uninstall it like any other program.
+- **Updates keep working.** An installed CouchDeck's Check for updates downloads the new setup and runs it silently
+  once CouchDeck closes, into the same folder, then starts CouchDeck again. Settings, favorites and playtime stay,
+  and the Apps list shows the new version. If you installed for everyone, Windows asks for permission each update.
+  A copy you unzipped keeps updating from the zip, as before.
+- **One desktop shortcut.** CouchDeck takes over the shortcut the installer made instead of adding its own, and
+  the Desktop shortcut setting still turns it off.
+- **Uninstall cleans up.** Uninstalling from the Apps list or from Settings > Uninstall CouchDeck removes the program,
+  its shortcuts, its settings and data, its "start when the PC turns on" entry and its Game Bar link registration.
+  Your games and launchers are never touched.
+- **The couch icon** is now on CouchDeck.exe itself, so the taskbar and Start menu show it too.
+
+Already using the zip? You can keep it. To switch, run the setup, then delete the old unzipped folder by hand (don't
+use Settings > Uninstall in the old copy, which also deletes your settings). Both use the same settings folder, so
+favorites and playtime carry over. If you use "Start CouchDeck when the PC turns on", turn it on once more in the
+installed copy.
 
 ## What's new in 0.4.23
 

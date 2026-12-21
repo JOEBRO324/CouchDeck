@@ -1,6 +1,8 @@
 # Builds the Windows app and publishes it as a GitHub release whenever the version in package.json changes on
-# main (and there's no release for it yet). CouchDeck's built-in updater downloads CouchDeck-x.y.z-win.zip from
-# the newest release. Can also be started by hand from the Actions tab.
+# main (and there's no release for it yet). Each release has the setup program (CouchDeck-x.y.z-setup.exe) and the
+# zip (CouchDeck-x.y.z-win.zip); CouchDeck's built-in updater downloads whichever matches how it was put on the PC.
+# Runs on Windows because building the setup's uninstaller needs Windows. Can also be started by hand from the
+# Actions tab.
 name: Release
 on:
   push:
@@ -11,7 +13,10 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,12 +34,12 @@ jobs:
       - if: steps.ver.outputs.new == 'true'
         run: npm ci
       - if: steps.ver.outputs.new == 'true'
-        run: npx electron-builder --win zip --x64 --publish never
+        run: npx electron-builder --win nsis zip --x64 --publish never
       - name: Publish release
         if: steps.ver.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER="${{ steps.ver.outputs.ver }}"
-          NOTES=$(awk -v h="## What's new in ${VER}" '$0==h{f=1;next} /^## /{f=0} f' README.md)
-          gh release create "v${VER}" --target "$GITHUB_SHA" "dist/CouchDeck-${VER}-win.zip" --title "CouchDeck ${VER}" --notes "${NOTES:-CouchDeck ${VER}}"
+          NOTES=$(awk -v h="## What's new in ${VER}" '{sub(/\r$/,"")} $0==h{f=1;next} /^## /{f=0} f' README.md)
+          gh release create "v${VER}" --target "$GITHUB_SHA" "dist/CouchDeck-${VER}-setup.exe" "dist/CouchDeck-${VER}-win.zip" --title "CouchDeck ${VER}" --notes "${NOTES:-CouchDeck ${VER}}"

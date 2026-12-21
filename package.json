@@ -1,13 +1,13 @@
 {
   "name": "couchdeck",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "description": "Fullscreen, controller-first game launcher with a built-in web browser",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "windowed": "electron . --windowed",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win nsis zip --x64"
   },
   "build": {
     "appId": "com.couchdeck.app",
@@ -20,6 +20,8 @@
       "package.json"
     ],
     "win": {
+      "icon": "src/renderer/assets/couchdeck.ico",
+      "artifactName": "${productName}-${version}-win.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -28,12 +30,27 @@
           ]
         },
         {
-          "target": "portable",
+          "target": "zip",
           "arch": [
             "x64"
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CouchDeck",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": true,
+      "installerIcon": "src/renderer/assets/couchdeck.ico",
+      "uninstallerIcon": "src/renderer/assets/couchdeck.ico",
+      "uninstallDisplayName": "CouchDeck",
+      "artifactName": "CouchDeck-${version}-setup.${ext}",
+      "include": "build/installer.nsh"
     }
   },
   "license": "PolyForm-Noncommercial-1.0.0",

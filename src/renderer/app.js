@@ -1666,7 +1666,7 @@
       { label: 'Show demo games if none are installed', value: s.showDemoGames ? 'On' : 'Off', run: async () => { await toggleSetting('showDemoGames'); rescan(); } },
       upd.active
         ? { key: 'update', label: `Updating to ${upd.label}…`, desc: upd.text, value: `${upd.pct}%`, run: () => showUpdateProgress() }
-        : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
+        : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip or setup in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
       { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
       { label: 'Rescan installed games', desc: 'Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net and your own games', value: '', run: () => rescan(true) },
       { label: 'Show scan details', desc: 'What the last scan found in each store folder (also saved as scan-log.txt)', value: '›', run: async () => {

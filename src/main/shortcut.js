@@ -3,6 +3,9 @@
 // Windows). Each new version deletes the shortcut the last one made and makes a fresh one pointing at itself, so an
 // update, or a new version unzipped into another folder, always leaves one working shortcut to the newest CouchDeck.
 // Deleting the shortcut by hand keeps it gone until the next version; turning the setting off removes it.
+// When a CouchDeck shortcut pointing at this very CouchDeck.exe is already there (the installer makes one, on the
+// user's desktop or, for an install for everyone, on the shared Public desktop), CouchDeck takes that one over
+// instead of making a second.
 const fs = require('fs');
 const path = require('path');
 const { app, shell } = require('electron');
@@ -16,12 +19,14 @@ const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLower
 const ours = (file) => typeof file === 'string' && same(path.basename(file.replace(/\\/g, '/')), LINK_NAME);
 
 // What to do, from the record of the last shortcut made (made = { version, target, file } or null).
-// Returns { remove: [files], create: file or null }.
-function plan({ enabled, made, version, exe, desktop }) {
+// existing = a CouchDeck shortcut already pointing at this exe (made by the installer or an earlier version), or null.
+// Returns { remove: [files], create: file or null, adopt: file (only when taking over existing) }.
+function plan({ enabled, made, version, exe, desktop, existing = null }) {
   const old = made && ours(made.file) ? made.file : null;
   if (!enabled) return { remove: old ? [old] : [], create: null };
   const file = path.join(desktop, LINK_NAME);
   if (made && made.version === version && same(made.target, exe) && same(made.file, file)) return { remove: [], create: null };
+  if (existing) return { remove: old && !same(old, existing) ? [old] : [], create: null, adopt: existing };
   // The old one goes first, wherever it was (the desktop folder can move, e.g. into OneDrive), then a new one is made.
   return { remove: old ? [old] : [], create: file };
 }
@@ -35,6 +40,15 @@ function writeIcon(dir) {
   return dest;
 }
 
+// The first of these shortcut files that exists and opens exe, or null.
+function findExisting(files, exe) {
+  for (const f of files) {
+    if (!f || !fs.existsSync(f)) continue;
+    try { if (same(path.resolve(shell.readShortcutLink(f).target), path.resolve(exe))) return f; } catch { /* not a readable shortcut */ }
+  }
+  return null;
+}
+
 // Brings the desktop shortcut in line with the setting. Returns the new record to save (null = nothing made), or
 // undefined when nothing changed. Only in the Windows app, never when running from source.
 function sync(settings, log = () => {}) {
@@ -44,11 +58,17 @@ function sync(settings, log = () => {}) {
   const exe = process.execPath;
   const version = app.getVersion();
   const made = settings.desktopShortcutMade || null;
-  const todo = plan({ enabled: settings.desktopShortcut !== false, made, version, exe, desktop });
-  if (!todo.remove.length && !todo.create) return undefined;
+  const enabled = settings.desktopShortcut !== false;
+  let todo = plan({ enabled, made, version, exe, desktop });
+  if (todo.create) {
+    const existing = findExisting([todo.create, process.env.PUBLIC && path.join(process.env.PUBLIC, 'Desktop', LINK_NAME)], exe);
+    if (existing) todo = plan({ enabled, made, version, exe, desktop, existing });
+  }
+  if (!todo.remove.length && !todo.create && !todo.adopt) return undefined;
   for (const f of todo.remove) {
     try { fs.rmSync(f, { force: true }); log(`removed ${f}`); } catch (e) { log(`couldn't remove ${f}: ${e.code || e.message}`); }
   }
+  if (todo.adopt) { log(`kept ${todo.adopt} for ${version}`); return { version, target: exe, file: todo.adopt }; }
   if (!todo.create) return null;
   let icon = exe;
   try { icon = writeIcon(app.getPath('userData')); } catch (e) { log(`icon not copied (${e.code || e.message}), using the program's own`); }
@@ -60,4 +80,4 @@ function sync(settings, log = () => {}) {
   return ok ? { version, target: exe, file: todo.create } : null;
 }
 
-module.exports = { plan, sync, ours, LINK_NAME, ICON_SRC };
+module.exports = { plan, sync, ours, findExisting, LINK_NAME, ICON_SRC };
