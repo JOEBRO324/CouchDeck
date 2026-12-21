@@ -105,35 +105,30 @@ test('a list saved by another engine version (after an update) is read at startu
   }
 });
 
-test('YouTube pages get the list\'s ad-removing scripts up front, one by one, and only while the blocker is on', async () => {
-  const { adblock, dir } = freshAdblock(1);
-  await adblock.start({}, dir, { enabled: true });
-  assert.strictEqual(adblock.earlyScripts('https://example.com/'), null, 'other sites keep the usual way');
-  assert.deepStrictEqual(calls, [], 'and do not read the list for this');
-  const h = 'www.youtube.com';
-  assert.deepStrictEqual(adblock.earlyScripts('https://www.youtube.com/watch?v=x'), [PRUNE(h), RESPONSE(h), AD_FIELD(h)],
-    'only the ones that take ads out of what YouTube sends back; not its settings, requests or scripts (0.4.20 broke YouTube)');
-  assert.ok(adblock.earlyScripts('https://m.youtube.com/'), 'any YouTube address');
-  assert.strictEqual(adblock.earlyScripts('file:///youtube.com'), null);
-  adblock.setEnabled(false);
-  assert.strictEqual(adblock.earlyScripts('https://www.youtube.com/'), null, 'turned off: nothing runs');
-});
-
-test('the library\'s late copy of the early scripts is skipped on YouTube, the rest and its styles still go in', async () => {
+test('YouTube pages get none of the list\'s scripts, from a YouTube page or a YouTube frame; styles still go in', async () => {
   const { adblock, dir } = freshAdblock(1);
   await adblock.start({}, dir, { enabled: true });
   adblock.ensure();
   const engineDone = [];
-  const sender = { insertCSS: (c) => engineDone.push(c), executeJavaScript: (j) => { engineDone.push(j); return Promise.resolve(); } };
+  const sender = (page) => ({ getURL: () => page, insertCSS: (c) => engineDone.push(c), executeJavaScript: (j) => { engineDone.push(j); return Promise.resolve(); } });
   const main = { parent: null }; const sub = { parent: main };
   const eng = lastEngine; // the stand-in read in ensure(), with the wrapped handler in place
-  const y = 'www.youtube.com', e = 'example.com';
-  eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://www.youtube.com/watch?v=x', undefined);
-  assert.deepStrictEqual(engineDone, ['css', FLAG(y), REQUEST(y), SCRIPT_EDIT(y)], 'YouTube page: styles and the scripts not already run early');
+  const e = 'example.com';
+  eng.onInjectCosmeticFilters({ sender: sender('https://www.youtube.com/watch?v=x'), senderFrame: main }, 'https://www.youtube.com/watch?v=x', undefined);
+  assert.deepStrictEqual(engineDone, ['css'], 'YouTube page: styles only (the list scripts stopped YouTube loading, 0.4.20 to 0.4.22)');
   engineDone.length = 0;
-  eng.onInjectCosmeticFilters({ sender, senderFrame: sub }, 'https://www.youtube.com/embed/x', undefined);
-  assert.deepStrictEqual(engineDone, ['css', ...listScripts(y)], 'frames inside a page: as before');
+  eng.onInjectCosmeticFilters({ sender: sender('https://www.youtube.com/watch?v=x'), senderFrame: sub }, 'https://accounts.google.com/frame', undefined);
+  assert.deepStrictEqual(engineDone, ['css'], 'a frame inside a YouTube page: its scripts would run in the YouTube page, so none');
   engineDone.length = 0;
-  eng.onInjectCosmeticFilters({ sender, senderFrame: main }, 'https://example.com/', undefined);
+  eng.onInjectCosmeticFilters({ sender: sender('https://example.com/'), senderFrame: sub }, 'https://www.youtube.com/embed/x', undefined);
+  assert.deepStrictEqual(engineDone, ['css'], 'a YouTube video inside another site: none either');
+  engineDone.length = 0;
+  eng.onInjectCosmeticFilters({ sender: sender('https://example.com/'), senderFrame: main }, 'https://example.com/', undefined);
   assert.deepStrictEqual(engineDone, ['css', ...listScripts(e)], 'other sites: as before');
+});
+
+test('YouTube addresses', () => {
+  const { adblock } = freshAdblock(1);
+  for (const u of ['https://www.youtube.com/watch?v=x', 'https://m.youtube.com/', 'https://music.youtube.com/', 'https://www.youtube-nocookie.com/embed/x', 'https://www.youtubekids.com/']) assert.ok(adblock.youtubeSite(u), u);
+  for (const u of ['https://example.com/', 'file:///youtube.com', 'https://notyoutube.com/', 'not a url']) assert.ok(!adblock.youtubeSite(u), u);
 });

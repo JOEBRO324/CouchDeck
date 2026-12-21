@@ -16,48 +16,84 @@ let lastField = null;
 let host = null, dot = null;
 
 const YT_TEST = process.argv.includes('--couchdeck-yt-test'); // test hook: treat every page as YouTube
-// YouTube: the ad blocker's own fixes for it (from uBlock Origin's lists) run here, before the page's first script.
-// They change how the page asks for the video so YouTube answers without ads (it now also stitches ads into the
-// video, which the older trick below can't remove). Asked for every time a YouTube page starts, so turning the
-// blocker on or off takes effect on the next page.
+// YouTube with the ad blocker on: Couch Deck's own ad fix (below) goes in here, before the page's first script. The
+// ad list's own scripts for YouTube don't run any more (see src/main/adblock.js): the list copy the blocker downloads
+// carries YouTube fixes that uBlock Origin has since withdrawn, and with them YouTube didn't load at all (0.4.20 to
+// 0.4.22). Asked every time a YouTube page starts, so turning the blocker on or off counts from the next page.
 let ytAds = null;
 if (/^https?:$/.test(location.protocol) && (YT_TEST || /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i.test(location.hostname))) {
   try { ytAds = ipcRenderer.sendSync('page:adblock', location.href); } catch { ytAds = null; }
 }
-if (ytAds && ytAds.on && ytAds.scripts) {
-  // Runs at once in the page's own world (not held back by the page's script rules), before YouTube's scripts.
-  for (const code of ytAds.scripts) {
-    try { webFrame.executeJavaScript(code).catch(() => {}); } catch (e) { console.warn('CouchDeck: YouTube ad fix not applied', e); }
-  }
-} else if (ytAds && ytAds.on) {
-  // No list yet (the very first start, still downloading): the older trick, which takes the ad list out of the
-  // video's details.
-  try {
-    require('electron').contextBridge.executeInMainWorld({
-      func: () => {
-        const KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
-        const prune = (o) => {
-          if (!o || typeof o !== 'object') return o;
-          for (const k of KEYS) if (k in o) delete o[k];
-          if (o.playerResponse && typeof o.playerResponse === 'object') for (const k of KEYS) delete o.playerResponse[k];
-          return o;
-        };
-        const parse = JSON.parse;
-        JSON.parse = function (...args) { return prune(parse.apply(this, args)); };
-        const json = Response.prototype.json;
-        Response.prototype.json = function (...args) { return json.apply(this, args).then(prune); };
-        let initial;
-        try {
-          Object.defineProperty(window, 'ytInitialPlayerResponse', {
-            configurable: true,
-            get: () => initial,
-            set: (v) => { initial = prune(v); },
-          });
-        } catch { /* already defined */ }
-      },
-    });
-  } catch (e) { console.warn('CouchDeck: YouTube ad fix not applied', e); }
+if (ytAds && ytAds.on) {
+  try { require('electron').contextBridge.executeInMainWorld({ func: youtubeAdFix }); } catch (e) { console.warn('CouchDeck: YouTube ad fix not applied', e); }
 }
+// Runs in YouTube's own page world (nothing from this file is reachable from inside it). It never changes what the
+// page asks YouTube for, never rewrites YouTube's scripts and never touches its settings or timers, so YouTube loads
+// as it would with no blocker. Two parts, each wrapped so a surprise can't stop the page:
+// 1. The ad lists (adPlacements, adSlots, playerAds) are taken out of the video details YouTube sends: in the page
+//    itself (ytInitialPlayerResponse) and in what it fetches while you browse. The same fields uBlock Origin takes
+//    out today, the same way (its json-prune and set-constant fixes).
+// 2. An ad that plays anyway (YouTube sometimes stitches ads into the video itself, where no list can be taken out)
+//    is muted and played at 16x speed, and its Skip button is pressed as soon as it shows. Sound and speed go back to
+//    how they were when the ad ends.
+// youtubeAdFix:start
+function youtubeAdFix() {
+  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const strip = (o) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+    for (const k of AD_KEYS) if (has(o, k)) { try { delete o[k]; } catch { /* locked */ } }
+  };
+  // Shorts: an ad slipped in between videos.
+  const isReelAd = (e) => { try { return !!(e && e.command && e.command.reelWatchEndpoint && e.command.reelWatchEndpoint.adClientParams && e.command.reelWatchEndpoint.adClientParams.isAd); } catch { return false; } };
+  const clean = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 2) return o;
+    try {
+      if (Array.isArray(o)) { if (o.length <= 16) for (const x of o) clean(x, depth + 1); return o; }
+      strip(o);
+      if (o.playerResponse && typeof o.playerResponse === 'object') strip(o.playerResponse);
+      if (Array.isArray(o.entries)) for (let i = o.entries.length - 1; i >= 0; i--) if (isReelAd(o.entries[i])) o.entries.splice(i, 1);
+    } catch { /* an odd answer: leave it as it is */ }
+    return o;
+  };
+  const after = (obj, name, fn) => {
+    const orig = obj && obj[name];
+    if (typeof orig !== 'function') return;
+    try {
+      obj[name] = new Proxy(orig, { apply(target, self, args) { const r = Reflect.apply(target, self, args); try { return fn(r); } catch { return r; } } });
+    } catch { /* can't wrap it: leave it */ }
+  };
+  after(JSON, 'parse', (r) => clean(r, 0));
+  if (typeof Response === 'function') after(Response.prototype, 'json', (p) => (p && typeof p.then === 'function' ? p.then((r) => clean(r, 0)) : p));
+  let initial;
+  try {
+    Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, enumerable: true, get: () => initial, set: (v) => { initial = clean(v, 0); } });
+  } catch { /* already there */ }
+
+  let ad = null; // { video, muted, rate } while an ad plays
+  const SKIP = '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button';
+  setInterval(() => {
+    try {
+      const player = document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
+      const v = player && player.querySelector('video');
+      if (v) {
+        if (!ad || ad.video !== v) ad = { video: v, muted: v.muted, rate: v.playbackRate === 16 ? 1 : v.playbackRate };
+        if (!v.muted) v.muted = true;
+        if (v.playbackRate !== 16) { try { v.playbackRate = 16; } catch { /* not allowed for this one */ } }
+        const skip = player.querySelector(SKIP);
+        if (skip) skip.click();
+      } else if (ad) {
+        const was = ad;
+        ad = null;
+        if (was.video.isConnected) {
+          if (was.video.muted !== was.muted) was.video.muted = was.muted;
+          if (was.video.playbackRate === 16) was.video.playbackRate = was.rate;
+        }
+      }
+    } catch { /* try again on the next round */ }
+  }, 250);
+}
+// youtubeAdFix:end
 
 ipcRenderer.on('pad:mode', (_e, m) => { mode = m; updateCursor(); });
 // How the controller behaves on this page: 'cursor' (default), 'keys' (D-pad = arrow keys, A = Enter, B = Esc,
@@ -586,6 +622,54 @@ function miniPress(x, y) {
   setTimeout(() => { if (mini) mini.ui.btn.style.transform = 'translate(-50%,-50%)'; }, 120);
 }
 let miniAsked = 0; // the newest mini player request this page has handled
+// Lift a video into the browser's top layer, where the mini player's styles make it fill the small window.
+function liftVideo(v) {
+  v.setAttribute('data-couchdeck-mini', '');
+  v.setAttribute('popover', 'manual');
+  if (!v.matches(':popover-open')) v.showPopover();
+}
+function dropVideo(v, hadPopover) {
+  try { if (v.matches(':popover-open')) v.hidePopover(); } catch { /* gone */ }
+  v.removeAttribute('data-couchdeck-mini');
+  if (hadPopover === null) v.removeAttribute('popover'); else v.setAttribute('popover', hadPopover);
+}
+// The buttons go back on top of the video (the newest thing shown in the top layer is drawn above the others).
+function raiseMiniUi(ui) {
+  try { if (ui.host.matches(':popover-open')) ui.host.hidePopover(); } catch { /* not shown */ }
+  if (!ui.host.isConnected) (document.body || document.documentElement).appendChild(ui.host);
+  ui.host.showPopover();
+}
+// Sites move their video around when the page gets small. YouTube's watch page puts its player in a full-width spot
+// at the top when the window is narrow, and the mini player's window is narrow: moving the video takes it out of the
+// top layer, so the mini player showed for half a second and then closed (0.4.16 to 0.4.22). Now the video is put
+// back up, and a site that swaps in a new video element gets that one lifted instead. The mini player only closes
+// when the page has had no video for a moment, or keeps taking it down (a site that doesn't want it).
+const MINI_LOST_MS = 1500;
+function keepMini() {
+  if (!mini) return;
+  const now = performance.now();
+  let v = mini.video;
+  if (v.isConnected && v.matches(':popover-open')) { mini.lostAt = 0; return; }
+  if (!v.isConnected) {
+    // A new video in its place (playing, or the one the site put up instead): that one goes in the mini player.
+    const other = [...document.querySelectorAll('video')].find((x) => x !== v && x.isConnected && !x.ended && x.readyState >= 2 && (!x.paused || x.currentSrc === v.currentSrc));
+    if (other) {
+      for (const ev of ['play', 'pause', 'playing']) { v.removeEventListener(ev, mini.redraw); other.addEventListener(ev, mini.redraw); }
+      try { v.removeAttribute('data-couchdeck-mini'); if (mini.hadPopover === null) v.removeAttribute('popover'); } catch { /* gone */ }
+      mini.hadPopover = other.getAttribute('popover');
+      mini.video = v = other;
+    }
+  }
+  if (v.isConnected) {
+    mini.lifts.push(now);
+    while (mini.lifts.length && now - mini.lifts[0] > 10000) mini.lifts.shift();
+    if (mini.lifts.length <= 30) {
+      try { liftVideo(v); raiseMiniUi(mini.ui); mini.lostAt = 0; drawMini(); return; } catch { /* try again shortly */ }
+    } else { endMini(); ipcRenderer.send('mini:gone'); return; } // the site keeps closing it
+  }
+  if (!mini.lostAt) mini.lostAt = now;
+  if (now - mini.lostAt > MINI_LOST_MS) { endMini(); ipcRenderer.send('mini:gone'); }
+}
 ipcRenderer.on('mini:on', (_e, { id }) => {
   miniAsked = id;
   if (mini) endMini();
@@ -595,18 +679,15 @@ ipcRenderer.on('mini:on', (_e, { id }) => {
   const ui = buildMiniUi();
   const hadPopover = v.getAttribute('popover');
   try {
-    v.setAttribute('data-couchdeck-mini', '');
-    v.setAttribute('popover', 'manual');
-    v.showPopover();
+    liftVideo(v);
     (document.body || document.documentElement).appendChild(ui.host);
     ui.host.showPopover(); // after the video, so it sits above it
   } catch (e) {
-    v.removeAttribute('data-couchdeck-mini');
-    if (hadPopover === null) v.removeAttribute('popover'); else v.setAttribute('popover', hadPopover);
+    dropVideo(v, hadPopover);
     ui.host.remove();
     return ipcRenderer.send('mini:ready', { id, ok: false, why: 'could not lift the video: ' + e.message });
   }
-  mini = { video: v, ui, hadPopover, scroll: { x: scrollX, y: scrollY }, mouse: false, pad: null, padAt: 0 };
+  mini = { video: v, ui, hadPopover, scroll: { x: scrollX, y: scrollY }, mouse: false, pad: null, padAt: 0, lostAt: 0, lifts: [] };
   if (found.resume) { hiddenPause = { video: null, at: 0 }; v.play().catch(() => {}); }
   const redraw = () => drawMini();
   mini.redraw = redraw;
@@ -616,12 +697,15 @@ ipcRenderer.on('mini:on', (_e, { id }) => {
   ui.host.addEventListener('pointerleave', () => { if (mini) { mini.mouse = false; drawMini(); } });
   ui.host.addEventListener('click', (e) => { e.stopPropagation(); miniPress(e.clientX, e.clientY); });
   for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'contextmenu']) ui.host.addEventListener(ev, (e) => { e.stopPropagation(); if (ev === 'dblclick' || ev === 'contextmenu') e.preventDefault(); });
-  // The site took the video away (or closed its pop-up layer): the mini player has nothing left to show.
+  // The site took the video out of the top layer (it moved it, or closed its pop-up layer): put it back, at once
+  // when the site closes it, within a fifth of a second when the site moves it (a move closes it silently).
+  mini.onToggle = (e) => { if (e.newState === 'closed' && mini && e.target === mini.video) setTimeout(keepMini, 0); };
+  document.addEventListener('toggle', mini.onToggle, true);
   mini.timer = setInterval(() => {
     if (!mini) return;
-    if (!mini.video.isConnected || !mini.video.matches(':popover-open')) { endMini(); ipcRenderer.send('mini:gone'); return; }
-    if (mini.pad && performance.now() - mini.padAt > 3000) { mini.pad = null; drawMini(); } // controls fade when the cursor rests
-  }, 500);
+    keepMini();
+    if (mini && mini.pad && performance.now() - mini.padAt > 3000) { mini.pad = null; drawMini(); } // controls fade when the cursor rests
+  }, 200);
   drawMini();
   const ratio = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   ipcRenderer.send('mini:ready', { id, ok: true, aspect: ratio });
@@ -631,12 +715,11 @@ function endMini() {
   const m = mini;
   mini = null;
   clearInterval(m.timer);
+  document.removeEventListener('toggle', m.onToggle, true);
   for (const ev of ['play', 'pause', 'playing']) m.video.removeEventListener(ev, m.redraw);
   try { if (m.ui.host.matches(':popover-open')) m.ui.host.hidePopover(); } catch { /* gone */ }
   m.ui.host.remove();
-  try { if (m.video.matches(':popover-open')) m.video.hidePopover(); } catch { /* gone */ }
-  m.video.removeAttribute('data-couchdeck-mini');
-  if (m.hadPopover === null) m.video.removeAttribute('popover'); else m.video.setAttribute('popover', m.hadPopover);
+  dropVideo(m.video, m.hadPopover);
   // The page is about to grow back to full size: put it back where you were reading.
   const back = () => { if (Math.abs(scrollY - m.scroll.y) > 2 || Math.abs(scrollX - m.scroll.x) > 2) scrollTo(m.scroll.x, m.scroll.y); };
   const until = performance.now() + 800;

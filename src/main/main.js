@@ -1816,11 +1816,11 @@ ipcMain.handle('settings:set', (_e, patch) => {
   saveSettings();
   if ('adBlock' in patch) {
     adblock.setEnabled(settings.adBlock);
-    // YouTube's fixes go in when its page starts, so an open YouTube page loads again to take the change.
+    // YouTube's own fix goes in when its page starts, so an open YouTube page loads again to take the change.
     let reloaded = 0;
     for (const t of [...tabs, discordTab]) {
       if (!t || !t.view || t.view.webContents.isDestroyed()) continue;
-      if (adblock.earlySite(t.view.webContents.getURL())) { t.view.webContents.reload(); reloaded++; }
+      if (adblock.youtubeSite(t.view.webContents.getURL())) { t.view.webContents.reload(); reloaded++; }
     }
     if (reloaded) sendUi('toast', reloaded > 1 ? 'Reloaded your YouTube tabs so the change takes effect' : 'Reloaded YouTube so the change takes effect');
   }
@@ -2119,16 +2119,12 @@ ipcMain.on('page:hide-pointer', async (e, hide) => {
     try { await wc.removeInsertedCSS(key); } catch { /* page changed */ }
   }
 });
-// A YouTube page starting: the ad blocker's fixes for it, run by the tab's preload before the page's own scripts.
-// { on: blocker on, scripts: the list's scripts or null (no list yet: the preload uses its own small fallback) }.
+// A YouTube page starting: whether the ad blocker is on, so the tab's preload puts in Couch Deck's own YouTube ad
+// fix before the page's own scripts (see tab-preload.js). { on }
 ipcMain.on('page:adblock', (e, url) => {
-  let reply = { on: false, scripts: null };
+  let reply = { on: false };
   try {
-    if (tabFromSender(e.sender) && adblock.earlySite(String(url || ''))) {
-      startupClear(); // (a tab is being made, so this already ran; just in case)
-      const scripts = adblock.earlyScripts(String(url));
-      reply = { on: adblock.isEnabled(), scripts };
-    }
+    if (tabFromSender(e.sender) && adblock.youtubeSite(String(url || ''))) reply = { on: adblock.isEnabled() };
   } catch (err) { console.error('page:adblock', err); }
   e.returnValue = reply;
 });
