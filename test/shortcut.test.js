@@ -103,3 +103,17 @@ test('the icon is the couch logo at every Windows size, and up to date with scri
   }
   assert.ok(buf.equals(icon.ico()), 'run `node scripts/make-icon.js` after changing the couch or its colours');
 });
+
+test('a shortcut the installer already made for this CouchDeck is taken over, not made twice', () => {
+  assert.deepStrictEqual(shortcut.plan({ ...base, made: null, existing: lnk }), { remove: [], create: null, adopt: lnk });
+  // an install for everyone puts it on the shared Public desktop: that one is kept and none is added
+  const pub = 'C:/Users/Public/Desktop/CouchDeck.lnk';
+  assert.deepStrictEqual(shortcut.plan({ ...base, made: null, existing: pub }), { remove: [], create: null, adopt: pub });
+  // the old one from an unzipped copy elsewhere goes
+  const r = shortcut.plan({ ...base, made: { version: '0.4.13', target: 'C:/Old/CouchDeck.exe', file: '/home/me/OldDesktop/CouchDeck.lnk' }, existing: lnk });
+  assert.deepStrictEqual(r, { remove: ['/home/me/OldDesktop/CouchDeck.lnk'], create: null, adopt: lnk });
+});
+
+test('turned off, the installer\'s shortcut it never took over is left alone', () => {
+  assert.deepStrictEqual(shortcut.plan({ ...base, enabled: false, made: null, existing: lnk }), { remove: [], create: null });
+});

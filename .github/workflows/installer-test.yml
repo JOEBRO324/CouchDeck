@@ -1,0 +1,27 @@
+# Builds the setup program on Windows and tries it there: install into a chosen folder, first start, silent update,
+# uninstall (scripts/test-installer.ps1). Runs on pull requests that touch packaging or the main process, and by hand.
+name: Installer test
+on:
+  pull_request:
+    paths: [package.json, package-lock.json, build/**, src/main/**, scripts/test-installer.ps1, .github/workflows/**]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - name: Install, start, update and uninstall
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./package.json').version"
+          ./scripts/test-installer.ps1 -Setup "dist/CouchDeck-$ver-setup.exe"
