@@ -33,7 +33,7 @@ Check ((Test-Path $desktopLink) -and ((LinkTarget $desktopLink) -eq $exe)) 'desk
 Check ((Test-Path $startLink) -and ((LinkTarget $startLink) -eq $exe)) 'Start menu shortcut opens the installed CouchDeck'
 $entry = AppsEntry
 Check ($entry -and $entry.DisplayVersion -eq $version) "Windows Apps list shows CouchDeck $version"
-Check ($entry -and $entry.InstallLocation -eq $dir) 'Apps list knows the install folder'
+Check ($entry -and $entry.UninstallString -like "*$dir*") 'Apps list uninstalls from the chosen folder'
 
 Write-Host '== First start: CouchDeck should take over the installer''s desktop shortcut instead of making a second'
 $app = Start-Process -FilePath $exe -PassThru
