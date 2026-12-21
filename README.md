@@ -242,6 +242,26 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.23
+
+**YouTube loads with the ad blocker on.** The ad lists Couch Deck downloads answer YouTube's ads with small scripts
+from uBlock Origin, but that copy of the lists lags behind uBlock Origin's own and still carried YouTube fixes that
+uBlock Origin has since withdrawn (they switched off YouTube settings, edited the page's video requests and rewrote
+YouTube's own scripts). With those, YouTube didn't load. On YouTube none of the list's scripts run now. Couch Deck
+uses a small fix of its own instead, which never changes what the page asks YouTube for:
+- the ad lists are taken out of the video details YouTube sends, the same fields uBlock Origin takes out today;
+- an ad that plays anyway (YouTube sometimes builds ads into the video itself) is muted, played at 16x speed and
+  skipped as soon as its Skip button shows, and your sound and speed come back when it ends;
+- the lists still block ad and tracking addresses and hide ad boxes on YouTube, as on every other site.
+
+What may still get through: an ad built into the video can flash by for a second or two at high speed, and YouTube
+may show its "ad blockers aren't allowed" message, which these fixes don't hide. Other sites work as before.
+
+**The mini player stays up.** On YouTube it showed for half a second and then closed. The mini player's window is
+narrow, and a narrow YouTube page moves its player to a full-width spot at the top, which took the video out of the
+mini player. The video is now put straight back, and a site that swaps in a new video gets that one in the mini
+player instead. It only closes when the page has had no video for a moment, or you close it with its ×.
+
 ## What's new in 0.4.22
 
 **First-time setup shows every box in full.** The list of choices cut off the edges of the selected box, so its

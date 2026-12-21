@@ -36,7 +36,12 @@ function writeTag(userData) {
 async function build(userData, testFilters) {
   // Test hook (running from source only): a local filter file instead of downloading the real lists.
   const { ElectronBlocker, adsAndTrackingLists } = ghostery();
-  if (testFilters) return ElectronBlocker.parse(fs.readFileSync(testFilters, 'utf8'));
+  if (testFilters) {
+    const engine = ElectronBlocker.parse(fs.readFileSync(testFilters, 'utf8'));
+    const res = `${testFilters}.resources.json`; // the list scripts' code too, when the test has it
+    if (fs.existsSync(res)) engine.updateResources(fs.readFileSync(res, 'utf8'), 'test');
+    return engine;
+  }
   const fetchImpl = (url) => net.fetch(url);
   const engine = await ElectronBlocker.fromLists(fetchImpl, adsAndTrackingLists);
   try { fs.writeFileSync(cachePath(userData), engine.serialize()); writeTag(userData); } catch (e) { console.error('adblock cache', e); }
@@ -88,79 +93,41 @@ function apply() {
 function swap(next) {
   if (blocker && session && blocker.isBlockingEnabled(session)) blocker.disableBlockingInSession(session);
   blocker = next;
-  if (blocker) lateOnlyStyles(blocker);
+  if (blocker) noYoutubeScripts(blocker);
   apply();
 }
 
-// ---------- YouTube: the list's ad-removing fixes, run before the page's first script ----------
-// The lists (uBlock Origin's) answer YouTube's ads with small scripts. Those only work if they run before YouTube's
-// own, but the blocking library runs them after a round trip to this process, when the page has already started,
-// so ads got through. For YouTube pages the tab's preload asks for them at once (earlyScripts) and runs them before
-// anything else on the page.
-// Only the ones that take ads out of what YouTube sends back run early (EARLY_KINDS). The others change what the
-// page itself asks YouTube for, or rewrite YouTube's own scripts; the copy of the lists the library downloads has
-// versions of those that uBlock Origin has since withdrawn, and run early they stopped YouTube loading at all
-// (0.4.20). They stay with the library, which runs them late, as before 0.4.20.
-const EARLY_KINDS = new Set(['jsonPrune', 'jsonPruneFetchResponse', 'jsonPruneXhrResponse', 'setConstant',
-  'trustedReplaceFetchResponse', 'trustedReplaceXhrResponse']);
-// The name of the list script a piece of code runs (its last "(function name(" call), and its first argument.
-function scriptKind(code) {
-  const calls = [...String(code).matchAll(/\(function ([A-Za-z$_][\w$]*)\(/g)];
-  const name = calls.length ? calls[calls.length - 1][1] : '';
-  const arg = (String(code).match(/\}\)\(\.\.\.\[`([^`]*)`/g) || []).pop() || '';
-  let first = '';
-  try { first = decodeURIComponent(arg.replace(/^\}\)\(\.\.\.\[`/, '').replace(/`$/, '')); } catch { first = arg; }
-  return { name, first };
-}
-function earlyKind(code) {
-  const { name, first } = scriptKind(code);
-  if (!EARLY_KINDS.has(name)) return false;
-  // Ad fields only: a setting of YouTube's own (ytcfg experiment flags) is one of the withdrawn fixes.
-  if (name === 'setConstant' && !/ad(Placements|Slots)|playerAds/i.test(first)) return false;
-  return true;
-}
-const EARLY_SITES = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i;
-let earlyAll = false; // test hook (running from source only): every page counts as YouTube
-function earlySite(url) {
+// ---------- YouTube: Couch Deck's own ad fix, never the list's scripts ----------
+// The lists answer YouTube's ads with small scripts (uBlock Origin's), and the copy of the lists this library
+// downloads trails uBlock Origin's own: it still carries YouTube fixes that uBlock Origin has since withdrawn or
+// rewritten (YouTube settings switched off, the page's video requests edited, YouTube's own scripts rewritten,
+// timers sped up). Run on today's YouTube those stopped it loading at all (0.4.20 to 0.4.22), and run early or late
+// made no difference. So on YouTube none of the list's scripts run. The tab's preload runs a small fix of Couch
+// Deck's own instead, which only takes the ad lists out of what YouTube sends back and fast-forwards an ad that
+// still starts (see tab-preload.js). The list's address blocking and its styles still work on YouTube as anywhere.
+const YT_SITES = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i;
+let ytAll = false; // test hook (running from source only): every page counts as YouTube
+function youtubeSite(url) {
   try {
     const u = new URL(url);
-    return /^https?:$/.test(u.protocol) && (earlyAll || EARLY_SITES.test(u.hostname));
+    return /^https?:$/.test(u.protocol) && (ytAll || YT_SITES.test(u.hostname));
   } catch { return false; }
 }
-// The scripts for a page (a list), or null (blocker off, no list yet, or not YouTube).
-function earlyScripts(url) {
-  if (!earlySite(url)) return null;
-  ensure();
-  if (!wanted || !blocker) return null;
-  const hostname = new URL(url).hostname;
-  const domain = hostname.split('.').slice(-2).join('.');
-  try {
-    const { active, scripts } = blocker.getCosmeticsFilters({
-      url, hostname, domain,
-      getBaseRules: false, getInjectionRules: true, getExtendedRules: false, getRulesFromHostname: true, getRulesFromDOM: false,
-    });
-    if (active === false || !scripts || !scripts.length) return null;
-    const early = scripts.filter(earlyKind);
-    return early.length ? early : null; // each one runs on its own, as the library runs them (they reuse names)
-  } catch (e) { console.error('Ad blocker YouTube scripts:', e.message); return null; }
-}
-// ...and the library's own late copy of the same scripts is skipped on those pages (styles still go in).
-// ...and the library's late copy of those same scripts is skipped on those pages (its other scripts and its
-// styles still go in, as before).
-function lateOnlyStyles(engine) {
+// The library runs a frame's scripts in the tab's main page, so a YouTube page or a YouTube video inside another
+// page both count.
+function noYoutubeScripts(engine) {
   const late = engine.onInjectCosmeticFilters;
   if (typeof late !== 'function' || late.couchdeck) return;
   const wrapped = (event, url, msg) => {
-    const frame = event && event.senderFrame;
-    if (msg === undefined && frame && !frame.parent && earlySite(url)) {
-      const ran = new Set(earlyScripts(url) || []);
-      if (ran.size) {
-        const sender = event.sender;
-        event = { frameId: event.frameId, processId: event.processId, senderFrame: frame, sender: {
-          insertCSS: (css, o) => sender.insertCSS(css, o),
-          executeJavaScript: (code, g) => (ran.has(code) ? Promise.resolve() : sender.executeJavaScript(code, g)),
-        } };
-      }
+    const sender = event && event.sender;
+    let page = '';
+    try { page = sender && typeof sender.getURL === 'function' ? sender.getURL() : ''; } catch { /* page gone */ }
+    if (sender && (youtubeSite(url) || youtubeSite(page))) {
+      event = { frameId: event.frameId, processId: event.processId, senderFrame: event.senderFrame, sender: {
+        insertCSS: (css, o) => sender.insertCSS(css, o),
+        executeJavaScript: () => Promise.resolve(),
+        getURL: () => page,
+      } };
     }
     return late(event, url, msg);
   };
@@ -179,7 +146,7 @@ function cacheFresh(userData) {
 async function start(ses, userData, { enabled, testFilters, youtubeTest }) {
   session = ses;
   wanted = !!enabled;
-  earlyAll = !!youtubeTest;
+  ytAll = !!youtubeTest;
   if (testFilters) {
     try { swap(await build(userData, testFilters)); } catch (e) { console.error('Ad blocker test filters:', e.message); }
     return;
@@ -223,4 +190,4 @@ function isBlockedPopup(url, sourceUrl) {
   return false;
 }
 
-module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, earlyScripts, earlySite, earlyKind };
+module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, youtubeSite };
