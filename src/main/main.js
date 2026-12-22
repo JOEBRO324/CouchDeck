@@ -702,6 +702,9 @@ function createWindow() {
         if (k.startsWith('qshot:')) { if (quickWin) fs.writeFileSync(path.join(path.dirname(SCREENSHOT), k.slice(6)), (await quickWin.webContents.capturePage()).toPNG()); continue; }
         if (k.startsWith('xpad:')) { const bit = { up: 1, down: 2, left: 4, right: 8, a: 0x1000, b: 0x2000 }[k.slice(5)] || 0; if (quickPrevBits < 0) quickButtons(0); quickButtons(bit); await sleep(120); quickButtons(0); await sleep(400); continue; }
         if (k === 'guide') { lastGuide = Date.now(); await openQuickMenu(); await sleep(900); continue; }
+        if (k === 'dkeyboard') { await openDiscordKeyboard(); await sleep(900); continue; } // Y pressed in the Discord app
+        if (k.startsWith('standin:')) { if (fakeDiscordWin) await fakeDiscordWin.webContents.executeJavaScript(k.slice(8).replace(/;/g, ',')).catch(() => {}); await sleep(300); continue; }
+        if (k.startsWith('sleep:')) { await sleep(Number(k.slice(6))); continue; }
         if (k.startsWith('shot:')) { await capture(path.join(path.dirname(SCREENSHOT), k.slice(5))); continue; }
         const target = browserVisible && activeTab && process.env.SHOT_TARGET === 'page' ? activeTab.view.webContents : win.webContents;
         const [kind, a1, a2, a3] = k.split(':');
@@ -1346,6 +1349,7 @@ function hideQuickMenu() {
   if (!quickVisible()) return;
   quickWin.hide();
   // Opened over the Discord app (no game): back to Discord, not to CouchDeck.
+  if (!gameSession && DEV && standinFront && fakeDiscordWin) { fakeDiscordShow(); quickPrevWindow = null; return; } // test hook
   if (!gameSession && quickPrevWindow && quickPrevWindow === dappLastWindow) {
     winhelper.send({ cmd: 'appfront', window: quickPrevWindow, force: false });
     quickPrevWindow = null;
@@ -1376,6 +1380,7 @@ function focusCurrent() {
 }
 ipcMain.on('quick:close', () => hideQuickMenu());
 ipcMain.on('quick:goto', (_e, view) => {
+  standinFront = false;
   if (quickVisible()) quickWin.hide();
   bringLauncherForward();
   sendUi('quick:goto', view === 'power' ? 'power' : 'home');
@@ -1597,7 +1602,7 @@ async function doOpenDiscordApp() {
   if (!d) return 'notfound';
   endStartGuard(); // CouchDeck's start-up must not pull itself back in front of Discord
   bugreport.note('discord', 'opening the Discord app');
-  if (d.fake) return 'opened';
+  if (d.fake) { fakeDiscordShow(); return 'opened'; }
   let w = await dappWindow();
   // Started again even when it runs: that's what brings it up from the tray, and it does nothing more.
   if (!w || w.window === '0') {
@@ -1652,14 +1657,31 @@ ipcMain.handle('dapp:keys', async (_e, which) => {
 });
 // Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord; the text is typed into Discord.
 let dappTyping = null;
+// Test hook (demo videos, running from source with COUCHDECK_FAKE_DISCORD_WIN=<page.html>): a labelled stand-in
+// window in place of the Discord app, which can't run in a Linux cloud machine.
+let fakeDiscordWin = null;
+let standinFront = false;
+function fakeDiscordShow() {
+  const page = DEV && process.env.COUCHDECK_FAKE_DISCORD_WIN;
+  if (!page) return;
+  standinFront = true;
+  if (!fakeDiscordWin || fakeDiscordWin.isDestroyed()) {
+    const b = win.getBounds();
+    fakeDiscordWin = new BrowserWindow({ ...b, frame: false, show: false, backgroundColor: '#1e1f22', title: 'Discord stand-in' });
+    fakeDiscordWin.loadFile(page);
+    fakeDiscordWin.once('ready-to-show', () => { fakeDiscordWin.show(); fakeDiscordWin.focus(); });
+  } else { fakeDiscordWin.show(); fakeDiscordWin.moveTop(); fakeDiscordWin.focus(); }
+}
 async function openDiscordKeyboard() {
   if ((dappTyping && Date.now() - dappTyping.at < 600000) || !win || win.isDestroyed() || (gameSession && quickVisible())) return;
   const w = await dappWindow();
-  if (!w || !w.front || w.window === '0') return;
+  const front = w && (w.front || (DEV && standinFront));
+  if (!front || w.window === '0') return;
   winhelper.send({ cmd: 'apppause', value: true });
   dappTyping = { window: w.window, at: Date.now() };
   let shot = null;
   if (!extremeMode()) { try { shot = 'data:image/jpeg;base64,' + (await captureScreen()).toString('base64'); } catch { /* plain backdrop */ } }
+  standinFront = false;
   bringLauncherForward();
   win.webContents.focus(); // the keyboard is in the launcher page, not in a web tab
   sendUi('dapp:type', { shot });
@@ -1669,8 +1691,9 @@ ipcMain.on('dapp:typed', async (_e, text, submit) => {
   dappTyping = null;
   if (!t) return;
   const words = typeof text === 'string' ? text.slice(0, 4000) : '';
-  if (!words && !submit) { winhelper.send({ cmd: 'apppause', value: false }); winhelper.send({ cmd: 'appfront', window: t.window, force: false }); return; }
+  if (!words && !submit) { winhelper.send({ cmd: 'apppause', value: false }); winhelper.send({ cmd: 'appfront', window: t.window, force: false }); if (fakeDiscordWin) fakeDiscordShow(); return; }
   const r = await winhelper.request({ cmd: 'apptype', window: t.window, text: words, enter: !!submit }, 6000);
+  if (fakeDiscordWin && !fakeDiscordWin.isDestroyed()) { fakeDiscordShow(); fakeDiscordWin.webContents.executeJavaScript(`standin.typed(${JSON.stringify(words)})`).catch(() => {}); } // test hook
   if (!r || !r.ok) { winhelper.send({ cmd: 'apppause', value: false }); sendUi('toast', 'Couldn\'t put Discord back in front to type there'); }
 });
 
