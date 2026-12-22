@@ -8,6 +8,7 @@ const winhelper = require('./winhelper');
 const gameproc = require('./gameproc');
 const bluetooth = require('./bluetooth');
 const discord = require('./discord');
+const discordApp = require('./discordapp');
 const steamstream = require('./steamstream');
 const wol = require('./wol');
 const uninstaller = require('./uninstall');
@@ -90,7 +91,8 @@ let settings = { ...DEFAULT_SETTINGS };
 // Performance mode is On in both "On" and "Extreme"; extreme cuts more on top of it.
 const extremeMode = () => !!settings.extremePerformance;
 const liteMode = () => !!(settings.performanceMode || settings.extremePerformance);
-const discordSectionOn = () => settings.discordSection !== false && !extremeMode();
+// The Discord section (Discord's web page in its own tab) isn't used while Discord opens as the desktop app.
+const discordSectionOn = () => settings.discordSection !== false && !extremeMode() && !discordAppMode();
 const settingsPath = () => path.join(USER_DATA(), 'settings.json');
 function loadSettings() {
   let existed = false;
@@ -1188,7 +1190,9 @@ function startHelper() {
       // Guide held for a second: Power options with Sleep picked, like a console's power menu.
       bugreport.note('quick', 'Guide button held: power options');
       openPowerMenu();
-    } else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
+    } else if (msg.type === 'appkeyboard') openDiscordKeyboard();
+    else if (msg.type === 'ready') syncDiscordDrive();
+    else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
     else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') { sendUi('quick:audio', msg); if (bt && msg.outputs) bt.audio(msg.outputs); }
     else if (msg.type === 'buttons') quickButtons(Number(msg.value) || 0);
@@ -1264,7 +1268,7 @@ function createQuickWin() {
   // Clicked away / alt-tabbed. Not while a game runs: there the menu never takes focus (the controller reaches it
   // through the helper), and a game grabbing focus back used to hide it the moment it appeared.
   quickWin.on('blur', () => {
-    if (!quickVisible() || DEV_KEEP_QUICK || gameSession || Date.now() - quickOpenedAt < 1500) return;
+    if (!quickVisible() || DEV_KEEP_QUICK || gameSession || Date.now() - quickOpenedAt < 1500 || Date.now() < quickHoldUntil) return;
     quickWin.webContents.send('quick:hide'); quickWin.hide();
   });
   quickWin.on('closed', () => { quickWin = null; });
@@ -1274,6 +1278,7 @@ function createQuickWin() {
 const DEV_KEEP_QUICK = !!SCREENSHOT; // tests have no real focus to lose
 function quickVisible() { return !!(quickWin && !quickWin.isDestroyed() && quickWin.isVisible()); }
 let quickOpenedAt = 0;
+let quickHoldUntil = 0; // Discord's Mute / Deafen keys briefly put Discord in front: the menu stays open meanwhile
 let quickPrevWindow = null; // the window (usually the game) that had focus before the quick menu opened
 function nativeHandle(w) {
   try { const b = w.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return '0'; }
@@ -1340,6 +1345,12 @@ function quickButtons(bits) {
 function hideQuickMenu() {
   if (!quickVisible()) return;
   quickWin.hide();
+  // Opened over the Discord app (no game): back to Discord, not to CouchDeck.
+  if (!gameSession && quickPrevWindow && quickPrevWindow === dappLastWindow) {
+    winhelper.send({ cmd: 'appfront', window: quickPrevWindow, force: false });
+    quickPrevWindow = null;
+    return;
+  }
   // Give the game its focus back.
   if (gameSession && quickPrevWindow) winhelper.send({ cmd: 'focus', value: quickPrevWindow });
   quickPrevWindow = null;
@@ -1498,7 +1509,7 @@ steaminstall.init({
   notify: (text) => sendUi('toast', { text, ms: 20000, pulse: true }),
 });
 let fakeSteamStart = 0;
-ipcMain.handle('quick:state', () => {
+ipcMain.handle('quick:state', async () => {
   // A first answer, or a fresh look after a "no Bluetooth" (a USB adapter plugged in later). Extreme performance mode
   // starts nothing extra while you play: the entry shows, and Bluetooth is looked at only when you open it.
   let radio = bt ? bt.radio() : null;
@@ -1506,7 +1517,7 @@ ipcMain.handle('quick:state', () => {
   else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
   const w = wakeView();
   const since = gameSession && gameSession.firstSeen;
-  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, gameId: gameSession ? gameSession.game.id : null, playingMins: since ? Math.floor((Date.now() - since) / 60000) : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null };
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, gameId: gameSession ? gameSession.game.id : null, playingMins: since ? Math.floor((Date.now() - since) / 60000) : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null, discordApp: await discordAppQuick() };
 });
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -1530,6 +1541,138 @@ ipcMain.on('quick:resume', () => {
   if (target) setTimeout(() => winhelper.send({ cmd: 'focus', value: target }), 150);
 });
 ipcMain.on('quick:launcher-closed', () => { launcherQuick = false; });
+
+// ---------- The Discord app ----------
+// When the Discord desktop app is on this PC (today's app, PTB or Canary, or any Discord that Windows opens
+// discord:// links with, like the coming Rust rebuild), Discord opens as that app instead of the web page: the Home
+// tile and the quick menu start it or bring it to the front, the controller works its window (winhelper.js, CDApp:
+// pointer, clicks, Discord's own shortcut keys), Y opens CouchDeck's keyboard to type into it, and the quick menu
+// presses Discord's own Mute and Deafen keys. The Xbox button still opens the quick menu over it, as over a game.
+// No login, token or Discord API: CouchDeck only starts the program, finds its window and presses keys.
+// Settings > Discord opens: Web page goes back to the web page inside CouchDeck.
+let dapp = null;        // where the app is (discordapp.js), or null
+let dappLooked = 0;     // when it was last looked for
+let dappLooking = null;
+let dappLastWindow = null; // Discord's window, as last seen (the quick menu goes back to it when it was opened over it)
+const discordAppMode = () => !!dapp && settings.discordOpens !== 'web';
+function dappView() { return { found: !!dapp, name: dapp ? dapp.name : '', how: dapp ? dapp.how : '', mode: discordAppMode(), controller: settings.discordController !== false }; }
+function findDiscordApp(force) {
+  if (dappLooking) return dappLooking;
+  if (!force && Date.now() - dappLooked < 60000) return Promise.resolve(dapp);
+  dappLooking = discordApp.findOnPc({ custom: typeof settings.discordAppPath === 'string' ? settings.discordAppPath : '', fake: DEV && !!process.env.COUCHDECK_FAKE_DISCORD })
+    .catch(() => null)
+    .then((d) => {
+      const was = JSON.stringify(dappView());
+      dapp = d; dappLooked = Date.now(); dappLooking = null;
+      if (JSON.stringify(dappView()) !== was) bugreport.note('discord', d ? `Discord app found (${d.name}, ${d.how})` : 'no Discord app found');
+      syncDiscordDrive();
+      if (!discordSectionOn() && discordTab) closeDiscord(); // the app took over: the web page stops running unseen
+      sendUi('dapp:changed', dappView());
+      return dapp;
+    });
+  return dappLooking;
+}
+function syncDiscordDrive() {
+  winhelper.send({ cmd: 'app', names: dapp ? dapp.names : [], drive: discordAppMode() && settings.discordController !== false });
+}
+async function dappWindow(ms = 1500) {
+  if (!winhelper.isReady()) return null;
+  const w = await winhelper.request({ cmd: 'appwin' }, ms);
+  if (w && w.window && w.window !== '0') dappLastWindow = w.window;
+  return w;
+}
+// For the quick menu: null when Discord doesn't open as the app, else whether it's running (Mute and Deafen show then).
+async function discordAppQuick() {
+  if (!discordAppMode()) return null;
+  const w = await dappWindow(800);
+  return { running: !!(w && w.running) };
+}
+let dappOpening = null;
+function openDiscordApp() {
+  if (!dappOpening) dappOpening = doOpenDiscordApp().finally(() => { dappOpening = null; });
+  return dappOpening;
+}
+async function doOpenDiscordApp() {
+  const d = await findDiscordApp(true);
+  if (!d) return 'notfound';
+  endStartGuard(); // CouchDeck's start-up must not pull itself back in front of Discord
+  bugreport.note('discord', 'opening the Discord app');
+  if (d.fake) return 'opened';
+  let w = await dappWindow();
+  // Started again even when it runs: that's what brings it up from the tray, and it does nothing more.
+  if (!w || w.window === '0') {
+    if (!discordApp.launch(d)) return 'failed';
+    if (!winhelper.isReady()) return 'opened'; // it shows itself; nothing to wait for
+    // Discord checks for updates first (a small window), then its own window shows: wait up to 30 seconds.
+    for (let i = 0; i < 60; i++) {
+      await wait(500);
+      w = await dappWindow();
+      if (w && w.window !== '0') break;
+    }
+    if (!w || w.window === '0') return 'slow';
+  }
+  // Over a game, the game is stepped aside (like Alt+Tab) if it still covers Discord.
+  const r = await winhelper.request({ cmd: 'appfront', window: w.window, max: true, force: !!gameSession }, 4000);
+  return r && r.ok ? 'opened' : 'behind';
+}
+ipcMain.handle('dapp:state', async () => { await findDiscordApp(false); return dappView(); });
+ipcMain.handle('dapp:look', async () => { await findDiscordApp(true); return dappView(); });
+ipcMain.handle('dapp:open', () => openDiscordApp());
+ipcMain.handle('dapp:pick', async () => {
+  const { dialog } = require('electron');
+  endStartGuard();
+  const r = await dialog.showOpenDialog(win, { title: 'Choose the Discord program', properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] });
+  if (win && !win.isDestroyed()) win.focus();
+  if (r.canceled || !r.filePaths.length) return dappView();
+  settings.discordAppPath = r.filePaths[0];
+  saveSettings();
+  await findDiscordApp(true);
+  return dappView();
+});
+// Quick menu: open Discord (the menu goes away first), and Discord's Mute / Deafen keys.
+ipcMain.on('quick:discord', () => {
+  if (quickVisible()) { quickPrevWindow = null; quickWin.hide(); }
+  launcherQuick = false;
+  openDiscordApp().then((r) => { if (r !== 'opened') discordOpenProblem(r); });
+});
+function discordOpenProblem(r) {
+  const text = { notfound: 'CouchDeck can\'t find the Discord app on this PC', slow: 'Discord is still starting. It shows up by itself when it\'s ready', failed: 'Windows didn\'t start Discord. Try once more', behind: 'Discord is open, behind CouchDeck' }[r];
+  if (text) sendUi('toast', text);
+}
+ipcMain.handle('dapp:keys', async (_e, which) => {
+  if (!['mute', 'deafen'].includes(which) || !discordAppMode()) return 'off';
+  if (!winhelper.isReady()) return 'helper';
+  const back = quickVisible() ? nativeHandle(quickWin) : (win && !win.isDestroyed() && win.isFocused() ? nativeHandle(win) : '0');
+  quickHoldUntil = Date.now() + 2500;
+  const r = await winhelper.request({ cmd: 'appkeys', keys: which, back }, 4000);
+  // The see-through menu over a game: keep it on top once Discord has had its keypress.
+  if (quickVisible()) { quickWin.setAlwaysOnTop(true, 'screen-saver'); quickWin.moveTop(); }
+  bugreport.note('discord', `${which} pressed in Discord (${r ? r.how : 'no answer'})`);
+  return r ? r.how : 'helper';
+});
+// Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord; the text is typed into Discord.
+let dappTyping = null;
+async function openDiscordKeyboard() {
+  if ((dappTyping && Date.now() - dappTyping.at < 600000) || !win || win.isDestroyed() || (gameSession && quickVisible())) return;
+  const w = await dappWindow();
+  if (!w || !w.front || w.window === '0') return;
+  winhelper.send({ cmd: 'apppause', value: true });
+  dappTyping = { window: w.window, at: Date.now() };
+  let shot = null;
+  if (!extremeMode()) { try { shot = 'data:image/jpeg;base64,' + (await captureScreen()).toString('base64'); } catch { /* plain backdrop */ } }
+  bringLauncherForward();
+  win.webContents.focus(); // the keyboard is in the launcher page, not in a web tab
+  sendUi('dapp:type', { shot });
+}
+ipcMain.on('dapp:typed', async (_e, text, submit) => {
+  const t = dappTyping;
+  dappTyping = null;
+  if (!t) return;
+  const words = typeof text === 'string' ? text.slice(0, 4000) : '';
+  if (!words && !submit) { winhelper.send({ cmd: 'apppause', value: false }); winhelper.send({ cmd: 'appfront', window: t.window, force: false }); return; }
+  const r = await winhelper.request({ cmd: 'apptype', window: t.window, text: words, enter: !!submit }, 6000);
+  if (!r || !r.ok) { winhelper.send({ cmd: 'apppause', value: false }); sendUi('toast', 'Couldn\'t put Discord back in front to type there'); }
+});
 
 // ---------- bug reports ----------
 // "Report a bug" in the quick menu. The screenshot shows what was on screen before the quick menu opened: the menu
@@ -1640,7 +1783,7 @@ ipcMain.handle('bug:save', async (_e, payload) => {
     app: [
       `Couch Deck ${app.getVersion()}${DEV ? ' (running from source)' : ''}`,
       `Performance mode: ${perf}${EXTREME_AT_START !== extremeMode() ? ' (changed since CouchDeck started; a few parts apply after a restart)' : ''}`,
-      `Style ${settings.theme}; quick menu in games: ${settings.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'overlay'}; ad blocker ${settings.adBlock ? 'on' : 'off'}; Discord section ${discordSectionOn() ? 'on' : 'off'}; sounds ${settings.sounds ? 'on' : 'off'}`,
+      `Style ${settings.theme}; quick menu in games: ${settings.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'overlay'}; ad blocker ${settings.adBlock ? 'on' : 'off'}; Discord section ${discordSectionOn() ? 'on' : 'off'}; Discord app ${dapp ? (discordAppMode() ? 'used' : 'found, web page used') : 'not found'}; sounds ${settings.sounds ? 'on' : 'off'}`,
       `Controller: ${String(ui.pad || 'none seen by the menus').slice(0, 40)}; Xbox button helper ${winhelper.isReady() ? 'running' : 'not running'}`,
       `${process.platform === 'win32' ? 'Windows' : process.platform} ${os.release()} (${process.arch}); Electron ${process.versions.electron}, Chrome ${process.versions.chrome}`,
       `PC: ${(os.cpus()[0] || {}).model || 'unknown CPU'} (${os.cpus().length} threads)`,
@@ -1829,6 +1972,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
   // The Discord section turned off (or extreme performance mode on): close the Discord page instead of keeping
   // it running unseen in the background.
   if (!discordSectionOn() && discordTab) closeDiscord();
+  if ('discordAppPath' in patch) findDiscordApp(true);
+  else if ('discordOpens' in patch || 'discordController' in patch) { syncDiscordDrive(); sendUi('dapp:changed', dappView()); }
   if (extremeMode()) {
     // Extreme performance mode: the overlay quick menu window isn't used, and tabs you aren't looking at sleep now.
     if (quickWin && !quickWin.isDestroyed() && !quickVisible()) quickWin.destroy();
@@ -2259,6 +2404,7 @@ app.whenReady().then(() => {
     });
     startHelper();
     startBluetooth();
+    findDiscordApp(true);
     syncShortcut();
     setTimeout(autoCheck, 3000); // the result waits on the renderer side until Home is showing
     setInterval(autoCheck, 6 * 3600 * 1000);

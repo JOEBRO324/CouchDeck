@@ -461,3 +461,8 @@ body.perf #setup { background: rgba(var(--bg-rgb), .97); }
 .setup-items.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .setup-items.grid2 .setting { padding: .75rem 1.1rem; }
 .setup-items.grid2 .setting.focused { transform: scale(1.02); }
+
+/* Typing in the Discord app (Y in Discord): a still picture of Discord behind the on-screen keyboard. */
+#dapp-type { position: fixed; inset: 0; z-index: 39; background: #0b0d12; }
+#dapp-type img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+#dapp-type .dapp-type-note { position: absolute; top: 2.2rem; left: 50%; transform: translateX(-50%); padding: .5rem 1.2rem; border-radius: 2rem; background: #5865f2; color: #fff; font-weight: 600; font-size: 1.05rem; box-shadow: 0 6px 24px rgba(0,0,0,.4); }

@@ -19,11 +19,12 @@ public static class CDPad {
   // Buttons of the first connected pad (Guide = 0x0400), or -1 if none.
   // The left stick is folded in as D-pad bits, so the quick menu can be driven with it too.
   // The same read without the stick folded in, for driving Steam's Install box (CDBox).
-  public static int Raw = 0; public static short LX = 0, LY = 0;
+  public static int Raw = 0; public static short LX = 0, LY = 0, RX = 0, RY = 0; public static byte LT = 0, RT = 0;
   public static int Buttons() {
     for (uint i = 0; i < 4; i++) { XState s; try { if (XInputGetStateEx(i, out s) == 0) {
       int b = s.Gamepad.wButtons; int lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
-      Raw = b; LX = s.Gamepad.sThumbLX; LY = s.Gamepad.sThumbLY;
+      Raw = b; LX = s.Gamepad.sThumbLX; LY = s.Gamepad.sThumbLY; RX = s.Gamepad.sThumbRX; RY = s.Gamepad.sThumbRY;
+      LT = s.Gamepad.bLeftTrigger; RT = s.Gamepad.bRightTrigger;
       if (Math.Abs(lx) > 16000 || Math.Abs(ly) > 16000) { if (Math.Abs(lx) > Math.Abs(ly)) b |= lx > 0 ? 0x8 : 0x4; else b |= ly > 0 ? 0x1 : 0x2; }
       return b; } } catch { return -1; } }
     return -1;
@@ -270,6 +271,156 @@ public static class CDBox {
   }
 }
 
+// The Discord desktop app (or another program CouchDeck opens for you, by program name): find its main window,
+// and while it is in front let the controller work it like a mouse and keyboard. Only while one of these programs
+// is in front: nothing is ever sent to a game or any other window.
+//   Left stick: pointer. Right stick: scroll. A: left click (hold to drag). X: right click. B: Escape.
+//   Menu: Enter. View: Ctrl+K (find a server, channel or person). D-pad: arrow keys.
+//   LB / RB: Alt+Up / Alt+Down (channel above / below). LT / RT: Ctrl+Alt+Up / Down (server above / below).
+//   Y: CouchDeck's on-screen keyboard (CouchDeck is told, it types the text back into the window).
+// These are Discord's own long-standing default shortcuts.
+public static class CDApp {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUTU { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public INPUTU u; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  // Program names without ".exe", lower case. (Dictionaries, not HashSets: see CDBox.)
+  static Dictionary<string, bool> names = new Dictionary<string, bool>();
+  static Dictionary<uint, bool> pidIs = new Dictionary<uint, bool>();
+  public static bool Drive = false;  // the controller works the window while it is in front
+  public static bool Paused = false; // CouchDeck's keyboard is up: hands off
+  static int prev = -1; static double accX = 0, accY = 0, accW = 0, accH = 0; static int repeatDir = 0, repeatTicks = 0;
+  public static void SetNames(string[] list) {
+    names.Clear(); pidIs.Clear();
+    foreach (string n in list ?? new string[0]) { string x = (n ?? "").Trim().ToLowerInvariant(); if (x.EndsWith(".exe")) x = x.Substring(0, x.Length - 4); if (x.Length > 0) names[x] = true; }
+  }
+  public static void Forget() { pidIs.Clear(); }
+  static bool Is(uint pid) {
+    if (pid == 0 || names.Count == 0) return false;
+    bool v; if (pidIs.TryGetValue(pid, out v)) return v;
+    try { v = names.ContainsKey(System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant()); } catch { v = false; }
+    pidIs[pid] = v; return v;
+  }
+  // The app's main window: its biggest visible, titled, ordinary window (not the small "checking for updates"
+  // splash, not a pop-up). 0 when it has none (not running, or tucked away in the tray).
+  public static long Window() {
+    long best = 0; long bestArea = 0;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true; // 4 = GW_OWNER
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (!Is(pid) || GetWindowTextLength(h) == 0) return true;
+      int ex = GetWindowLong(h, -20);
+      if ((ex & 0x80) != 0 || (ex & 0x08000000) != 0) return true; // tool windows, windows that never take focus
+      long area = 1;
+      if (!IsIconic(h)) {
+        RECT r; if (!GetWindowRect(h, out r)) return true;
+        int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+        if (w < 500 || ht < 400) return true;
+        area = (long)w * ht;
+      }
+      if (area > bestArea) { best = h.ToInt64(); bestArea = area; }
+      return true;
+    }, IntPtr.Zero);
+    return best;
+  }
+  public static bool InFront() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return Is(pid); }
+  public static bool Running() {
+    foreach (string n in names.Keys) { var ps = System.Diagnostics.Process.GetProcessesByName(n); bool any = ps.Length > 0; foreach (var p in ps) p.Dispose(); if (any) return true; }
+    return false;
+  }
+  public static bool Active() { return Drive && !Paused && InFront(); }
+  public static void Maximize(long h) { if (h != 0) ShowWindow(new IntPtr(h), 3); }
+  static void Send(INPUT[] a) { SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT))); }
+  static INPUT Mouse(uint flags, int dx, int dy, int data) { var i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.mouseData = unchecked((uint)data); i.u.mi.dwFlags = flags; return i; }
+  static INPUT KeyIn(ushort vk, bool up) { var i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = up ? 2u : 0u; return i; }
+  // Arrow keys and the like are "extended" keys; without the flag some programs read them as the number pad.
+  static INPUT KeyExt(ushort vk, bool up) { var i = KeyIn(vk, up); if (vk >= 0x21 && vk <= 0x28) i.u.ki.dwFlags |= 1u; return i; }
+  static void Keys(ushort[] mods, ushort vk) {
+    var list = new List<INPUT>();
+    foreach (ushort m in mods) list.Add(KeyIn(m, false));
+    list.Add(KeyExt(vk, false)); list.Add(KeyExt(vk, true));
+    for (int i = mods.Length - 1; i >= 0; i--) list.Add(KeyIn(mods[i], true));
+    Send(list.ToArray());
+  }
+  // Named key presses only, so nothing else can be asked for: Discord's own Mute and Deafen keys, and Enter.
+  public static bool Combo(string name) {
+    switch (name) {
+      case "mute": Keys(new ushort[] { 0x11, 0x10 }, 0x4D); return true;   // Ctrl+Shift+M
+      case "deafen": Keys(new ushort[] { 0x11, 0x10 }, 0x44); return true; // Ctrl+Shift+D
+      case "enter": Keys(new ushort[0], 0x0D); return true;
+    }
+    return false;
+  }
+  // Text from CouchDeck's on-screen keyboard, typed as Unicode characters into the window in front.
+  public static void Type(string text) {
+    var list = new List<INPUT>();
+    foreach (char c in text ?? "") {
+      if (c == '\r') continue;
+      if (c == '\n') { Send(list.ToArray()); list.Clear(); Keys(new ushort[] { 0x10 }, 0x0D); continue; } // Shift+Enter: a new line, not Send
+      var d = new INPUT(); d.type = 1; d.u.ki.wScan = c; d.u.ki.dwFlags = 4u; list.Add(d);        // KEYEVENTF_UNICODE
+      var u = new INPUT(); u.type = 1; u.u.ki.wScan = c; u.u.ki.dwFlags = 4u | 2u; list.Add(u);
+    }
+    if (list.Count > 0) Send(list.ToArray());
+  }
+  static double Axis(short v, double dead) {
+    double f = v / 32767.0, a = Math.Abs(f);
+    if (a < dead) return 0;
+    a = Math.Min(1.0, (a - dead) / (1 - dead));
+    return Math.Sign(f) * a * a;
+  }
+  // One controller step, about 30 times a second while the app is in front. Returns "keyboard" when Y was pressed
+  // (CouchDeck opens its keyboard), else what was pressed for the log, or "".
+  public static string Step() {
+    int b = CDPad.Raw | (CDPad.LT > 128 ? 0x10000 : 0) | (CDPad.RT > 128 ? 0x20000 : 0);
+    if (!Active()) { prev = b; accX = accY = accW = accH = 0; repeatDir = 0; return ""; }
+    if (prev < 0) { prev = b; return ""; } // buttons already held when the app came to the front don't count
+    int down = b & ~prev, up = prev & ~b; prev = b;
+    string did = "";
+    if ((down & 0x1000) != 0) { Send(new INPUT[] { Mouse(0x0002, 0, 0, 0) }); did = "A"; }        // left button down
+    if ((up & 0x1000) != 0) Send(new INPUT[] { Mouse(0x0004, 0, 0, 0) });                       // and up: holding A drags
+    if ((down & 0x4000) != 0) { Send(new INPUT[] { Mouse(0x0008, 0, 0, 0) }); did = "X"; }      // right button
+    if ((up & 0x4000) != 0) Send(new INPUT[] { Mouse(0x0010, 0, 0, 0) });
+    if ((down & 0x2000) != 0) { Keys(new ushort[0], 0x1B); did = "B"; }
+    if ((down & 0x0010) != 0) { Keys(new ushort[0], 0x0D); did = "Menu"; }
+    if ((down & 0x0020) != 0) { Keys(new ushort[] { 0x11 }, 0x4B); did = "View"; }
+    if ((down & 0x0100) != 0) { Keys(new ushort[] { 0x12 }, 0x26); did = "LB"; }
+    if ((down & 0x0200) != 0) { Keys(new ushort[] { 0x12 }, 0x28); did = "RB"; }
+    if ((down & 0x10000) != 0) { Keys(new ushort[] { 0x11, 0x12 }, 0x26); did = "LT"; }
+    if ((down & 0x20000) != 0) { Keys(new ushort[] { 0x11, 0x12 }, 0x28); did = "RT"; }
+    if ((down & 0x8000) != 0) did = "keyboard";
+    // D-pad: arrow keys, repeating while held (after about 0.4 s, then about 10 a second).
+    int dir = b & 0xF;
+    ushort vk = (dir & 0x1) != 0 ? (ushort)0x26 : (dir & 0x2) != 0 ? (ushort)0x28 : (dir & 0x4) != 0 ? (ushort)0x25 : (dir & 0x8) != 0 ? (ushort)0x27 : (ushort)0;
+    if (vk == 0) repeatDir = 0;
+    else if (vk != repeatDir) { repeatDir = vk; repeatTicks = 0; Keys(new ushort[0], vk); }
+    else if (++repeatTicks >= 13 && (repeatTicks - 13) % 3 == 0) Keys(new ushort[0], vk);
+    // Left stick moves the pointer, gently near the middle for aiming at small buttons.
+    double x = Axis(CDPad.LX, 0.2), y = -Axis(CDPad.LY, 0.2);
+    accX += x * 30; accY += y * 30;
+    int dx = (int)accX, dy = (int)accY; accX -= dx; accY -= dy;
+    if (dx != 0 || dy != 0) Send(new INPUT[] { Mouse(0x0001, dx, dy, 0) });
+    // Right stick scrolls (up and down, and sideways).
+    accW += Axis(CDPad.RY, 0.25) * 60; accH += Axis(CDPad.RX, 0.25) * 60;
+    int w = (int)accW, hz = (int)accH; accW -= w; accH -= hz;
+    if (w != 0) Send(new INPUT[] { Mouse(0x0800, 0, 0, w) });
+    if (hz != 0) Send(new INPUT[] { Mouse(0x01000, 0, 0, hz) });
+    return did;
+  }
+}
+
 // A game's running programs, for "Close game" and for telling when a game started through a store's launcher ends.
 // Find() lists the programs whose full path is inside one of the game's folders, is one of its exact programs, or
 // has one of its program names, plus the program behind "hint" (the window that was in front when the quick menu
@@ -407,6 +558,33 @@ while ($true) {
         }
         'procs'  { $list = [CDProcs]::Find([string[]]@($cmd.dirs | Where-Object { $_ }), [string[]]@($cmd.paths | Where-Object { $_ }), [string[]]@($cmd.names | Where-Object { $_ }), [long]$cmd.hint); Say @{ type = 'procs'; id = $cmd.id; list = @($list) } }
         'closewin' { $n = [CDProcs]::Close([int[]]@($cmd.pids | Where-Object { $_ })); Say @{ type = 'closewin'; id = $cmd.id; count = $n } }
+        # The Discord app: its program names and whether the controller works it while it's in front.
+        'app'      { [CDApp]::SetNames([string[]]@($cmd.names | Where-Object { $_ })); [CDApp]::Drive = [bool]$cmd.drive; Say @{ type = 'log'; message = "discord app: drive $([bool]$cmd.drive)" } }
+        'apppause' { [CDApp]::Paused = [bool]$cmd.value }
+        'appwin'   { [CDApp]::Forget(); $h = [CDApp]::Window(); Say @{ type = 'appwin'; id = $cmd.id; window = "$h"; front = [CDApp]::InFront(); running = ($h -ne 0 -or [CDApp]::Running()) } }
+        'appfront' {
+          $h = [long]$cmd.window; if ($h -eq 0) { [CDApp]::Forget(); $h = [CDApp]::Window() }
+          $ok = $false; if ($h -ne 0) { if ([bool]$cmd.max) { [CDApp]::Maximize($h) }; $ok = [CDWin]::Focus($h, [bool]$cmd.force) }
+          Say @{ type = 'appfront'; id = $cmd.id; ok = $ok; window = "$h" }
+        }
+        # Mute / Deafen: Discord's own keys, pressed with Discord's window in front (they work there with no setup),
+        # then the window that asked (the quick menu) gets the focus back. With no window (Discord in the tray) the
+        # keys are pressed where they are: that reaches Discord only through a keybind set in Discord.
+        'appkeys'  {
+          [CDApp]::Forget(); $h = [CDApp]::Window(); $how = 'global'
+          if ($h -ne 0 -and [CDWin]::Focus($h, $false)) { Start-Sleep -Milliseconds 120; $how = 'window' }
+          $sent = [CDApp]::Combo([string]$cmd.keys)
+          if ($how -eq 'window' -and [long]$cmd.back -ne 0) { Start-Sleep -Milliseconds 80; [CDWin]::Focus([long]$cmd.back, $false) | Out-Null }
+          Say @{ type = 'appkeys'; id = $cmd.id; how = $how; sent = $sent }
+        }
+        # Text from CouchDeck's on-screen keyboard, typed into Discord's window (Enter too when asked to send).
+        'apptype'  {
+          $h = [long]$cmd.window; if ($h -eq 0) { $h = [CDApp]::Window() }
+          $ok = $false; if ($h -ne 0) { $ok = [CDWin]::Focus($h, $false) }
+          if ($ok) { Start-Sleep -Milliseconds 150; [CDApp]::Type([string]$cmd.text); if ([bool]$cmd.enter) { [CDApp]::Combo('enter') | Out-Null } }
+          [CDApp]::Paused = $false
+          Say @{ type = 'apptype'; id = $cmd.id; ok = $ok }
+        }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
       }
     } catch { Say @{ type = 'error'; message = "$_" } }
@@ -435,9 +613,10 @@ while ($true) {
       if ([CDBox]::On -and $b -ge 0) { $did = [CDBox]::Step(); if ($did) { Say @{ type = 'log'; message = "steam box: $did" } } }
     }
   }
+  if ([CDApp]::Drive -and $b -ge 0) { $did = [CDApp]::Step(); if ($did -eq 'keyboard') { Say @{ type = 'appkeyboard' } } }
   if (($tick % 450) -eq 0) { $bat = [CDPad]::Battery(); if ($bat -ne $lastBattery) { $lastBattery = $bat; Say @{ type = 'battery'; value = $bat } } }
   $tick++
-  if ($stream -or [CDBox]::On) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 90 }
+  if ($stream -or [CDBox]::On -or [CDApp]::Active()) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 90 }
 }
 `;
 
@@ -523,6 +702,12 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'procs') return setTimeout(() => emit({ type: 'procs', id: cmd.id, list: [] }), 30);
   if (cmd.cmd === 'closewin') return setTimeout(() => emit({ type: 'closewin', id: cmd.id, count: 0 }), 30);
   if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
+  // The Discord app: pretend it runs with its window open (screenshots and tests of the quick menu and keyboard).
+  if (cmd.cmd === 'app' || cmd.cmd === 'apppause') return;
+  if (cmd.cmd === 'appwin') return setTimeout(() => emit({ type: 'appwin', id: cmd.id, window: '7', front: false, running: true }), 30);
+  if (cmd.cmd === 'appfront') return setTimeout(() => emit({ type: 'appfront', id: cmd.id, ok: true, window: '7' }), 30);
+  if (cmd.cmd === 'appkeys') return setTimeout(() => emit({ type: 'appkeys', id: cmd.id, how: 'window', sent: true }), 30);
+  if (cmd.cmd === 'apptype') return setTimeout(() => emit({ type: 'apptype', id: cmd.id, ok: true }), 30);
   if (cmd.cmd === 'steambox') { // test hook: Steam's box shows, then closes (COUCHDECK_FAKE_BOX=ms it stays up)
     if (cmd.value) { const ms = Number(process.env.COUCHDECK_FAKE_BOX || 1500); fakeState.boxWin = setTimeout(() => emit({ type: 'boxwin', title: `Install - ${cmd.name || 'game'}`, match: 'title matches' }), 300); fakeState.box = setTimeout(() => emit({ type: 'boxgone' }), 300 + ms); }
     else { clearTimeout(fakeState.boxWin); clearTimeout(fakeState.box); }
