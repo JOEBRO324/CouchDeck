@@ -193,6 +193,7 @@ much harder to get right, especially typing into web pages with a controller.
 src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
+src/main/discordapp.js    finding and starting the Discord desktop app (the controller part is in winhelper.js)
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/shortcut.js      the desktop shortcut, remade by each new version
 src/main/updater.js       Check for updates: newest zip or setup from GitHub, swapped in after CouchDeck closes
@@ -251,6 +252,51 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.25
+
+**Discord as the real Discord app.** When the Discord desktop app is installed on the PC, CouchDeck now opens that
+instead of Discord's web page. It works with today's Discord (and PTB or Canary) and is built to carry over to
+Discord's coming rewrite: CouchDeck only starts the program, finds its window and presses Discord's own keys, so it
+doesn't depend on how the app is made inside. No sign-in, token or Discord API is used.
+- **Open and switch.** The Discord tile on Home, and a new Discord row in the quick menu, start Discord, or bring it
+  to the front (and full screen) if it's already running, even from the tray. The Xbox button opens the quick menu
+  over Discord as it does over a game. Closing the menu with B goes back to Discord, and Open CouchDeck takes you home.
+- **The controller works Discord.** While Discord is in front:
+
+  | Button | In Discord |
+  | --- | --- |
+  | Left stick | Moves the mouse pointer |
+  | A | Click (hold A to drag) |
+  | X | Right-click |
+  | B | Escape (closes pop-ups) |
+  | Y | CouchDeck's on-screen keyboard. Done puts your text in Discord's chat bar without sending it. B goes back without typing |
+  | Right stick | Scroll |
+  | D-pad | Arrow keys |
+  | LB / RB | Channel above / below |
+  | LT / RT | Server above / below |
+  | View | Find a server, channel or person (Ctrl+K) |
+  | Menu | Enter: sends the message in the chat bar (Discord's own Send) |
+
+  The keyboard shows over a picture of Discord as you left it (a plain background in Extreme performance mode). Click
+  into the box you want to type in first, normally the message box. Your text waits in Discord's chat bar so you can
+  read it over, add to it with Y, or fix it, and Menu sends it. If Steam also moves the pointer with your
+  controller, turn off Settings > Controller in the Discord app, or Steam's desktop controller layout.
+- **Mute and Deafen in the quick menu.** Two new rows, "Mute or unmute my mic" and "Deafen or undeafen", show while
+  Discord is running. They press Discord's own shortcuts (Ctrl+Shift+M and Ctrl+Shift+D) with Discord's window
+  briefly in front, then the menu gets the focus back, so they work during a game too and need nothing set up. They
+  switch on and off, and CouchDeck can't see which way they went, so look at Discord's own mic icon.
+- **Settings.** "Discord opens" switches between the Discord app and the web page. When CouchDeck can't find Discord,
+  the "Discord app" row can look again or let you choose Discord's program. While Discord opens as the app, the
+  Discord section in the top bar is hidden and the web page isn't kept running.
+- **No Discord app on the PC?** Nothing changes: the Discord tile and the Discord section keep opening the web page.
+
+### If Mute or Deafen says it needs a Discord keybind
+
+That happens when Discord's window is closed (Discord only sits in the tray), so there's no window for CouchDeck to
+press the keys in. Either open Discord once from the quick menu, or, in Discord, go to User Settings > Keybinds >
+Add a Keybind and set **Toggle Mute** to Ctrl+Shift+M and **Toggle Deafen** to Ctrl+Shift+D. Keybinds set there
+work wherever you are, so the quick menu rows then work with Discord in the tray too.
 
 ## What's new in 0.4.24
 

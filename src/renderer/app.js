@@ -31,7 +31,8 @@
     libSort: 'name',
     detailsGame: null,
     tileMove: null,       // index of the Home web tile being moved with the controller
-    oskTarget: null,      // 'page' | 'address' | 'search' while the keyboard is open
+    oskTarget: null,      // 'page' | 'address' | 'search' | 'discord' while the keyboard is open
+    discordApp: null,     // { found, name, how, mode, controller }: the Discord desktop app (main.js, discordapp.js)
   };
 
   // ---------- recent steps, for bug reports ----------
@@ -180,7 +181,18 @@
   let browserShowTimer = null;
   // Discord is its own nav section, but on screen it's the browser showing CouchDeck's Discord tab (no tab strip).
   // The Discord section: on unless turned off in Settings, and always off in extreme performance mode.
-  function discordSectionOn() { return state.settings.discordSection !== false && !state.settings.extremePerformance; }
+  function discordSectionOn() { return state.settings.discordSection !== false && !state.settings.extremePerformance && !discordAppMode(); }
+  // The Discord desktop app is on this PC and Discord opens as it (Settings > Discord opens). Then the Home tile and
+  // the quick menu start it or bring it forward instead of showing the web page, in every performance mode.
+  function discordAppMode() { return !!(state.discordApp && state.discordApp.mode); }
+  function openDiscordApp() {
+    toast('Opening Discord…', 2200, true);
+    deck.discordApp.open().then((r) => {
+      if (r === 'opened') return;
+      if (r === 'notfound') { toast('The Discord app isn\'t on this PC anymore. Opening Discord on the web', 3200); openWeb('https://discord.com/app', true); return; }
+      toast(r === 'slow' ? 'Discord is still starting. It shows up by itself when it\'s ready' : r === 'behind' ? 'Discord is open, behind CouchDeck' : 'Windows didn\'t start Discord. Try once more', 3600);
+    }).catch(() => toast('Windows didn\'t start Discord. Try once more', 3600));
+  }
   function navKey() { return state.view === 'browser' && state.discordMode ? 'discord' : state.view; }
   function setDiscordMode(on) {
     state.discordMode = !!on;
@@ -190,6 +202,7 @@
     if (state.view === 'browser') requestAnimationFrame(() => sendBrowserBounds());
   }
   function showView(name, { silent } = {}) {
+    if (name === 'discord' && discordAppMode()) { openDiscordApp(); return; }
     if (name !== state.view || (name === 'discord') !== (navKey() === 'discord')) step(`Screen: ${name}`);
     if (name === 'settings' && state.view !== 'settings') refreshBugWhere(); // Google Drive may have started since
     if (name === 'discord') {
@@ -1051,11 +1064,26 @@
     }
     if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'off' ? 'Bluetooth off' : '', () => openBt());
     if (quick.wake) add('wake', 'Wake my PC', quick.wake, () => { closeOverlay({ silent: true }); wakeFlow(); });
+    if (quick.discordApp) {
+      add('discord', 'Discord', 'Open', () => { closeOverlay({ silent: true }); openDiscordApp(); });
+      if (quick.discordApp.running && quick.helper) {
+        add('dmute', 'Mute or unmute my mic', 'Discord', () => discordKeys('mute'));
+        add('ddeafen', 'Deafen or undeafen', 'Discord', () => discordKeys('deafen'));
+      }
+    }
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
     const again = focusedKey && box.querySelector(`[data-q="${focusedKey}"]`);
     if (again && state.overlay === 'quick') setFocus(again, { silent: true });
+  }
+  // Discord's own Mute / Deafen keys, pressed in Discord's window (a toggle: CouchDeck can't see which way it went).
+  function discordKeys(which) {
+    deck.discordApp.keys(which).then((how) => {
+      if (how === 'window') toast(which === 'mute' ? 'Pressed Mute in Discord' : 'Pressed Deafen in Discord');
+      else if (how === 'global') toast('Discord\'s window is closed (in the tray): this works only with a keybind set in Discord. See the README', 4200);
+      else toast('CouchDeck\'s Windows helper isn\'t running, so it can\'t reach Discord', 3600);
+    });
   }
   function renderBattery() {
     const el = $('#quick-battery');
@@ -1445,6 +1473,7 @@
   // ---------- browser ----------
   function openWeb(urlOrQuery, newTab) {
     if (state.overlay) closeOverlay({ silent: true });
+    if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && discordAppMode()) { openDiscordApp(); return; }
     if (/^https?:\/\/(www\.)?discord\.com\/(app|channels)/i.test(urlOrQuery || '') && discordSectionOn()) { showView('discord'); return; }
     if (urlOrQuery) deck.browser.open(urlOrQuery, newTab && state.browser.tabs.length > 0);
     showView('browser');
@@ -1686,9 +1715,7 @@
         ? { label: 'Quick menu in games', desc: 'Extreme performance mode: the Xbox button brings CouchDeck forward with the quick menu (no extra overlay window)', value: 'Switch to CouchDeck', run: () => extremeNote() }
         : { label: 'Quick menu in games', desc: s.quickMenuMode === 'launcher' ? 'Xbox button brings CouchDeck forward with the quick menu. Works with every game' : 'Xbox button opens a see-through full-screen menu over the game, like Steam\'s overlay', value: s.quickMenuMode === 'launcher' ? 'Switch to CouchDeck' : 'Full-screen overlay', run: () => saveSetting({ quickMenuMode: s.quickMenuMode === 'launcher' ? 'overlay' : 'launcher' }) },
       { label: 'Steam games to stream', desc: 'Owned Steam games that aren\'t installed here, with Stream (Steam Remote Play from your other PC) and Install buttons. A: refresh the list', value: s.steamStream !== false ? 'On' : 'Off', run: () => streamSettings() },
-      s.extremePerformance
-        ? { label: 'Discord section', desc: 'Off while extreme performance mode is on. Discord still opens as a normal web page', value: 'Off', run: () => extremeNote() }
-        : { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) },
+      ...discordRows(s),
       ...(state.discord ? [{ label: 'Show what I play on Discord', desc: '"Playing <game>" on your Discord profile while a game runs (Discord app must be open)', value: s.discordPresence !== false ? 'On' : 'Off', run: () => saveSetting({ discordPresence: s.discordPresence === false }) }] : []),
       { label: 'Uninstall CouchDeck', desc: 'Removes CouchDeck and all its settings and data. Your games and launchers are not touched', value: '›', danger: true, run: () => uninstallFlow() },
     ];
@@ -1751,6 +1778,30 @@
     if (level === 'extreme' && !wasExtreme) toast('Extreme performance mode is on. Smooth scrolling changes the next time CouchDeck starts', 4500);
     else if (level !== 'extreme' && wasExtreme) toast('Extreme performance mode is off. Some changes finish the next time CouchDeck starts', 4000);
   }
+  // Settings rows for Discord: the desktop app when it's on this PC, else the web page (its own section).
+  function discordRows(s) {
+    const d = state.discordApp || {};
+    const rows = [];
+    if (d.found) {
+      rows.push({ label: 'Discord opens', desc: d.mode ? 'The Discord app on this PC: the Home tile and the quick menu open it or bring it forward, the controller works it, and the quick menu has Mute and Deafen' : 'Discord\'s web page, inside CouchDeck', value: d.mode ? 'Discord app' : 'Web page', run: () => saveSetting({ discordOpens: d.mode ? 'web' : 'app' }) });
+      if (d.mode) rows.push({ label: 'Controller in the Discord app', desc: 'Left stick moves the pointer, A clicks, X right-clicks, Y types, right stick scrolls, LB / RB change channel. Turn off if Steam already moves the pointer', value: d.controller ? 'On' : 'Off', run: () => saveSetting({ discordController: !d.controller }) });
+    } else {
+      rows.push({ label: 'Discord app', desc: 'Not found on this PC, so Discord opens as a web page. A: look again, or choose the Discord program (needs a mouse)', value: '›', run: () => discordFindMenu() });
+    }
+    if (!d.mode) {
+      rows.push(s.extremePerformance
+        ? { label: 'Discord section', desc: 'Off while extreme performance mode is on. Discord still opens as a normal web page', value: 'Off', run: () => extremeNote() }
+        : { label: 'Discord section', desc: 'Discord gets its own spot in the top bar, kept lighter (fewer animations) and kept running during games so voice chat stays connected', value: s.discordSection !== false ? 'On' : 'Off', run: () => saveSetting({ discordSection: s.discordSection === false }) });
+    }
+    return rows;
+  }
+  function discordFindMenu() {
+    const after = (v) => { state.discordApp = v; applySettings(); renderSettings(); toast(v.found ? `Found ${v.name}. Discord now opens as the app` : 'No Discord app found', 3200); };
+    openMenu('Find the Discord app', [
+      { label: 'Look again', run: async () => after(await deck.discordApp.look()) },
+      { label: 'Choose the Discord program…', run: async () => after(await deck.discordApp.pick()) },
+    ]);
+  }
   function extremeNote() { toast('Turned off by extreme performance mode (Settings > Performance mode)', 3200); }
 
   function renderSettings() {
@@ -1792,6 +1843,7 @@
     document.body.classList.toggle('still', state.settings.animatedBackground === false || extreme);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
     $('#nav-discord').hidden = !discordSectionOn();
+    document.body.classList.toggle('discord-app', discordAppMode());
     requestAnimationFrame(moveNavIndicator);
   }
   const THEMES = window.CouchDeckStyles.STYLES; // Settings > Style list (stylelist.js)
@@ -2588,6 +2640,38 @@
         if (changed) { renderHome(); renderLibrary({ keep: true }); askThumbs(g); }
       }).catch(() => {});
     }
+  });
+
+  // ---------- Typing in the Discord app ----------
+  // Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord as it was. Done (or Enter, or
+  // Menu) puts the text into Discord's chat bar without sending it; Menu, back in Discord, sends it (Discord's Enter).
+  // B goes back to Discord without typing.
+  deck.discordApp.onType((p) => {
+    const box = $('#dapp-type');
+    const img = $('#dapp-shot');
+    if (p && p.shot) { img.src = p.shot; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+    if (window.OSK.isOpen) window.OSK.close();
+    if (state.overlay) closeOverlay({ silent: true });
+    if (state.view === 'browser') showView('home', { silent: true }); // a web page would sit on top of the keyboard
+    box.hidden = false;
+    const done = (text) => { box.hidden = true; img.removeAttribute('src'); state.oskTarget = null; deck.discordApp.typed(text); updateHints(); };
+    state.oskTarget = 'discord';
+    window.OSK.open({
+      label: 'Done puts it in Discord\'s chat bar. Then press Menu to send it',
+      placeholder: 'Type your message',
+      value: '',
+      doneLabel: 'Done',
+      onDone: (t) => done(t),
+      onCancel: () => done(null),
+    });
+    updateHints();
+  });
+  deck.discordApp.onChanged((v) => {
+    const was = discordAppMode();
+    state.discordApp = v;
+    applySettings();
+    renderSettings();
+    if (discordAppMode() && !was && navKey() === 'discord') showView('home', { silent: true });
   });
 
   (async function boot() {

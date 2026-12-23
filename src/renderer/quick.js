@@ -70,6 +70,14 @@
     // Wake on LAN for the PC Steam streams from (set up in Settings > Steam games to stream). Over a game or the
     // desktop this only sends the signal; the wait with Steam's answer is in CouchDeck (Settings, or picking Stream).
     if (q.wake) list.push({ key: 'wake', label: 'Wake my PC', value: q.wakeSent || q.wake, run: wakeNow });
+    // The Discord app (Settings > Discord opens: Discord app): open it, and press its own Mute / Deafen keys.
+    if (q.discordApp) {
+      list.push({ key: 'discord', label: 'Discord', value: 'Open', run: openDiscord });
+      if (q.discordApp.running && q.helper) {
+        list.push({ key: 'dmute', label: 'Mute or unmute my mic', value: q.dSent === 'mute' ? q.dNote : 'Discord', run: () => discordKeys('mute') });
+        list.push({ key: 'ddeafen', label: 'Deafen or undeafen', value: q.dSent === 'deafen' ? q.dNote : 'Discord', run: () => discordKeys('deafen') });
+      }
+    }
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
     list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
@@ -175,6 +183,26 @@
       if (isOpen && mode === 'main') render();
       clearTimeout(wakeTimer);
       wakeTimer = setTimeout(() => { q.wakeSent = ''; if (isOpen && mode === 'main') render(); }, 6000);
+    });
+  }
+
+  // ---------- Discord app ----------
+  function openDiscord() {
+    stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
+    isOpen = false;
+    document.body.classList.remove('open');
+    deck.quick.discord();
+  }
+  // A toggle: CouchDeck can't see which way it went, so the row says the key was pressed.
+  let dTimer = null;
+  function discordKeys(which) {
+    deck.discordApp.keys(which).then((how) => {
+      q.dSent = which;
+      q.dNote = how === 'window' ? 'Pressed' : how === 'global' ? 'Needs a Discord keybind' : 'Helper not running';
+      if (isOpen && mode === 'main') render();
+      clearTimeout(dTimer);
+      dTimer = setTimeout(() => { q.dSent = null; if (isOpen && mode === 'main') render(); }, 4000);
     });
   }
 

@@ -65,6 +65,16 @@ contextBridge.exposeInMainWorld('deck', {
   pointerHidden: () => ipcRenderer.send('ui:pointer-hidden'),
   uninstall: () => ipcRenderer.invoke('app:uninstall'),
   discordAvailable: () => ipcRenderer.invoke('discord:available'),
+  discordApp: {
+    state: () => ipcRenderer.invoke('dapp:state'),
+    look: () => ipcRenderer.invoke('dapp:look'),
+    pick: () => ipcRenderer.invoke('dapp:pick'),
+    open: () => ipcRenderer.invoke('dapp:open'), // 'opened' | 'slow' | 'behind' | 'failed' | 'notfound'
+    keys: (which) => ipcRenderer.invoke('dapp:keys', which), // 'mute' | 'deafen' -> 'window' | 'global' | 'helper' | 'off'
+    typed: (text) => ipcRenderer.send('dapp:typed', text), // into Discord's chat bar, unsent
+    onType: (fn) => on('dapp:type', fn),
+    onChanged: (fn) => on('dapp:changed', fn),
+  },
   onGameState: (fn) => on('game:state', fn),
   game: {
     closeCheck: () => ipcRenderer.invoke('game:closeCheck'), // { name, what, reason }
@@ -80,6 +90,7 @@ contextBridge.exposeInMainWorld('deck', {
     mute: (v) => ipcRenderer.send('quick:mute', v),
     output: (id) => ipcRenderer.send('quick:output', id),
     resume: () => ipcRenderer.send('quick:resume'),
+    discord: () => ipcRenderer.send('quick:discord'),
     close: () => ipcRenderer.send('quick:close'),
     goto: (view) => ipcRenderer.send('quick:goto', view),
     report: () => ipcRenderer.send('quick:report'),
