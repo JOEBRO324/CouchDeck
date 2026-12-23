@@ -275,9 +275,9 @@ public static class CDBox {
 // and while it is in front let the controller work it like a mouse and keyboard. Only while one of these programs
 // is in front: nothing is ever sent to a game or any other window.
 //   Left stick: pointer. Right stick: scroll. A: left click (hold to drag). X: right click. B: Escape.
-//   Menu: Enter. View: Ctrl+K (find a server, channel or person). D-pad: arrow keys.
+//   Menu: Enter (sends the message in the chat bar). View: Ctrl+K (find a server, channel or person). D-pad: arrow keys.
 //   LB / RB: Alt+Up / Alt+Down (channel above / below). LT / RT: Ctrl+Alt+Up / Down (server above / below).
-//   Y: CouchDeck's on-screen keyboard (CouchDeck is told, it types the text back into the window).
+//   Y: CouchDeck's on-screen keyboard (CouchDeck is told, it types the text into the chat bar, unsent).
 // These are Discord's own long-standing default shortcuts.
 public static class CDApp {
   delegate bool EnumProc(IntPtr h, IntPtr l);

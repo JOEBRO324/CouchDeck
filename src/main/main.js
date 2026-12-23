@@ -1655,7 +1655,8 @@ ipcMain.handle('dapp:keys', async (_e, which) => {
   bugreport.note('discord', `${which} pressed in Discord (${r ? r.how : 'no answer'})`);
   return r ? r.how : 'helper';
 });
-// Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord; the text is typed into Discord.
+// Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord; the text is typed into Discord's
+// chat bar and left there unsent (Menu in Discord sends it, as Discord's Enter).
 let dappTyping = null;
 // Test hook (demo videos, running from source with COUCHDECK_FAKE_DISCORD_WIN=<page.html>): a labelled stand-in
 // window in place of the Discord app, which can't run in a Linux cloud machine.
@@ -1686,13 +1687,13 @@ async function openDiscordKeyboard() {
   win.webContents.focus(); // the keyboard is in the launcher page, not in a web tab
   sendUi('dapp:type', { shot });
 }
-ipcMain.on('dapp:typed', async (_e, text, submit) => {
+ipcMain.on('dapp:typed', async (_e, text) => {
   const t = dappTyping;
   dappTyping = null;
   if (!t) return;
   const words = typeof text === 'string' ? text.slice(0, 4000) : '';
-  if (!words && !submit) { winhelper.send({ cmd: 'apppause', value: false }); winhelper.send({ cmd: 'appfront', window: t.window, force: false }); if (fakeDiscordWin) fakeDiscordShow(); return; }
-  const r = await winhelper.request({ cmd: 'apptype', window: t.window, text: words, enter: !!submit }, 6000);
+  if (!words) { winhelper.send({ cmd: 'apppause', value: false }); winhelper.send({ cmd: 'appfront', window: t.window, force: false }); if (fakeDiscordWin) fakeDiscordShow(); return; }
+  const r = await winhelper.request({ cmd: 'apptype', window: t.window, text: words, enter: false }, 6000); // left unsent: Menu in Discord sends it
   if (fakeDiscordWin && !fakeDiscordWin.isDestroyed()) { fakeDiscordShow(); fakeDiscordWin.webContents.executeJavaScript(`standin.typed(${JSON.stringify(words)})`).catch(() => {}); } // test hook
   if (!r || !r.ok) { winhelper.send({ cmd: 'apppause', value: false }); sendUi('toast', 'Couldn\'t put Discord back in front to type there'); }
 });

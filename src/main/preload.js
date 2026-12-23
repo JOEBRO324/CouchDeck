@@ -71,7 +71,7 @@ contextBridge.exposeInMainWorld('deck', {
     pick: () => ipcRenderer.invoke('dapp:pick'),
     open: () => ipcRenderer.invoke('dapp:open'), // 'opened' | 'slow' | 'behind' | 'failed' | 'notfound'
     keys: (which) => ipcRenderer.invoke('dapp:keys', which), // 'mute' | 'deafen' -> 'window' | 'global' | 'helper' | 'off'
-    typed: (text, submit) => ipcRenderer.send('dapp:typed', text, !!submit),
+    typed: (text) => ipcRenderer.send('dapp:typed', text), // into Discord's chat bar, unsent
     onType: (fn) => on('dapp:type', fn),
     onChanged: (fn) => on('dapp:changed', fn),
   },

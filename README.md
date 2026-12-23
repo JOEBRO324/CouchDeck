@@ -270,16 +270,17 @@ doesn't depend on how the app is made inside. No sign-in, token or Discord API i
   | A | Click (hold A to drag) |
   | X | Right-click |
   | B | Escape (closes pop-ups) |
-  | Y | CouchDeck's on-screen keyboard. Send types your text into Discord and presses Enter. B goes back without typing |
+  | Y | CouchDeck's on-screen keyboard. Done puts your text in Discord's chat bar without sending it. B goes back without typing |
   | Right stick | Scroll |
   | D-pad | Arrow keys |
   | LB / RB | Channel above / below |
   | LT / RT | Server above / below |
   | View | Find a server, channel or person (Ctrl+K) |
-  | Menu | Enter |
+  | Menu | Enter: sends the message in the chat bar (Discord's own Send) |
 
   The keyboard shows over a picture of Discord as you left it (a plain background in Extreme performance mode). Click
-  into the box you want to type in first, normally the message box. If Steam also moves the pointer with your
+  into the box you want to type in first, normally the message box. Your text waits in Discord's chat bar so you can
+  read it over, add to it with Y, or fix it, and Menu sends it. If Steam also moves the pointer with your
   controller, turn off Settings > Controller in the Discord app, or Steam's desktop controller layout.
 - **Mute and Deafen in the quick menu.** Two new rows, "Mute or unmute my mic" and "Deafen or undeafen", show while
   Discord is running. They press Discord's own shortcuts (Ctrl+Shift+M and Ctrl+Shift+D) with Discord's window

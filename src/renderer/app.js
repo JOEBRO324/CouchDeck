@@ -2643,8 +2643,9 @@
   });
 
   // ---------- Typing in the Discord app ----------
-  // Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord as it was; Send types the text
-  // into Discord (and presses Enter), B goes back to Discord without typing.
+  // Y in Discord: CouchDeck comes forward with its keyboard over a picture of Discord as it was. Done (or Enter, or
+  // Menu) puts the text into Discord's chat bar without sending it; Menu, back in Discord, sends it (Discord's Enter).
+  // B goes back to Discord without typing.
   deck.discordApp.onType((p) => {
     const box = $('#dapp-type');
     const img = $('#dapp-shot');
@@ -2653,15 +2654,15 @@
     if (state.overlay) closeOverlay({ silent: true });
     if (state.view === 'browser') showView('home', { silent: true }); // a web page would sit on top of the keyboard
     box.hidden = false;
-    const done = (text, submit) => { box.hidden = true; img.removeAttribute('src'); state.oskTarget = null; deck.discordApp.typed(text, submit); updateHints(); };
+    const done = (text) => { box.hidden = true; img.removeAttribute('src'); state.oskTarget = null; deck.discordApp.typed(text); updateHints(); };
     state.oskTarget = 'discord';
     window.OSK.open({
-      label: 'Message to Discord (types where Discord\'s text box is)',
+      label: 'Done puts it in Discord\'s chat bar. Then press Menu to send it',
       placeholder: 'Type your message',
       value: '',
-      doneLabel: 'Send',
-      onDone: (t) => done(t, true),
-      onCancel: () => done(null, false),
+      doneLabel: 'Done',
+      onDone: (t) => done(t),
+      onCancel: () => done(null),
     });
     updateHints();
   });
