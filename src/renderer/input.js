@@ -226,7 +226,28 @@
     if (row) row.__last = el;
   }
 
+  // ---------- lists taller than the screen (both quick menus) ----------
+  // Fades the top or bottom edge of a scrolling list while there are more rows that way.
+  function scrollCues(box) {
+    const left = box.scrollHeight - box.clientHeight - box.scrollTop;
+    box.classList.toggle('more-up', box.scrollTop > 2);
+    box.classList.toggle('more-down', left > 2);
+  }
+  // Scrolls the list just enough to show the focused row, with part of the next row peeking in past it. Only the
+  // list itself moves (scrollIntoView could also shift the page while the menu is still sliding in).
+  function keepInView(box, el) {
+    if (box.scrollHeight > box.clientHeight) {
+      const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+      const peek = Math.min(r.height * 0.8, Math.max(0, (box.clientHeight - r.height) / 2));
+      if (r.top - peek < b.top) box.scrollTop -= b.top - (r.top - peek);
+      else if (r.bottom + peek > b.bottom) box.scrollTop += r.bottom + peek - b.bottom;
+    }
+    scrollCues(box);
+  }
+
   window.Input = {
+    keepInView,
+    scrollCues,
     onButton(fn) { handler = fn; },
     onPadType(fn) { typeListeners.push(fn); fn(padType); },
     get padType() { return padType; },

@@ -1036,6 +1036,7 @@
     $('#quick-game').textContent = quick.inGame && quick.game ? `Playing ${quick.game}${quick.playingMins >= 1 ? '  ·  ' + playtimeText(quick.playingMins * 60) : ''}` : '';
     const box = $('#quick-items');
     const focusedKey = state.overlayFocus && state.overlayFocus.dataset.q;
+    const at = box.scrollTop; // the list is drawn again whenever the volume or a value changes: stay where it was
     box.innerHTML = '';
     box.dataset.row = 'quick';
     const add = (key, label, value, run, extra = '') => {
@@ -1046,6 +1047,7 @@
       if (value instanceof Node) b.appendChild(value);
       else if (value) { const v = document.createElement('span'); v.className = 'q-value'; v.textContent = value; b.appendChild(v); }
       b.__run = run;
+      b.__onFocus = () => window.Input.keepInView(box, b);
       b.addEventListener('click', () => { if (state.overlayFocus !== b) setFocus(b); activate(b); });
       box.appendChild(b);
       return b;
@@ -1068,7 +1070,7 @@
           toast(`Sound now plays on ${o.name}`);
           backToQuick();
         },
-      })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick }));
+      })) : [{ label: 'No sound outputs found', keep: true, run: () => backToQuick() }], { back: backToQuick, scroll: quick.outputs.length > 8, start: Math.max(0, quick.outputs.findIndex((o) => o.isDefault)) }));
     }
     if (window.BtView.available(quick.bt)) add('bt', 'Pair a Bluetooth device', quick.bt === 'off' ? 'Bluetooth off' : '', () => openBt());
     if (quick.wake) add('wake', 'Wake my PC', quick.wake, () => { closeOverlay({ silent: true }); wakeFlow(); });
@@ -1084,9 +1086,12 @@
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
+    box.scrollTop = at;
     const again = focusedKey && box.querySelector(`[data-q="${focusedKey}"]`);
     if (again && state.overlay === 'quick') setFocus(again, { silent: true });
   }
+  $('#quick-items').addEventListener('scroll', () => window.Input.scrollCues($('#quick-items')), { passive: true }); // mouse wheel
+  window.addEventListener('resize', () => { if (state.overlay === 'quick' && state.overlayFocus) window.Input.keepInView($('#quick-items'), state.overlayFocus); });
   // Discord's own Mute / Deafen keys, pressed in Discord's window (a toggle: CouchDeck can't see which way it went).
   function discordKeys(which) {
     deck.discordApp.keys(which).then((how) => {
