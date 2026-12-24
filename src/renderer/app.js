@@ -2516,7 +2516,8 @@
   }
   // Files and folders, worked with the controller: A opens a folder or picks a file, B goes up a folder.
   async function pickFile({ title, any = false, start = '', done, cancel }) {
-    const startDir = start ? start.replace(/[\\/][^\\/]*$/, '') : '';
+    let startDir = start ? start.replace(/[\\/][^\\/]*$/, '') : '';
+    if (/^[a-z]:$/i.test(startDir)) startDir += '\\'; // a program right on a drive (C:\game.exe): that drive, not "C:" (the last folder used there)
     const show = async (dir, first) => {
       let r;
       try { r = await deck.files(dir, { any }); } catch (e) { if (!first) toast(errText(e), 3500); if (dir) return show(''); cancel(); return; }
@@ -2546,6 +2547,7 @@
         const name = v.trim().slice(0, 40);
         if (!name) return;
         if (shelvesOf().some((s) => s.name.toLowerCase() === name.toLowerCase())) { toast(`You already have a shelf called ${name}`); return; }
+        if (shelvesOf().length >= 30) { toast('You have 30 shelves, the most there can be. Delete one to make another', 4000); return; }
         const shelf = { id: `shelf-${Date.now().toString(36)}`, name, games: [] };
         await saveShelves([...shelvesOf(), shelf]);
         toast(`Shelf ${name} made`);
@@ -2576,7 +2578,13 @@
     if (!s) return;
     openMenu(`Shelf: ${s.name}`, [
       { label: 'Rename', run: () => {
-        window.OSK.open({ label: 'Shelf name', value: s.name, selectAll: true, onDone: (v) => { updateHints(); const n = v.trim().slice(0, 40); if (n) saveShelves(shelvesOf().map((x) => (x.id === id ? { ...x, name: n } : x))); }, onCancel: () => updateHints() });
+        window.OSK.open({ label: 'Shelf name', value: s.name, selectAll: true, onDone: (v) => {
+          updateHints();
+          const n = v.trim().slice(0, 40);
+          if (!n) return;
+          if (shelvesOf().some((x) => x.id !== id && x.name.toLowerCase() === n.toLowerCase())) { toast(`You already have a shelf called ${n}`); return; }
+          saveShelves(shelvesOf().map((x) => (x.id === id ? { ...x, name: n } : x)));
+        }, onCancel: () => updateHints() });
         updateHints();
       } },
       { label: 'Delete this shelf (the games stay)', danger: true, run: () => later(() => openMenu(`Delete the shelf ${s.name}?`, [

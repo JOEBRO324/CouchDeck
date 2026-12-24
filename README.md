@@ -257,6 +257,28 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.27
+
+Bug fixes for the 0.4.26 additions, found in a second check of each one. Nothing new to learn, and CouchDeck starts and
+idles the same as 0.4.26 (measured in Off, On and Extreme performance mode).
+
+- **Controller keys:** two buttons on the same key (B and Menu are both Escape in the RPG Maker layout, and the stick
+  and the D-pad both press the arrows) no longer let go of the key while the other is still held. Walking with the
+  stick and tapping the D-pad used to stop your character.
+- **Controller keys:** View + RB (screenshot) no longer also presses RB's key in the game (Page Down in the RPG Maker
+  layout). Turn the combo off in Settings > Screenshots and RB works with View held again.
+- **Edit a custom game:** the controller file picker opens on the right drive for a program that sits right on a drive
+  (like C:\game.exe), not on whatever folder Windows last used there.
+- **Shelves:** a shelf can't be renamed to a name another shelf has, and the 31st shelf now says the most is 30
+  instead of saying it was made.
+- **Steam friends:** an error from Steam never shows your Web API key, and every kind of Steam error gets a plain
+  message.
+- **Sleep timer:** a web page that stops answering can't keep the PC awake. CouchDeck waits at most 3 seconds for
+  pages to pause their videos, then the PC sleeps.
+- **Screenshots:** opening the gallery with many pictures that have no small copy yet (taken before, or copied in)
+  makes a few copies at a time, so CouchDeck doesn't stall. Small copies of pictures you delete in File Explorer are
+  cleaned up.
+
 ## What's new in 0.4.26
 
 Seven additions, all worked with the controller. None of them does any work until you use it, so CouchDeck starts as

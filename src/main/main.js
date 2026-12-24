@@ -1997,6 +1997,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
     return ['boolean', 'number'].includes(typeof v) || (typeof v === 'string' && v.length < 30 && !/folder|page/i.test(k)) ? `${k}=${v}` : k;
   }).join(', '));
   settings = { ...settings, ...patch };
+  if ('screenshotCombo' in (patch || {})) setImmediate(syncPadMap); // a running game's mapping lets RB through again (or not)
   if ('theme' in patch) settings.theme = styles.valid(patch.theme);
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
   if ('shelves' in patch) settings.shelves = collections.cleanShelves(patch.shelves);
@@ -2390,7 +2391,7 @@ function syncPadMap() {
   const m = s && padmap.mappable(s.game) ? padmap.helperBinds((settings.padMaps || {})[s.game.id]) : null;
   const t = m ? gameTargets(s) : null;
   const cmd = m && gameproc.hasTargets(t)
-    ? { cmd: 'map', on: true, dirs: t.dirs, paths: t.paths, names: t.names, bits: m.binds.map((b) => b[0]), codes: m.binds.map((b) => b[1]), mouseLeft: m.mouseLeft, mouseRight: m.mouseRight, diagLeft: m.diagLeft, diagRight: m.diagRight }
+    ? { cmd: 'map', on: true, dirs: t.dirs, paths: t.paths, names: t.names, bits: m.binds.map((b) => b[0]), codes: m.binds.map((b) => b[1]), mouseLeft: m.mouseLeft, mouseRight: m.mouseRight, diagLeft: m.diagLeft, diagRight: m.diagRight, shot: settings.screenshotCombo !== false }
     : { cmd: 'map', on: false };
   const sig = JSON.stringify(cmd);
   if (sig === padMapSent && winhelper.isReady()) return;
@@ -2493,12 +2494,16 @@ function setSleepTimer(mins) {
   sendUi('sleep:state', { at: sleepTimer ? sleepTimer.at : null });
   return sleepTimer ? sleepTimer.at : null;
 }
+// Every frame of every tab at once, and a page that doesn't answer within 3 s is passed over, so a frozen page can't
+// keep the PC awake all night.
 async function pauseAllMedia() {
   const js = 'document.querySelectorAll("video,audio").forEach((m) => { try { m.pause(); } catch (e) {} })';
+  const jobs = [];
   for (const t of [...tabs, discordTab]) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) continue;
-    for (const f of t.view.webContents.mainFrame.framesInSubtree) { try { await f.executeJavaScript(js); } catch { /* frame gone */ } }
+    for (const f of t.view.webContents.mainFrame.framesInSubtree) jobs.push(Promise.resolve().then(() => f.executeJavaScript(js)).catch(() => {}));
   }
+  await Promise.race([Promise.all(jobs), wait(3000)]);
 }
 async function sleepNow(why) {
   bugreport.note('sleep', `sleep timer ended (${why}): pausing videos, then sleep`);
@@ -2560,13 +2565,23 @@ ipcMain.handle('shot:list', async () => {
   const list = shots.list(shotDir());
   const { pathToFileURL } = require('url');
   const out = [];
+  let made = 0;
   for (const x of list) {
     const thumb = shots.thumbFor(shotThumbDir(), x.file);
-    if (!fs.existsSync(thumb)) { // taken elsewhere, or before the copy was made: make it now
+    // Taken elsewhere, or before the copy was made: make it now. Reading a full-size picture holds CouchDeck up
+    // for a moment, so only a few each time the gallery opens; the rest show by name until the next time.
+    if (!fs.existsSync(thumb) && made++ < 12) {
       try { const { nativeImage } = require('electron'); const im = nativeImage.createFromPath(x.file); if (!im.isEmpty()) { await fs.promises.mkdir(shotThumbDir(), { recursive: true }); await fs.promises.writeFile(thumb, im.resize({ width: Math.min(480, im.getSize().width) }).toJPEG(80)); } } catch { /* shown without a picture */ }
     }
     out.push({ file: x.file, name: x.name, at: x.at, thumb: fs.existsSync(thumb) ? pathToFileURL(thumb).href : '', url: pathToFileURL(x.file).href });
   }
+  // Small copies of pictures deleted outside CouchDeck (in File Explorer) go too.
+  setImmediate(() => {
+    try {
+      const keep = new Set(fs.readdirSync(shotDir()).map((n) => path.basename(shots.thumbFor('', n))));
+      for (const n of fs.readdirSync(shotThumbDir())) if (/\.jpg$/i.test(n) && !keep.has(n)) fs.unlink(path.join(shotThumbDir(), n), () => {});
+    } catch { /* no folder yet */ }
+  });
   return { folder: shotDir(), list: out };
 });
 ipcMain.handle('shot:delete', async (_e, file) => {

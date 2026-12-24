@@ -38,8 +38,19 @@ function summarize(players, max = 20) {
   return list.slice(0, max);
 }
 // Asks Steam. getJson(url) -> parsed JSON (throws on a network error or a bad answer).
-// Resolves { friends, total } or rejects with a message for Settings.
+// Resolves { friends, total } or rejects with a message for Settings. The message never holds the key (a network
+// error can quote the address it was asking, and the key is in it).
 async function fetchOnline({ key, steamId, getJson }) {
+  try { return await askSteam({ key, steamId, getJson }); }
+  catch (e) { throw new Error(hideKey(e.message, key)); }
+}
+function hideKey(text, key) {
+  const k = String(key || '').trim();
+  let s = String(text || '');
+  if (k) s = s.split(k).join('[key]').split(encodeURIComponent(k)).join('[key]');
+  return s.replace(/key=[^&\s)]+/gi, 'key=[key]');
+}
+async function askSteam({ key, steamId, getJson }) {
   if (!validKey(key)) throw new Error('No Steam Web API key');
   if (!/^\d{17}$/.test(steamId || '')) throw new Error('No Steam account found on this PC');
   const base = 'https://api.steampowered.com/ISteamUser';
@@ -50,10 +61,12 @@ async function fetchOnline({ key, steamId, getJson }) {
   if (!ids.length) return { friends: [], total: 0 };
   const players = [];
   for (let i = 0; i < ids.length && i < 500; i += 100) {
-    const r = await getJson(`${base}/GetPlayerSummaries/v2/?key=${encodeURIComponent(key.trim())}&steamids=${ids.slice(i, i + 100).join(',')}`);
+    let r;
+    try { r = await getJson(`${base}/GetPlayerSummaries/v2/?key=${encodeURIComponent(key.trim())}&steamids=${ids.slice(i, i + 100).join(',')}`); }
+    catch (e) { throw new Error(/401|403/.test(String(e.message)) ? 'Steam turned the key down' : `Steam didn't answer (${e.message})`); }
     players.push(...((r && r.response && r.response.players) || []));
   }
   return { friends: summarize(players), total: ids.length };
 }
 
-module.exports = { validKey, steamIdFrom, findSteamId, summarize, fetchOnline };
+module.exports = { validKey, steamIdFrom, findSteamId, summarize, fetchOnline, hideKey };
