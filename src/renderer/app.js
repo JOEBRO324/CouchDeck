@@ -1706,7 +1706,7 @@
         ? { key: 'update', label: `Updating to ${upd.label}…`, desc: upd.text, value: `${upd.pct}%`, run: () => showUpdateProgress() }
         : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip or setup in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
       { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
-      { label: 'Ambient screen when idle', desc: 'A big clock over your game art after a few minutes with nothing pressed (never over a video or a game)', value: Number(s.idleMinutes) ? `${s.idleMinutes} min` : 'Off', run: () => idleMenu() },
+      { label: 'Ambient screen when idle', desc: 'A clock, your game art or both after a few minutes with nothing pressed (never over a video or a game). Five looks, and you choose what it shows', value: Number(s.idleMinutes) ? `${s.idleMinutes} min` : 'Off', run: () => idleMenu() },
       { label: 'Steam friends on Home', desc: s.extremePerformance ? 'Off while extreme performance mode is on' : s.steamApiKey ? 'Who\'s online on Steam and what they\'re playing' : 'Needs your own free Steam Web API key. A: set it up', value: s.extremePerformance ? 'Off' : s.friendsStrip !== false && s.steamApiKey ? 'On' : 'Off', run: () => (s.extremePerformance ? extremeNote() : friendsMenu()) },
       { label: 'Screenshots', desc: 'Quick menu > Take a screenshot (or Y there). In a game, hold View and press RB. Saved in Pictures > CouchDeck Screenshots', value: '›', run: () => openMenu('Screenshots', [
         { label: 'See your screenshots', run: () => later(() => openGallery()) },
@@ -2618,6 +2618,7 @@
   let sleepWarnTimer = null;
   deck.sleepTimer.onWarn(({ at }) => {
     sleepAt = at;
+    hideIdle();
     if (window.OSK.isOpen) window.OSK.close();
     const title = () => `Going to sleep in ${Math.max(0, Math.round((at - Date.now()) / 1000))} seconds`;
     openMenu(title(), [
@@ -2639,7 +2640,7 @@
   // ---------- screenshots ----------
   deck.shots.onSaved(({ name }) => {
     window.Sound.play('launch');
-    toast(`Screenshot saved: ${name}. Library > Screenshots shows it`, 3500);
+    toast("Screenshot saved. See it in Library > Screenshots", 3500); void name;
   });
   let gallery = { list: [], folder: '' };
   async function openGallery(start = 0) {
@@ -2718,17 +2719,46 @@
     const ms = state.devIdleMs || mins * 60000;
     if (Date.now() - idle.last >= ms) showIdle();
   }
-  function idleArt() {
-    const withArt = state.games.filter((g) => g.hero || g.cover);
-    const recent = [...withArt].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 12);
-    return recent.map((g) => ({ src: g.hero || g.cover, name: g.name }));
+  // What the ambient screen looks like (Settings > Ambient screen when idle). Each part can be turned on or off.
+  const IDLE_STYLES = {
+    art: ['Game art', 'A big clock over your game art, slowly drifting'],
+    wall: ['Cover wall', 'Your game covers in a slowly moving wall, with the clock'],
+    clock: ['Big clock', 'Just a large clock on your style\'s colours. The lightest one'],
+    slideshow: ['Slideshow', 'Game art full screen, with a small clock in the corner'],
+    night: ['Night', 'A dim clock on black for a dark room. It moves now and then so it can\'t mark the screen'],
+  };
+  const IDLE_EVERY = [20, 45, 120];
+  function idleOpts() {
+    const o = state.settings.idle || {};
+    return {
+      style: IDLE_STYLES[o.style] ? o.style : 'art',
+      clock: o.clock !== false, date: o.date !== false, name: o.name !== false,
+      source: typeof o.source === 'string' ? o.source : 'recent',
+      every: IDLE_EVERY.includes(Number(o.every)) ? Number(o.every) : 20,
+    };
+  }
+  function idleArt(source) {
+    let list = state.games.filter((g) => g.hero || g.cover);
+    if (source === 'favorites') list = list.filter((g) => g.favorite);
+    else if (source.startsWith('shelf:')) { const sh = shelvesOf().find((x) => 'shelf:' + x.id === source); list = sh ? list.filter((g) => sh.games.includes(g.id)) : []; }
+    if (!list.length) list = state.games.filter((g) => g.hero || g.cover); // an empty shelf: all games instead
+    if (source === 'all') list = [...list].sort(() => Math.random() - 0.5);
+    else list = [...list].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
+    return list.slice(0, 40).map((g) => ({ src: g.hero || g.cover, cover: g.cover || g.hero, name: g.name }));
   }
   function idleClock() {
     const d = new Date();
     $('#idle-time').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('#idle-date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    // Night: the clock moves a little each minute, so a dim clock that stays up for hours can't mark an OLED TV.
+    if (idle.style === 'night') {
+      const c = $('#idle .idle-clock');
+      c.style.left = `${8 + Math.random() * 50}%`;
+      c.style.top = `${12 + Math.random() * 55}%`;
+    }
   }
   function idleShowArt() {
+    if (!['art', 'slideshow'].includes(idle.style)) return;
     const a = idle.art[idle.i % Math.max(1, idle.art.length)];
     const layers = $$('#idle .idle-art');
     const next = layers[idle.i % 2], prev = layers[(idle.i + 1) % 2];
@@ -2743,19 +2773,46 @@
     prev.classList.remove('show');
     idle.i++;
   }
-  function showIdle() {
+  function idleWall() {
+    const wall = $('#idle-wall');
+    wall.replaceChildren();
+    if (idle.style !== 'wall') return;
+    const covers = idle.art.map((a) => a.cover).filter(Boolean);
+    if (!covers.length) return;
+    // Enough covers to fill the screen twice over, so the slow climb never shows an edge.
+    for (let i = 0; i < 48; i++) {
+      const im = document.createElement('div');
+      im.className = 'wall-cover';
+      im.style.backgroundImage = `url("${covers[i % covers.length]}")`;
+      wall.appendChild(im);
+    }
+  }
+  function showIdle(preview) {
+    const o = idleOpts();
     idle.on = true;
-    idle.art = idleArt();
+    idle.style = o.style;
+    idle.art = ['art', 'slideshow', 'wall'].includes(o.style) ? idleArt(o.source) : [];
     idle.i = Math.floor(Math.random() * Math.max(1, idle.art.length));
     const el = $('#idle');
+    el.dataset.style = o.style;
+    el.classList.toggle('no-clock', !o.clock);
+    el.classList.toggle('no-date', !o.date);
+    el.classList.toggle('no-name', !o.name);
+    const c = $('#idle .idle-clock');
+    c.style.left = '';
+    c.style.top = '';
     el.hidden = false;
     idleClock();
+    idleWall();
     idleShowArt();
     requestAnimationFrame(() => el.classList.add('open'));
-    step('Ambient screen');
+    step(preview ? 'Ambient screen (preview)' : 'Ambient screen');
     const still = !!state.settings.extremePerformance;
-    idle.swap = setInterval(() => { idleClock(); }, 15000);
-    idle.artTimer = setInterval(idleShowArt, still ? 60000 : state.settings.performanceMode ? 40000 : 25000);
+    // The clock is checked every 15 s (it shows minutes); the art changes at the chosen pace, less often when
+    // performance mode is on, and once a minute at most in Extreme.
+    idle.swap = setInterval(idleClock, o.style === 'night' ? 60000 : 15000);
+    const every = Math.max(still ? 60 : state.settings.performanceMode ? 40 : 0, o.every) * 1000;
+    if (['art', 'slideshow'].includes(o.style) && idle.art.length > 1) idle.artTimer = setInterval(idleShowArt, every);
   }
   function hideIdle() {
     idle.last = Date.now();
@@ -2764,17 +2821,44 @@
     clearInterval(idle.swap); clearInterval(idle.artTimer);
     const el = $('#idle');
     el.classList.remove('open');
-    setTimeout(() => { if (!idle.on) { el.hidden = true; $$('#idle .idle-art').forEach((l) => { l.classList.remove('show', 'drift-a', 'drift-b'); l.style.backgroundImage = ''; }); } }, 450);
+    setTimeout(() => {
+      if (idle.on) return;
+      el.hidden = true;
+      $$('#idle .idle-art').forEach((l) => { l.classList.remove('show', 'drift-a', 'drift-b'); l.style.backgroundImage = 'none'; });
+      $('#idle-wall').replaceChildren(); // no pictures kept in memory while it's away
+    }, 450);
     return true;
   }
   for (const ev of ['keydown', 'mousedown', 'wheel']) window.addEventListener(ev, () => { if (idle.on) hideIdle(); else idle.last = Date.now(); }, true);
   window.addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY)) { if (idle.on) hideIdle(); else idle.last = Date.now(); } }, true);
   setInterval(idleTick, 5000);
-  function idleMenu() {
-    const cur = Number(state.settings.idleMinutes) || 0;
-    openMenu('Ambient screen when idle', [0, 3, 5, 10, 15].map((m) => ({
-      label: `${m === cur ? '✓  ' : ''}${m ? `After ${m} minutes` : 'Off'}`, run: () => saveSetting({ idleMinutes: m }),
-    })), { body: { intro: 'A big clock over your game art, slowly drifting, when nothing has been pressed for a while on Home, the Library or Settings. Never over a web page, a video or a game. Any button wakes it.' } });
+  // Settings > Ambient screen when idle: when it starts, which look, what it shows, where the art comes from.
+  async function saveIdle(patch) { await saveSetting({ idle: { ...idleOpts(), ...patch } }); }
+  function idleMenu(start = 0) {
+    const o = idleOpts();
+    const mins = Number(state.settings.idleMinutes) || 0;
+    const again = (i) => later(() => idleMenu(i));
+    const SOURCES = [['recent', 'Recently played'], ['favorites', 'Favorites'], ['all', 'All games, mixed'], ...shelvesOf().map((x) => ['shelf:' + x.id, `Shelf: ${x.name}`])];
+    const onOff = (v) => (v ? 'On' : 'Off');
+    const usesArt = ['art', 'slideshow', 'wall'].includes(o.style);
+    openMenu('Ambient screen when idle', [
+      { label: `Starts after: ${mins ? `${mins} minutes` : 'Never (off)'}  ›`, keep: true, run: () => later(() => openMenu('Start the ambient screen after', [0, 3, 5, 10, 15, 30].map((m) => ({
+        label: `${m === mins ? '✓  ' : ''}${m ? `${m} minutes` : 'Never (off)'}`, run: async () => { await saveSetting({ idleMinutes: m }); again(0); },
+      })), { back: () => again(0) })) },
+      { label: `Look: ${IDLE_STYLES[o.style][0]}  ›`, keep: true, run: () => later(() => openMenu('Look', Object.entries(IDLE_STYLES).map(([k, [name, desc]]) => ({
+        label: `${k === o.style ? '✓  ' : ''}${name}: ${desc}`, run: async () => { await saveIdle({ style: k }); again(1); },
+      })), { back: () => again(1) })) },
+      { label: `Clock: ${onOff(o.clock)}`, keep: true, run: async () => { await saveIdle({ clock: !o.clock }); again(2); } },
+      { label: `Date: ${onOff(o.date)}`, keep: true, run: async () => { await saveIdle({ date: !o.date }); again(3); } },
+      ...(usesArt ? [
+        { label: `Game name: ${onOff(o.name)}`, keep: true, run: async () => { await saveIdle({ name: !o.name }); again(4); } },
+        { label: `Art from: ${(SOURCES.find((x) => x[0] === o.source) || SOURCES[0])[1]}  ›`, keep: true, run: () => later(() => openMenu('Art from', SOURCES.map(([k, name]) => ({
+          label: `${k === o.source ? '✓  ' : ''}${name}`, run: async () => { await saveIdle({ source: k }); again(5); },
+        })), { back: () => again(5) })) },
+        ...(o.style !== 'wall' ? [{ label: `Change the picture every: ${o.every < 60 ? `${o.every} seconds` : `${o.every / 60} minutes`}`, keep: true, run: async () => { await saveIdle({ every: IDLE_EVERY[(IDLE_EVERY.indexOf(o.every) + 1) % IDLE_EVERY.length] }); again(6); } }] : []),
+      ] : []),
+      { label: 'Preview it now (any button ends it)', run: () => setTimeout(() => showIdle(true), 300) },
+    ], { start, body: { intro: 'Shows when nothing has been pressed for a while on Home, the Library or Settings. Never over a web page, a video or a game. Any button wakes it, and that press does nothing else.' } });
   }
 
   // ---------- Steam friends online (Home) ----------

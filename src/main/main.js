@@ -94,6 +94,7 @@ const DEFAULT_SETTINGS = {
   shelves: [], // your own shelves of games: [{ id, name, games: [gameId] }] (collections.js)
   libSort: 'name', // Library order: 'name', 'recent' or 'played'
   idleMinutes: 5, // the ambient screen (big clock over your game art) after this many idle minutes; 0 = never
+  idle: { style: 'art', clock: true, date: true, name: true, source: 'recent', every: 20 }, // how the ambient screen looks
   friendsStrip: true, // Steam friends online on Home (needs steamApiKey)
   steamApiKey: '', // your own Steam Web API key, only for the friends strip; never put in logs or bug reports
   screenshotCombo: true, // hold View and press RB in a game for a screenshot
@@ -120,6 +121,7 @@ function loadSettings() {
   // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   for (const k of ['recent', 'playtime', 'playtimeExtra', 'padMaps']) if (!isObj(settings[k])) settings[k] = {};
+  if (!isObj(settings.idle)) settings.idle = { ...DEFAULT_SETTINGS.idle };
   settings.shelves = collections.cleanShelves(settings.shelves);
   settings.libSort = collections.validSort(settings.libSort);
   for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
@@ -713,7 +715,7 @@ function createWindow() {
         if (DEV && process.env.COUCHDECK_CURSOR_LOG) console.log('KEY', k); // test hook
         if (k === 'wait') { await sleep(1500); continue; }
         if (k.startsWith('qshot:')) { if (quickWin) fs.writeFileSync(path.join(path.dirname(SCREENSHOT), k.slice(6)), (await quickWin.webContents.capturePage()).toPNG()); continue; }
-        if (k.startsWith('xpad:')) { const bit = { up: 1, down: 2, left: 4, right: 8, a: 0x1000, b: 0x2000 }[k.slice(5)] || 0; if (quickPrevBits < 0) quickButtons(0); quickButtons(bit); await sleep(120); quickButtons(0); await sleep(400); continue; }
+        if (k.startsWith('xpad:')) { const bit = { up: 1, down: 2, left: 4, right: 8, a: 0x1000, b: 0x2000, y: 0x8000 }[k.slice(5)] || 0; if (quickPrevBits < 0) quickButtons(0); quickButtons(bit); await sleep(120); quickButtons(0); await sleep(400); continue; }
         if (k === 'guide') { lastGuide = Date.now(); await openQuickMenu(); await sleep(900); continue; }
         if (k === 'dkeyboard') { await openDiscordKeyboard(); await sleep(900); continue; } // Y pressed in the Discord app
         if (k.startsWith('standin:')) { if (fakeDiscordWin) await fakeDiscordWin.webContents.executeJavaScript(k.slice(8).replace(/;/g, ',')).catch(() => {}); await sleep(300); continue; }
