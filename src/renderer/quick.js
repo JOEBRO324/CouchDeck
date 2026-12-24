@@ -104,10 +104,10 @@
     if (bv && bv.pin) { const p = document.createElement('span'); p.className = 'pin'; p.textContent = bv.pin; note.appendChild(p); }
     renderBattery();
     const box = $('#items');
-    box.classList.toggle('scroll', mode === 'bt');
     // The focused row keeps the focus when the list changes under it (devices showing up while you look).
     let focusedKey = renderedKeys[focus];
     if (mode === 'bt' && !btMoved && focusedKey === 'bt:back') focusedKey = null;
+    const at = box.scrollTop; // the list is drawn again whenever the volume or a value changes: stay where it was
     box.textContent = '';
     const list = items();
     const again = focusedKey ? list.findIndex((it) => it.key === focusedKey) : -1;
@@ -122,7 +122,7 @@
       const l = document.createElement('span'); l.className = 'label'; l.textContent = it.label; el.appendChild(l);
       if (it.slider) { const s = document.createElement('span'); s.className = 'slider'; const b = document.createElement('b'); b.style.width = `${Math.round((q.volume ?? 0) * 100)}%`; s.appendChild(b); el.appendChild(s); }
       else if (it.value) { const v = document.createElement('span'); v.className = 'value'; v.textContent = it.value; el.appendChild(v); }
-      el.addEventListener('mouseenter', () => { if (performance.now() - lastRealMouse < 150) { focus = i; mark(); } });
+      el.addEventListener('mouseenter', () => { if (performance.now() - lastRealMouse < 150) { focus = i; mark(false); } });
       el.addEventListener('click', () => { focus = i; it.run(); });
       box.appendChild(el);
     });
@@ -133,14 +133,19 @@
     if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Adjust');
     if (mode === 'main') hint('#d4a72c', 'Y', 'Screenshot');
     if (mode !== 'closing') hint('#e5534b', 'B', mode === 'main' ? 'Close' : 'Back');
+    box.scrollTop = at;
     mark();
   }
-  function mark() {
+  // Hovering with a mouse doesn't scroll: the rows would slide away under the pointer (the wheel does that).
+  function mark(follow = true) {
+    const box = $('#items');
     [...document.querySelectorAll('.item')].forEach((el, i) => {
       el.classList.toggle('focused', i === focus);
-      if (i === focus && mode === 'bt') el.scrollIntoView({ block: 'nearest' });
+      if (i === focus && follow) window.Input.keepInView(box, el);
     });
   }
+  $('#items').addEventListener('scroll', () => window.Input.scrollCues($('#items')), { passive: true }); // mouse wheel
+  window.addEventListener('resize', () => { if (isOpen) mark(); });
 
   function sleepText() {
     if (!q.sleepAt) return 'Off';

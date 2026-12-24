@@ -257,6 +257,13 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.28
+
+- **Quick menu:** it scrolls. With everything it lists now, its last rows ran off the bottom of the screen, where you
+  couldn't see them. The list now follows the row you're on, all the way to Power options, and fades at the top or
+  bottom edge while there's more that way. The clock and the button hints stay put. Both quick menus are fixed: the
+  see-through one over games and web pages, and the one inside CouchDeck (Extreme performance mode).
+
 ## What's new in 0.4.27
 
 Bug fixes for the 0.4.26 additions, found in a second check of each one. Nothing new to learn, and CouchDeck starts and
