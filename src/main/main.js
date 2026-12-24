@@ -720,6 +720,7 @@ function createWindow() {
         if (k === 'dkeyboard') { await openDiscordKeyboard(); await sleep(900); continue; } // Y pressed in the Discord app
         if (k.startsWith('standin:')) { if (fakeDiscordWin) await fakeDiscordWin.webContents.executeJavaScript(k.slice(8).replace(/;/g, ',')).catch(() => {}); await sleep(300); continue; }
         if (k.startsWith('sleep:')) { await sleep(Number(k.slice(6))); continue; }
+        if (k.startsWith('caption:')) { sendUi('toast', { text: decodeURIComponent(k.slice(8)), ms: Number(process.env.CAPTION_MS || 3500) }); continue; } // test hook: words on screen for demo videos
         if (k.startsWith('shot:')) { await capture(path.join(path.dirname(SCREENSHOT), k.slice(5))); continue; }
         const target = browserVisible && activeTab && process.env.SHOT_TARGET === 'page' ? activeTab.view.webContents : win.webContents;
         const [kind, a1, a2, a3] = k.split(':');

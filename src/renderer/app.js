@@ -80,6 +80,7 @@
         if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
         return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
       }
+      case 'library': if (state.focus.library && state.focus.library.dataset && state.focus.library.dataset.shelf) return setHints([['a', 'Show this shelf'], ['x', 'Rename or delete'], ['rb', 'Switch section']]);
       case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['lt', ''], ['rt', state.libSort === 'name' ? 'Jump letter' : 'Jump'], ['rb', 'Switch section']]);
       case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['lt', ''], ['rt', 'Jump'], ['rb', 'Switch section']]);
       case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
@@ -130,7 +131,7 @@
     if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
     if (el.closest('#settings-list')) followList(el, $('#settings-list'));
     if (el.closest('#search-results')) followList(el, $('#search-results'));
-    if (state.view === 'home' && !state.overlay) updateHints();
+    if ((state.view === 'home' || state.view === 'library') && !state.overlay) updateHints();
   }
 
   // Home is taller than the screen once Favorites shows: slide it up so the focused row stays in view.

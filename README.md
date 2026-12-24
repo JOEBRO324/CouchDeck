@@ -194,6 +194,10 @@ src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/discordapp.js    finding and starting the Discord desktop app (the controller part is in winhelper.js)
+src/main/padmap.js        controller keys for keyboard-only games: layouts and what goes to the helper (CDMap)
+src/main/collections.js   your shelves, and moving a renamed custom game's playtime, shelves and keys
+src/main/shots.js         screenshot names, the gallery list
+src/main/steamfriends.js  Steam friends online (Steam Web API, with your own key)
 src/main/uninstall.js     Settings > Uninstall CouchDeck cleanup script
 src/main/shortcut.js      the desktop shortcut, remade by each new version
 src/main/updater.js       Check for updates: newest zip or setup from GitHub, swapped in after CouchDeck closes
@@ -252,6 +256,65 @@ reports folder instead** in the Report a bug question for just one report. Then 
 To keep reports private and light: web addresses are cut down to the site name, anything that looks like a key or
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
+
+## What's new in 0.4.26
+
+Seven additions, all worked with the controller. None of them does any work until you use it, so CouchDeck starts as
+fast and idles as lightly as 0.4.25 (measured in Off, On and Extreme performance mode, see the pull request).
+
+- **Controller keys for keyboard-only games.** A game's page (any game that isn't from Steam, which has Steam Input
+  for this) has **Controller keys**. Pick a layout to start from, then change any button with the controller:
+  - **RPG Maker and Pokémon fan games** (like Pokémon Fire Ash): arrows to move, A Enter, B Escape (back and the
+    menu), X Z (hold to run), Y F5 (registered item), LB / RB Page Up / Down.
+  - **Classic PC games**: arrows, A Space, B Escape, X Ctrl, Y Shift, Menu Enter.
+  - **Keyboard and mouse games**: left stick W A S D, right stick the mouse, RT left click, LT right click.
+  - **Start from nothing**.
+
+  Every button (A, B, X, Y, the D-pad, LB, RB, LT, RT, Menu, View and both stick presses) can press a key, a mouse
+  button or the mouse wheel, and each stick can be the D-pad, the arrow keys, W A S D, the mouse pointer or nothing.
+  While that game's own window is in front, CouchDeck's Windows helper presses the keys, held for as long as you
+  hold the button. It sends each key's scan code too, so games that read the keyboard through DirectInput get it.
+  Nothing is sent to any other window, everything is let go the moment the game isn't in front, and it stops when
+  the game closes. The Xbox button can't be mapped: it still opens the quick menu.
+- **Edit and remove your own games with the controller.** A custom game's page has **Edit**: rename it (on-screen
+  keyboard), change its program, or its launch options (type them, or pick a ROM). Programs and files can now be
+  picked with the controller: drives, then folders, then the files, with B going up a folder. **Add a game or
+  emulator** in Settings uses the same picker (the old window with the mouse is still there). Remove asks first.
+  A renamed game keeps its playtime, favorite, shelves and controller keys.
+- **Shelves and sorting.** Make your own shelves (like Emulators or Couch co-op) with **+ Shelf** in the Library,
+  and put games on them from a game's page (**Shelves**). Each shelf, and your Favorites, is a chip at the top of
+  the Library; X on a shelf's chip renames or deletes it (the games stay). View still switches the order between
+  A–Z, recently played and most played, and CouchDeck now remembers your choice.
+- **Ambient screen when idle.** After a few minutes with nothing pressed on Home, the Library or Settings (never
+  over a web page, a video or a game), a screen saver comes up. Any button wakes it, and that press does nothing
+  else. Settings > **Ambient screen when idle** sets when it starts (3, 5, 10, 15 or 30 minutes, or never), its look,
+  and what it shows:
+  - **Game art**: a big clock over your game art, slowly drifting.
+  - **Cover wall**: your game covers in a slowly moving wall, with the clock.
+  - **Big clock**: just a large clock on your style's colours, the lightest of the five.
+  - **Slideshow**: game art full screen, with a small clock in the corner.
+  - **Night**: a dim clock on black for a dark room. It moves a little each minute so it can't mark an OLED TV.
+
+  The clock, the date and the game's name can each be turned off, the art can come from recently played games,
+  favorites, all games or one of your shelves, and the picture changes every 20 seconds, 45 seconds or 2 minutes.
+  **Preview it now** shows it straight away. With performance mode On the pictures change less often, and in
+  Extreme nothing moves. Its pictures are let go as soon as it closes.
+- **Steam friends online on Home.** Beside the search box: who's online on Steam and what they're playing (the four
+  most interesting, playing first). Steam only shares this with a Web API key from your own account: get one free
+  at steamcommunity.com/dev/apikey (any domain works, like localhost) and enter it in Settings > **Steam friends on
+  Home**. Your Steam friends list must be Public (Steam profile > Edit profile > Privacy settings). CouchDeck asks
+  Steam at most every 3 minutes, only while Home is showing, never during a game, and not in Extreme performance
+  mode. The key stays on this PC and is never put in bug reports or logs. Discord friends aren't shown: Discord only
+  shares your friends with programs it has approved.
+- **Sleep timer.** The quick menu (Xbox button) has **Sleep timer**: 30, 60 or 90 minutes. A minute before the end,
+  CouchDeck asks whether you're still watching (**Keep watching** adds 30 minutes, or turn it off, or sleep now).
+  At the end it pauses every video and sound in its web tabs and puts the PC to sleep. During a game it doesn't take
+  the screen away for the warning.
+- **Screenshots.** In the quick menu, **Take a screenshot** (or just press Y there): the menu goes away and the
+  screen is saved. In a game you can also hold View and press RB (Settings > Screenshots turns that off). Full-size
+  PNGs go to `Pictures\CouchDeck Screenshots`, named after the game or site and the time. **📷 Screenshots** in the
+  Library shows them all as a gallery: A to view full screen (left / right for the next), X to delete (to the Recycle
+  Bin), Y to open the folder. The gallery uses small copies, so a folder of 4K pictures opens quickly.
 
 ## What's new in 0.4.25
 
