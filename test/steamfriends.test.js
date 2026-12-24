@@ -49,3 +49,20 @@ test('asks Steam for the friends list, then their status in hundreds', async () 
   assert.strictEqual(r.friends.length, 20);
   await assert.rejects(sf.fetchOnline({ key: 'x', steamId: '76561198000000002', getJson }), /key/);
 });
+
+test('an error from Steam never shows the key', async () => {
+  const key = 'abcdefabcdefabcdefabcdefabcdef12';
+  const failing = (which) => async (url) => {
+    if (url.includes(which)) throw new Error(`net::ERR_CONNECTION_RESET ${url}`);
+    if (url.includes('GetFriendList')) return { friendslist: { friends: [{ steamid: '76561198000001000' }] } };
+    return { response: { players: [] } };
+  };
+  for (const which of ['GetFriendList', 'GetPlayerSummaries']) {
+    await assert.rejects(sf.fetchOnline({ key, steamId: '76561198000000002', getJson: failing(which) }), (e) => {
+      assert.ok(!e.message.includes(key), e.message);
+      assert.match(e.message, /Steam didn't answer/);
+      return true;
+    });
+  }
+  assert.strictEqual(sf.hideKey(`x?key=${key}&y=1`, key), 'x?key=[key]&y=1');
+});

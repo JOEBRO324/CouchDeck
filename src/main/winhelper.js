@@ -514,7 +514,9 @@ public static class CDMap {
   static Dictionary<uint, bool> pidIs = new Dictionary<uint, bool>();
   static int held = 0; static double accX = 0, accY = 0; static int wheelTicks = 0;
   static string Low(string s) { return (s ?? "").Trim().Replace('/', '\\').TrimEnd('\\').ToLowerInvariant(); }
-  public static void Set(string[] d, string[] p, string[] n, int[] b, int[] c, bool ml, bool mr, bool dl, bool dr) {
+  // View + RB takes a screenshot (when that's on in Settings): RB's own key isn't pressed while View is held.
+  static bool shotCombo = true;
+  public static void Set(string[] d, string[] p, string[] n, int[] b, int[] c, bool ml, bool mr, bool dl, bool dr, bool shot) {
     Release();
     dirs.Clear(); paths.Clear(); names.Clear(); bits.Clear(); codes.Clear(); pidIs.Clear();
     foreach (string x in d ?? new string[0]) { string y = Low(x); if (y.Length > 3) dirs.Add(y + "\\"); }
@@ -522,7 +524,7 @@ public static class CDMap {
     foreach (string x in n ?? new string[0]) { string y = Low(x); if (y.Length > 0) names.Add(y); }
     int k = Math.Min((b ?? new int[0]).Length, (c ?? new int[0]).Length);
     for (int i = 0; i < k; i++) { bits.Add(b[i]); codes.Add(c[i]); }
-    mouseL = ml; mouseR = mr; diagL = dl; diagR = dr;
+    mouseL = ml; mouseR = mr; diagL = dl; diagR = dr; shotCombo = shot;
     On = (dirs.Count + paths.Count + names.Count) > 0 && (bits.Count > 0 || ml || mr);
   }
   public static void Off() { Release(); On = false; }
@@ -568,9 +570,16 @@ public static class CDMap {
   // Let go of everything held (the game lost the front, the mapping changed or ended, the pad went away).
   public static void Release() {
     var list = new List<INPUT>();
-    for (int i = 0; i < bits.Count; i++) if ((held & bits[i]) != 0) Press(codes[i], true, list);
+    foreach (int code in CodesOf(held)) Press(code, true, list);
     held = 0; accX = accY = 0; wheelTicks = 0;
     Send(list.ToArray());
+  }
+  // The keys held for these button bits. Two buttons can press the same key (B and Menu both Escape; the stick as
+  // the D-pad and the D-pad itself both the arrows): the key goes down with the first and up only with the last.
+  static List<int> CodesOf(int mask) {
+    var list = new List<int>();
+    for (int i = 0; i < bits.Count; i++) if ((mask & bits[i]) != 0 && !list.Contains(codes[i])) list.Add(codes[i]);
+    return list;
   }
   static double Axis(short v, double dead) {
     double f = v / 32767.0, a = Math.Abs(f);
@@ -596,14 +605,13 @@ public static class CDMap {
     int now = (CDPad.Raw & 0xFBFF) | (CDPad.LT > 100 ? 0x10000 : 0) | (CDPad.RT > 100 ? 0x20000 : 0); // never the Guide button
     now |= StickBits(CDPad.LX, CDPad.LY, 0x40000, diagL, held);
     now |= StickBits(CDPad.RX, CDPad.RY, 0x400000, diagR, held);
+    if (shotCombo && (now & 0x20) != 0) now &= ~0x200;
     var list = new List<INPUT>();
-    int down = now & ~held, up = held & ~now;
-    for (int i = 0; i < bits.Count; i++) {
-      if ((up & bits[i]) != 0) Press(codes[i], true, list);
-      if ((down & bits[i]) != 0) Press(codes[i], false, list);
-    }
+    List<int> nowCodes = CodesOf(now), heldCodes = CodesOf(held);
+    foreach (int code in heldCodes) if (!nowCodes.Contains(code)) Press(code, true, list);
+    foreach (int code in nowCodes) if (!heldCodes.Contains(code)) Press(code, false, list);
     // The wheel turns again while its button is held, about 6 times a second.
-    if (++wheelTicks % 5 == 0) for (int i = 0; i < bits.Count; i++) if ((now & held & bits[i]) != 0 && (codes[i] == 0x10004 || codes[i] == 0x10005)) Press(codes[i], false, list);
+    if (++wheelTicks % 5 == 0) foreach (int code in nowCodes) if (heldCodes.Contains(code) && (code == 0x10004 || code == 0x10005)) Press(code, false, list);
     held = now;
     double mx = 0, my = 0;
     if (mouseL) { mx += Axis(CDPad.LX, 0.18); my -= Axis(CDPad.LY, 0.18); }
@@ -712,7 +720,7 @@ while ($true) {
         }
         # Controller mapping for a keyboard-only game: what to press, and how to tell the game's window (padmap.js).
         'map'      {
-          if ([bool]$cmd.on) { [CDMap]::Set([string[]]@($cmd.dirs | Where-Object { $_ }), [string[]]@($cmd.paths | Where-Object { $_ }), [string[]]@($cmd.names | Where-Object { $_ }), [int[]]@($cmd.bits), [int[]]@($cmd.codes), [bool]$cmd.mouseLeft, [bool]$cmd.mouseRight, [bool]$cmd.diagLeft, [bool]$cmd.diagRight) } else { [CDMap]::Off() }
+          if ([bool]$cmd.on) { [CDMap]::Set([string[]]@($cmd.dirs | Where-Object { $_ }), [string[]]@($cmd.paths | Where-Object { $_ }), [string[]]@($cmd.names | Where-Object { $_ }), [int[]]@($cmd.bits), [int[]]@($cmd.codes), [bool]$cmd.mouseLeft, [bool]$cmd.mouseRight, [bool]$cmd.diagLeft, [bool]$cmd.diagRight, [bool]$cmd.shot) } else { [CDMap]::Off() }
           Say @{ type = 'log'; message = "controller mapping: $([CDMap]::On)" }
         }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
@@ -726,9 +734,9 @@ while ($true) {
     if (($b -band 0x0400) -and -not $guideHeld -and ([DateTime]::UtcNow.Ticks - $guideAt) -ge 10000000) { $guideHeld = $true; Say @{ type = 'guidehold' } }
     # While the quick menu is open over a game it may not get keyboard/controller focus, so we feed it the buttons.
     if ($stream -and $b -ne $prev) { Say @{ type = 'buttons'; value = $b } }
-    # Backup for when Steam or Game Bar keeps the Guide button: hold View + Menu for a second.
     # Screenshot: hold View and press RB (CouchDeck takes it only while a game or another program is in front).
     if (($b -band 0x0020) -and ($b -band 0x0200) -and -not ($prev -band 0x0200)) { Say @{ type = 'shotcombo' } }
+    # Backup for when Steam or Game Bar keeps the Guide button: hold View + Menu for a second.
     if (($b -band 0x0030) -eq 0x0030) { $hold++; if ($hold -eq 11) { Say @{ type = 'chord' } } } else { $hold = 0 }
     $prev = $b
   }
