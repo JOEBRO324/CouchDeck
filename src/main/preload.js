@@ -16,6 +16,33 @@ contextBridge.exposeInMainWorld('deck', {
   addManual: (entry) => ipcRenderer.invoke('lib:addManual', entry),
   removeManual: (id) => ipcRenderer.invoke('lib:removeManual', id),
   favorite: (id, on) => ipcRenderer.invoke('lib:favorite', id, on),
+  manualEntry: (id) => ipcRenderer.invoke('lib:manualEntry', id),
+  editManual: (id, change) => ipcRenderer.invoke('lib:editManual', id, change),
+  saveShelves: (list) => ipcRenderer.invoke('lib:shelves', list),
+  files: (dir, opts) => ipcRenderer.invoke('files:list', dir || '', opts || {}),
+  padmap: {
+    info: () => ipcRenderer.invoke('padmap:info'),
+    get: (id) => ipcRenderer.invoke('padmap:get', id),
+    set: (id, change) => ipcRenderer.invoke('padmap:set', id, change),
+  },
+  sleepTimer: {
+    set: (mins) => ipcRenderer.invoke('sleep:set', mins),
+    state: () => ipcRenderer.invoke('sleep:state'),
+    now: () => ipcRenderer.send('sleep:now'),
+    onWarn: (fn) => on('sleep:warn', fn),
+    onState: (fn) => on('sleep:state', fn),
+  },
+  shots: {
+    take: (from) => ipcRenderer.send('shot:take', from),
+    list: () => ipcRenderer.invoke('shot:list'),
+    remove: (file) => ipcRenderer.invoke('shot:delete', file),
+    folder: () => ipcRenderer.invoke('shot:folder'),
+    onSaved: (fn) => on('shot:saved', fn),
+  },
+  friends: {
+    get: (force) => ipcRenderer.invoke('friends:get', !!force),
+    setKey: (key) => ipcRenderer.invoke('friends:key', key),
+  },
   onPlaytime: (fn) => on('lib:playtime', fn),
   update: {
     check: () => ipcRenderer.invoke('update:check'),

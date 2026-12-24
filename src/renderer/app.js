@@ -71,6 +71,7 @@
     if (state.overlay === 'menu' && updateLocked) return setHints([]);
     if (state.overlay === 'menu') return setHints([['a', 'Select'], ['b', menuBack ? 'Back' : 'Close']]);
     if (state.overlay === 'setup') return setHints(setup.step ? [['a', 'Select'], ['b', 'Back']] : [['a', 'Select']]);
+    if (state.overlay === 'gallery') return setHints($('#shot-view').hidden ? [['a', 'View'], ['x', 'Delete'], ['y', 'Open the folder'], ['b', 'Back']] : [['dpad', 'Next / previous'], ['x', 'Delete'], ['b', 'Back']]);
     if (state.overlay === 'quick') return setHints([['a', 'Select'], ['dpad', 'Volume'], ['b', 'Close']]);
     switch (state.view) {
       case 'home': {
@@ -79,6 +80,7 @@
         if (f && f.dataset && f.dataset.tile !== undefined) return setHints([['a', 'Open'], ['x', 'Move / rename / remove'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
         return setHints([['a', 'Select'], ['x', 'Play'], ['y', 'Search'], ['lb', ''], ['rb', 'Switch section']]);
       }
+      case 'library': if (state.focus.library && state.focus.library.dataset && state.focus.library.dataset.shelf) return setHints([['a', 'Show this shelf'], ['x', 'Rename or delete'], ['rb', 'Switch section']]);
       case 'library': return setHints([['a', 'Details'], ['x', 'Play'], ['y', 'Search'], ['select', { name: 'Sort: A–Z', recent: 'Sort: Recent', played: 'Sort: Most played' }[state.libSort]], ['lt', ''], ['rt', state.libSort === 'name' ? 'Jump letter' : 'Jump'], ['rb', 'Switch section']]);
       case 'settings': return setHints([['a', 'Change'], ['b', 'Home'], ['lt', ''], ['rt', 'Jump'], ['rb', 'Switch section']]);
       case 'power': return setHints([['a', 'Select'], ['b', 'Home'], ['lb', 'Switch section']]);
@@ -129,7 +131,7 @@
     if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
     if (el.closest('#settings-list')) followList(el, $('#settings-list'));
     if (el.closest('#search-results')) followList(el, $('#search-results'));
-    if (state.view === 'home' && !state.overlay) updateHints();
+    if ((state.view === 'home' || state.view === 'library') && !state.overlay) updateHints();
   }
 
   // Home is taller than the screen once Favorites shows: slide it up so the focused row stays in view.
@@ -228,6 +230,7 @@
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === navKey()));
     moveNavIndicator();
     document.body.dataset.view = name;
+    if (name === 'home' && state.booted && !silent) refreshFriends(false);
     if (!silent && from !== to) window.Sound.play('tab');
 
     clearTimeout(browserShowTimer); // switching on quickly must not let a late "show" put the page over another section
@@ -791,16 +794,19 @@
     const f = $('#lib-filters');
     f.innerHTML = '';
     f.dataset.row = 'filters';
-    sources.forEach((s) => {
+    const chips = [...sources.map((s) => ({ label: s, value: s })), ...libraryChips()];
+    if (!chips.some((c) => c.value === state.libFilter)) state.libFilter = 'All'; // a shelf that was deleted
+    chips.forEach((c) => {
       const b = document.createElement('button');
-      b.className = 'chip focusable' + (s === state.libFilter ? ' on' : '');
-      b.textContent = s;
-      b.dataset.action = 'filter';
-      b.dataset.value = s;
+      b.className = 'chip focusable' + (c.value && c.value === state.libFilter ? ' on' : '') + (c.action ? ' extra' : '') + (c.shelf ? ' shelf' : '');
+      b.textContent = c.label;
+      b.dataset.action = c.action || 'filter';
+      if (c.value) b.dataset.value = c.value;
+      if (c.shelf) b.dataset.shelf = c.shelf;
       f.appendChild(b);
     });
     const list = state.games
-      .filter((g) => state.libFilter === 'All' || g.source === state.libFilter)
+      .filter(inFilter)
       .sort((a, b) => (state.libSort === 'name' ? byName(a.name, b.name) : state.libSort === 'played' ? (b.playtime || 0) - (a.playtime || 0) || byName(a.name, b.name) : (b.lastPlayed || 0) - (a.lastPlayed || 0)));
     const grid = $('#grid');
     grid.innerHTML = '';
@@ -838,9 +844,11 @@
       ...(running ? [['closegame', 'Close game']] : []),
       ...(g.stream ? [['install', '⬇  Install']] : []),
       ['fav', g.favorite ? '★  Remove from favorites' : '☆  Add to favorites'],
+      ['shelves', shelvesOf().some((x) => x.games.includes(g.id)) ? `Shelves (${shelvesOf().filter((x) => x.games.includes(g.id)).length})` : 'Shelves'],
+      ...(mappable(g) ? [['padmap', (state.settings.padMaps || {})[g.id] ? `🎮  Keys: ${(state.settings.padMaps[g.id].on !== false) ? 'On' : 'Off'}` : '🎮  Controller keys']] : []),
       ...(g.stream ? [['steampage', 'Show in Steam']] : []),
       ['guides', 'Search the web for guides'],
-      ...(g.source === 'Custom' ? [['remove', 'Remove from CouchDeck']] : [['store', 'Open store page']]),
+      ...(g.source === 'Custom' ? [['edit', 'Edit'], ['remove', 'Remove from CouchDeck']] : [['store', 'Open store page']]),
       ...(steamGame && !g.install ? [['uninstall', 'Uninstall…']] : []),
       ...(steamGame && g.install && g.install.kind !== 'uninstalling' ? [['uninstall', 'Stop installing…']] : []),
       ['close', 'Back'],
@@ -1071,6 +1079,8 @@
         add('ddeafen', 'Deafen or undeafen', 'Discord', () => discordKeys('deafen'));
       }
     }
+    add('sleep', 'Sleep timer', sleepText(), () => sleepTimerMenu());
+    add('shot', 'Take a screenshot', '', () => { closeOverlay({ silent: true }); deck.shots.take('launcher'); });
     add('home', 'CouchDeck Home', '', () => { closeOverlay({ silent: true }); showView('home'); });
     add('report', 'Report a bug', 'Screenshot + log', () => { closeOverlay({ silent: true }); deck.bug.start(); });
     add('power', 'Power options', '', () => { closeOverlay({ silent: true }); showView('power'); });
@@ -1697,6 +1707,13 @@
         ? { key: 'update', label: `Updating to ${upd.label}…`, desc: upd.text, value: `${upd.pct}%`, run: () => showUpdateProgress() }
         : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip or setup in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
       { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
+      { label: 'Ambient screen when idle', desc: 'A clock, your game art or both after a few minutes with nothing pressed (never over a video or a game). Five looks, and you choose what it shows', value: Number(s.idleMinutes) ? `${s.idleMinutes} min` : 'Off', run: () => idleMenu() },
+      { label: 'Steam friends on Home', desc: s.extremePerformance ? 'Off while extreme performance mode is on' : s.steamApiKey ? 'Who\'s online on Steam and what they\'re playing' : 'Needs your own free Steam Web API key. A: set it up', value: s.extremePerformance ? 'Off' : s.friendsStrip !== false && s.steamApiKey ? 'On' : 'Off', run: () => (s.extremePerformance ? extremeNote() : friendsMenu()) },
+      { label: 'Screenshots', desc: 'Quick menu > Take a screenshot (or Y there). In a game, hold View and press RB. Saved in Pictures > CouchDeck Screenshots', value: '›', run: () => openMenu('Screenshots', [
+        { label: 'See your screenshots', run: () => later(() => openGallery()) },
+        { label: `Hold View and press RB in games: ${s.screenshotCombo !== false ? 'On' : 'Off'}`, run: () => saveSetting({ screenshotCombo: s.screenshotCombo === false }) },
+        { label: 'Open the folder', run: () => deck.shots.folder() },
+      ]) },
       { label: 'Rescan installed games', desc: 'Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net and your own games', value: '', run: () => rescan(true) },
       { label: 'Show scan details', desc: 'What the last scan found in each store folder (also saved as scan-log.txt)', value: '›', run: async () => {
         const lines = await deck.scanLog();
@@ -1872,10 +1889,14 @@
     })), { scroll: true, start: Math.max(0, THEMES.findIndex((t) => t.id === cur)) });
   }
   // Add any program: pick it with the Windows file box (mouse), then name it and add launch options with the keyboard.
-  async function addGameFlow() {
-    toast('Choose the game or emulator in the window that opens');
-    const file = await deck.pickProgram();
-    if (!file) return;
+  function addGameFlow() {
+    openMenu('Add a game or emulator', [
+      { label: 'Choose with the controller  ›', run: () => later(() => pickFile({ title: 'Choose the game or emulator', done: (f) => addGameNamed(f), cancel: () => {} })) },
+      { label: 'Choose in a window (mouse)', run: async () => { toast('Choose the game or emulator in the window that opens'); const f = await deck.pickProgram(); if (f) addGameNamed(f); } },
+    ]);
+  }
+  function addGameNamed(file) {
+    if (state.overlay) closeOverlay({ silent: true });
     const base = file.split(/[\\/]/).pop().replace(/\.(exe|lnk|url|bat|cmd)$/i, '');
     window.OSK.open({
       label: 'Name in CouchDeck',
@@ -2320,6 +2341,11 @@
       case 'web': openWeb(el.dataset.url || null, true); break;
       case 'power': powerAction(el.dataset.value); break;
       case 'filter': state.libFilter = el.dataset.value; renderLibrary(); window.Sound.play('select'); break;
+      case 'newshelf': newShelf(); break;
+      case 'gallery': openGallery(); break;
+      case 'd-padmap': { const g = state.detailsGame; padMapPage(g); break; }
+      case 'd-edit': { const g = state.detailsGame; editGameMenu(g); break; }
+      case 'd-shelves': { const g = state.detailsGame; shelvesMenu(g); break; }
       case 'd-play': { const g = state.detailsGame; closeOverlay({ silent: true }); launchGame(g); break; }
       case 'd-resume': closeOverlay({ silent: true }); deck.quick.resume(); break;
       case 'd-closegame': closeGameFlow(); break;
@@ -2385,10 +2411,517 @@
     pointerTimer = setTimeout(() => { if (!document.body.classList.contains('padmode')) { document.body.classList.add('padmode'); deck.pointerHidden(); } }, 3000);
   }
   setTimeout(() => deck.pointerHidden(), 300);
+  // ================= 0.4.26 =================
+  // ---------- controller mapping for keyboard-only games ----------
+  // Steam games have Steam Input for this, and streamed games run on the other PC, so only the rest can have one.
+  const mappable = (g) => !!g && !g.stream && !/^(steam|stream|demo):/.test(g.id || '') && g.source !== 'Demo';
+  let padInfo = null;
+  async function padMapPage(g, start = 0) {
+    if (!padInfo) padInfo = await deck.padmap.info();
+    const m = await deck.padmap.get(g.id);
+    const preset = m && m.preset !== 'custom' && padInfo.presets[m.preset] ? padInfo.presets[m.preset].name : m ? 'Your own' : '';
+    const again = (i) => later(() => padMapPage(g, i));
+    const set = async (change, i) => {
+      try {
+        const r = await deck.padmap.set(g.id, change);
+        state.settings.padMaps = { ...(state.settings.padMaps || {}) };
+        if (r) state.settings.padMaps[g.id] = r; else delete state.settings.padMaps[g.id];
+        if (change.preset) toast(`${padInfo.presets[change.preset].name}: set for ${g.name}`);
+      } catch (e) { toast(errText(e), 3600); }
+      again(i);
+    };
+    if (!m) {
+      openMenu(`Controller mapping: ${g.name}`, [
+        ...Object.entries(padInfo.presets).map(([id, p]) => ({ label: `${p.name}  ›`, run: () => set({ preset: id }, 2) })),
+        { label: 'Back', run: () => later(() => openDetails(g, { silent: true })) },
+      ], { body: {
+        intro: 'For games that only work with a keyboard and mouse. While this game is in front, CouchDeck presses keys for your controller buttons. The Xbox button still opens the quick menu.',
+        outro: 'Pick a layout to start from. You can change every button after.',
+      }, back: () => openDetails(g, { silent: true }) });
+      return;
+    }
+    const rows = [
+      { label: `Mapping: ${m.on ? 'On' : 'Off'}`, keep: true, run: () => set({ on: !m.on }, 0) },
+      { label: `Layout: ${preset}  ›`, keep: true, run: () => later(() => openMenu('Start from a layout', Object.entries(padInfo.presets).map(([id, p]) => ({
+        label: `${m.preset === id ? '✓  ' : ''}${p.name}`, run: () => set({ preset: id }, 1),
+      })), { back: () => again(1) })) },
+      ...padInfo.buttons.map(([b, name], i) => ({
+        label: `${name}   →   ${m.buttons[b] === 'None' ? '—' : m.buttons[b]}`, keep: true,
+        run: () => later(() => pickKey(`${name} presses`, m.buttons[b], (key) => set({ button: b, key }, i + 2), () => again(i + 2))),
+      })),
+      ...['left', 'right'].map((which, i) => ({
+        label: `${which === 'left' ? 'Left' : 'Right'} stick   →   ${padInfo.sticks[m[which]]}`, keep: true,
+        run: () => later(() => openMenu(`${which === 'left' ? 'Left' : 'Right'} stick`, Object.entries(padInfo.sticks).map(([mode, label]) => ({
+          label: `${m[which] === mode ? '✓  ' : ''}${label}`, run: () => set({ stick: which, mode }, padInfo.buttons.length + 2 + i),
+        })), { back: () => again(padInfo.buttons.length + 2 + i) })),
+      })),
+      { label: 'Remove this mapping', danger: true, keep: true, run: () => later(() => openMenu(`Remove the mapping for ${g.name}?`, [
+        { label: 'Cancel', run: () => again(0) },
+        { label: 'Remove', danger: true, run: () => set({ remove: true }, 0) },
+      ])) },
+      { label: 'Done', run: () => later(() => openDetails(g, { silent: true })) },
+    ];
+    openMenu(`Controller mapping: ${g.name}`, rows, { scroll: true, start, back: () => openDetails(g, { silent: true }) });
+  }
+  // A key for one button: a long list, the current key focused.
+  function pickKey(title, current, done, back) {
+    const keys = padInfo.keys;
+    const i = Math.max(0, keys.indexOf(current));
+    openMenu(title, keys.map((k) => ({ label: `${k === current ? '✓  ' : ''}${k === 'None' ? 'Nothing' : k}`, run: () => done(k) })), { scroll: true, start: i, back });
+  }
+
+  // ---------- custom games: edit and remove with the controller ----------
+  async function editGameMenu(g, start = 0) {
+    const e = await deck.manualEntry(g.id);
+    if (!e) { toast('This game isn\'t in your custom games list any more', 3500); return; }
+    const save = async (change, i) => {
+      try {
+        const r = await deck.editManual(g.id, change);
+        Object.assign(state.settings, r.settings);
+        await rescan();
+        const ng = gameById(r.id);
+        toast('Saved');
+        if (ng) later(() => editGameMenu(ng, i));
+      } catch (err) { toast(errText(err), 4000); later(() => editGameMenu(g, i)); }
+    };
+    const short = (p) => (p.length > 46 ? '…' + p.slice(-45) : p);
+    openMenu(`Edit ${e.name}`, [
+      { label: `Name: ${e.name}`, keep: true, run: () => {
+        closeOverlay({ silent: true });
+        window.OSK.open({ label: 'Name in CouchDeck', value: e.name, selectAll: true, onDone: (v) => { updateHints(); save({ name: v.trim() }, 0); }, onCancel: () => { updateHints(); later(() => editGameMenu(g, 0)); } });
+        updateHints();
+      } },
+      { label: `Program: ${short(e.path)}  ›`, keep: true, run: () => later(() => openMenu('Change the program', [
+        { label: 'Choose with the controller  ›', run: () => later(() => pickFile({ title: 'Choose the game or emulator', start: e.path, done: (f) => save({ path: f }, 1), cancel: () => editGameMenu(g, 1) })) },
+        { label: 'Type the path', run: () => {
+          window.OSK.open({ label: 'Program (full path)', value: e.path, mode: 'url', onDone: (v) => { updateHints(); save({ path: v.trim() }, 1); }, onCancel: () => { updateHints(); later(() => editGameMenu(g, 1)); } });
+          updateHints();
+        } },
+        { label: 'Choose in a window (mouse)', run: async () => { const f = await deck.pickProgram(); if (f) save({ path: f }, 1); else later(() => editGameMenu(g, 1)); } },
+      ], { back: () => editGameMenu(g, 1) })) },
+      { label: `Launch options: ${e.args ? short(e.args) : 'none'}`, keep: true, run: () => later(() => openMenu('Launch options', [
+        { label: 'Type them', run: () => {
+          window.OSK.open({ label: 'Launch options (e.g. a ROM for an emulator)', value: e.args, onDone: (v) => { updateHints(); save({ args: v }, 2); }, onCancel: () => { updateHints(); later(() => editGameMenu(g, 2)); } });
+          updateHints();
+        } },
+        { label: 'Choose a file with the controller (a ROM)  ›', run: () => later(() => pickFile({ title: 'Choose the file to open', any: true, start: e.path, done: (f) => save({ args: `"${f}"` }, 2), cancel: () => editGameMenu(g, 2) })) },
+        ...(e.args ? [{ label: 'Clear them', run: () => save({ args: '' }, 2) }] : []),
+      ], { back: () => editGameMenu(g, 2) })) },
+      { label: 'Remove from CouchDeck', danger: true, keep: true, run: () => later(() => openMenu(`Remove ${e.name} from CouchDeck?`, [
+        { label: 'Cancel', run: () => later(() => editGameMenu(g, 3)) },
+        { label: 'Remove (the game files stay on your PC)', danger: true, run: async () => { await deck.removeManual(g.id); await rescan(); toast(`${e.name} removed`); } },
+      ])) },
+      { label: 'Done', run: () => { const ng = gameById(g.id); if (ng) later(() => openDetails(ng, { silent: true })); } },
+    ], { start, back: () => { const ng = gameById(g.id); if (ng) openDetails(ng, { silent: true }); } });
+  }
+  // Files and folders, worked with the controller: A opens a folder or picks a file, B goes up a folder.
+  async function pickFile({ title, any = false, start = '', done, cancel }) {
+    const startDir = start ? start.replace(/[\\/][^\\/]*$/, '') : '';
+    const show = async (dir, first) => {
+      let r;
+      try { r = await deck.files(dir, { any }); } catch (e) { if (!first) toast(errText(e), 3500); if (dir) return show(''); cancel(); return; }
+      const up = () => (r.dir ? show(r.parent || '') : cancel());
+      const items = [
+        ...(r.dir ? [{ label: '↑  Up a folder', keep: true, run: () => up() }] : []),
+        ...r.entries.map((x) => ({ label: `${x.dir ? '📁  ' : ''}${x.name}`, keep: x.dir, run: () => (x.dir ? show(x.path) : done(x.path)) })),
+      ];
+      if (!r.entries.length) items.push({ label: any ? 'Nothing in this folder' : 'No programs in this folder', keep: true, run: () => {} });
+      openMenu(r.dir ? `${title}: ${r.dir}` : title, items, { scroll: true, start: r.dir && items.length > 1 ? 1 : 0, back: () => up() });
+    };
+    show(startDir, true);
+  }
+
+  // ---------- shelves (collections) ----------
+  const shelvesOf = () => state.settings.shelves || [];
+  async function saveShelves(list) {
+    state.settings.shelves = await deck.saveShelves(list);
+    renderLibrary({ keep: true });
+  }
+  function newShelf(then) {
+    window.OSK.open({
+      label: 'Name for the new shelf (like Emulators or Couch co-op)',
+      value: '',
+      onDone: async (v) => {
+        updateHints();
+        const name = v.trim().slice(0, 40);
+        if (!name) return;
+        if (shelvesOf().some((s) => s.name.toLowerCase() === name.toLowerCase())) { toast(`You already have a shelf called ${name}`); return; }
+        const shelf = { id: `shelf-${Date.now().toString(36)}`, name, games: [] };
+        await saveShelves([...shelvesOf(), shelf]);
+        toast(`Shelf ${name} made`);
+        if (then) then(shelf);
+      },
+      onCancel: () => updateHints(),
+    });
+    updateHints();
+  }
+  function shelvesMenu(g, start = 0) {
+    const list = shelvesOf();
+    openMenu(`Shelves for ${g.name}`, [
+      ...list.map((s) => ({ label: `${s.games.includes(g.id) ? '✓  ' : '      '}${s.name}`, keep: true, run: async () => {
+        const on = !s.games.includes(g.id);
+        await saveShelves(shelvesOf().map((x) => (x.id === s.id ? { ...x, games: on ? [...x.games, g.id] : x.games.filter((id) => id !== g.id) } : x)));
+        toast(on ? `${g.name} put on ${s.name}` : `${g.name} taken off ${s.name}`);
+        later(() => shelvesMenu(g, list.indexOf(s)));
+      } })),
+      { label: '+  New shelf', run: () => newShelf(async (shelf) => {
+        await saveShelves(shelvesOf().map((x) => (x.id === shelf.id ? { ...x, games: [g.id] } : x)));
+        toast(`${g.name} put on ${shelf.name}`);
+      }) },
+      { label: 'Done', run: () => later(() => openDetails(g, { silent: true })) },
+    ], { start, back: () => openDetails(g, { silent: true }) });
+  }
+  function shelfOptions(id) {
+    const s = shelvesOf().find((x) => x.id === id);
+    if (!s) return;
+    openMenu(`Shelf: ${s.name}`, [
+      { label: 'Rename', run: () => {
+        window.OSK.open({ label: 'Shelf name', value: s.name, selectAll: true, onDone: (v) => { updateHints(); const n = v.trim().slice(0, 40); if (n) saveShelves(shelvesOf().map((x) => (x.id === id ? { ...x, name: n } : x))); }, onCancel: () => updateHints() });
+        updateHints();
+      } },
+      { label: 'Delete this shelf (the games stay)', danger: true, run: () => later(() => openMenu(`Delete the shelf ${s.name}?`, [
+        { label: 'Cancel', run: () => {} },
+        { label: 'Delete', danger: true, run: async () => { if (state.libFilter === '@shelf:' + id) state.libFilter = 'All'; await saveShelves(shelvesOf().filter((x) => x.id !== id)); toast(`Shelf ${s.name} deleted`); } },
+      ])) },
+      { label: 'Back', run: () => {} },
+    ]);
+  }
+  function libraryChips() {
+    const chips = [];
+    if (state.games.some((g) => g.favorite)) chips.push({ label: '★ Favorites', value: '@fav' });
+    for (const s of shelvesOf()) chips.push({ label: s.name, value: '@shelf:' + s.id, shelf: s.id });
+    chips.push({ label: '+ Shelf', action: 'newshelf' });
+    chips.push({ label: '📷 Screenshots', action: 'gallery' });
+    return chips;
+  }
+  function inFilter(g) {
+    const f = state.libFilter;
+    if (f === 'All') return true;
+    if (f === '@fav') return !!g.favorite;
+    if (f.startsWith('@shelf:')) { const s = shelvesOf().find((x) => '@shelf:' + x.id === f); return !!s && s.games.includes(g.id); }
+    return g.source === f;
+  }
+  function setLibSort(sort) {
+    state.libSort = sort;
+    deck.setSettings({ libSort: sort }).then((s) => { state.settings = s; });
+  }
+
+  // ---------- sleep timer ----------
+  let sleepAt = null;
+  deck.sleepTimer.onState(({ at }) => { sleepAt = at; });
+  function sleepText() { return sleepAt ? `${Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000))} min left` : 'Off'; }
+  function sleepTimerMenu() {
+    openMenu('Sleep timer', [
+      { label: `${sleepAt ? '' : '✓  '}Off`, run: async () => { sleepAt = await deck.sleepTimer.set(0); toast('Sleep timer off'); } },
+      ...[30, 60, 90].map((m) => ({ label: `${m} minutes`, run: async () => { sleepAt = await deck.sleepTimer.set(m); toast(`The PC goes to sleep in ${m} minutes`); } })),
+    ], { body: { intro: 'When the time is up, CouchDeck pauses every video and puts the PC to sleep. A minute before, it asks whether you\'re still watching.' }, back: backToQuick });
+  }
+  let sleepWarnTimer = null;
+  deck.sleepTimer.onWarn(({ at }) => {
+    sleepAt = at;
+    hideIdle();
+    if (window.OSK.isOpen) window.OSK.close();
+    const title = () => `Going to sleep in ${Math.max(0, Math.round((at - Date.now()) / 1000))} seconds`;
+    openMenu(title(), [
+      { label: 'Keep watching (30 more minutes)', run: async () => { sleepAt = await deck.sleepTimer.set(30); toast('The PC goes to sleep in 30 minutes'); } },
+      { label: 'Turn the sleep timer off', run: async () => { sleepAt = await deck.sleepTimer.set(0); toast('Sleep timer off'); } },
+      { label: 'Sleep now', run: () => deck.sleepTimer.now() },
+    ]);
+    const menu = $('#menu');
+    clearInterval(sleepWarnTimer);
+    sleepWarnTimer = setInterval(() => {
+      if (state.overlay !== 'menu' || !$('#menu-title').textContent.startsWith('Going to sleep')) { clearInterval(sleepWarnTimer); return; }
+      $('#menu-title').textContent = title();
+      if (Date.now() >= at) { clearInterval(sleepWarnTimer); closeOverlay({ silent: true }); }
+    }, 1000);
+    window.Sound.play('select');
+    void menu;
+  });
+
+  // ---------- screenshots ----------
+  deck.shots.onSaved(({ name }) => {
+    window.Sound.play('launch');
+    toast("Screenshot saved. See it in Library > Screenshots", 3500); void name;
+  });
+  let gallery = { list: [], folder: '' };
+  async function openGallery(start = 0) {
+    const r = await deck.shots.list();
+    gallery = r;
+    const grid = $('#gallery-grid');
+    grid.innerHTML = '';
+    grid.dataset.row = 'gallery';
+    $('#gallery-count').textContent = r.list.length ? `${r.list.length}` : '';
+    $('#gallery-empty').hidden = r.list.length > 0;
+    r.list.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.className = 'shot focusable';
+      b.dataset.shot = String(i);
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      if (s.thumb) img.src = s.thumb;
+      const cap = document.createElement('span');
+      cap.textContent = s.name;
+      b.append(img, cap);
+      b.__onFocus = () => b.scrollIntoView({ block: 'nearest' });
+      b.addEventListener('click', () => { setFocus(b); showShot(i); });
+      grid.appendChild(b);
+    });
+    openOverlay('gallery', grid.children[Math.min(start, grid.children.length - 1)] || null);
+  }
+  function showShot(i) {
+    const s = gallery.list[i];
+    if (!s) return;
+    const v = $('#shot-view');
+    v.hidden = false;
+    v.dataset.i = String(i);
+    $('#shot-img').src = s.url;
+    $('#shot-name').textContent = s.name;
+    updateHints();
+  }
+  function hideShot() { const v = $('#shot-view'); v.hidden = true; $('#shot-img').removeAttribute('src'); updateHints(); }
+  function galleryButton(n) {
+    const v = $('#shot-view');
+    if (!v.hidden) {
+      const i = Number(v.dataset.i);
+      if (n === 'b' || n === 'a') { hideShot(); const el = $(`#gallery-grid [data-shot="${i}"]`); if (el) setFocus(el, { silent: true }); return true; }
+      if (n === 'left' || n === 'right' || n === 'lb' || n === 'rb') { const j = i + (n === 'right' || n === 'rb' ? 1 : -1); if (gallery.list[j]) { showShot(j); window.Sound.play('move'); } return true; }
+      if (n === 'x') { deleteShot(i); return true; }
+      return true;
+    }
+    const f = state.overlayFocus;
+    if (n === 'a' && f && f.dataset.shot) { showShot(Number(f.dataset.shot)); window.Sound.play('select'); return true; }
+    if (n === 'x' && f && f.dataset.shot) { deleteShot(Number(f.dataset.shot)); return true; }
+    if (n === 'y') { deck.shots.folder(); return true; }
+    return false;
+  }
+  function deleteShot(i) {
+    const s = gallery.list[i];
+    if (!s) return;
+    hideShot();
+    openMenu('Delete this screenshot?', [
+      { label: 'Cancel', run: () => later(() => openGallery(i)) },
+      { label: 'Delete (it goes to the Recycle Bin)', danger: true, run: async () => { await deck.shots.remove(s.file); toast('Screenshot deleted'); later(() => openGallery(Math.max(0, i - 1))); } },
+    ], { back: () => openGallery(i) });
+  }
+
+  // ---------- ambient screen when idle ----------
+  // After a few minutes with nothing pressed on Home, the Library or Settings (never over a web page, a video or
+  // a game), a big clock over your game art, slowly drifting. Any button, key or mouse move wakes it.
+  const idle = { last: Date.now(), on: false, timer: null, art: [], i: 0, swap: null };
+  function idleBlocked() {
+    return !state.booted || state.view === 'browser' || !!runningGame || document.hidden || !document.hasFocus()
+      || window.OSK.isOpen || state.overlay === 'setup' || (window.Intro && window.Intro.active);
+  }
+  function idleTick() {
+    const mins = Number(state.settings && state.settings.idleMinutes);
+    if (!mins || idle.on || idleBlocked()) { if (idleBlocked()) idle.last = Date.now(); return; }
+    const ms = state.devIdleMs || mins * 60000;
+    if (Date.now() - idle.last >= ms) showIdle();
+  }
+  // What the ambient screen looks like (Settings > Ambient screen when idle). Each part can be turned on or off.
+  const IDLE_STYLES = {
+    art: ['Game art', 'A big clock over your game art, slowly drifting'],
+    wall: ['Cover wall', 'Your game covers in a slowly moving wall, with the clock'],
+    clock: ['Big clock', 'Just a large clock on your style\'s colours. The lightest one'],
+    slideshow: ['Slideshow', 'Game art full screen, with a small clock in the corner'],
+    night: ['Night', 'A dim clock on black for a dark room. It moves now and then so it can\'t mark the screen'],
+  };
+  const IDLE_EVERY = [20, 45, 120];
+  function idleOpts() {
+    const o = state.settings.idle || {};
+    return {
+      style: IDLE_STYLES[o.style] ? o.style : 'art',
+      clock: o.clock !== false, date: o.date !== false, name: o.name !== false,
+      source: typeof o.source === 'string' ? o.source : 'recent',
+      every: IDLE_EVERY.includes(Number(o.every)) ? Number(o.every) : 20,
+    };
+  }
+  function idleArt(source) {
+    let list = state.games.filter((g) => g.hero || g.cover);
+    if (source === 'favorites') list = list.filter((g) => g.favorite);
+    else if (source.startsWith('shelf:')) { const sh = shelvesOf().find((x) => 'shelf:' + x.id === source); list = sh ? list.filter((g) => sh.games.includes(g.id)) : []; }
+    if (!list.length) list = state.games.filter((g) => g.hero || g.cover); // an empty shelf: all games instead
+    if (source === 'all') list = [...list].sort(() => Math.random() - 0.5);
+    else list = [...list].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0));
+    return list.slice(0, 40).map((g) => ({ src: g.hero || g.cover, cover: g.cover || g.hero, name: g.name }));
+  }
+  function idleClock() {
+    const d = new Date();
+    $('#idle-time').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('#idle-date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    // Night: the clock moves a little each minute, so a dim clock that stays up for hours can't mark an OLED TV.
+    if (idle.style === 'night') {
+      const c = $('#idle .idle-clock');
+      c.style.left = `${8 + Math.random() * 50}%`;
+      c.style.top = `${12 + Math.random() * 55}%`;
+    }
+  }
+  function idleShowArt() {
+    if (!['art', 'slideshow'].includes(idle.style)) return;
+    const a = idle.art[idle.i % Math.max(1, idle.art.length)];
+    const layers = $$('#idle .idle-art');
+    const next = layers[idle.i % 2], prev = layers[(idle.i + 1) % 2];
+    if (a) {
+      next.style.backgroundImage = `url("${a.src}")`;
+      next.classList.remove('drift-a', 'drift-b');
+      void next.offsetWidth; // start the drift again from the beginning
+      next.classList.add(idle.i % 2 ? 'drift-b' : 'drift-a');
+      $('#idle-game').textContent = a.name;
+    } else $('#idle-game').textContent = '';
+    next.classList.add('show');
+    prev.classList.remove('show');
+    idle.i++;
+  }
+  function idleWall() {
+    const wall = $('#idle-wall');
+    wall.replaceChildren();
+    if (idle.style !== 'wall') return;
+    const covers = idle.art.map((a) => a.cover).filter(Boolean);
+    if (!covers.length) return;
+    // Enough covers to fill the screen twice over, so the slow climb never shows an edge.
+    for (let i = 0; i < 48; i++) {
+      const im = document.createElement('div');
+      im.className = 'wall-cover';
+      im.style.backgroundImage = `url("${covers[i % covers.length]}")`;
+      wall.appendChild(im);
+    }
+  }
+  function showIdle(preview) {
+    const o = idleOpts();
+    idle.on = true;
+    idle.style = o.style;
+    idle.art = ['art', 'slideshow', 'wall'].includes(o.style) ? idleArt(o.source) : [];
+    idle.i = Math.floor(Math.random() * Math.max(1, idle.art.length));
+    const el = $('#idle');
+    el.dataset.style = o.style;
+    el.classList.toggle('no-clock', !o.clock);
+    el.classList.toggle('no-date', !o.date);
+    el.classList.toggle('no-name', !o.name);
+    const c = $('#idle .idle-clock');
+    c.style.left = '';
+    c.style.top = '';
+    el.hidden = false;
+    idleClock();
+    idleWall();
+    idleShowArt();
+    requestAnimationFrame(() => el.classList.add('open'));
+    step(preview ? 'Ambient screen (preview)' : 'Ambient screen');
+    const still = !!state.settings.extremePerformance;
+    // The clock is checked every 15 s (it shows minutes); the art changes at the chosen pace, less often when
+    // performance mode is on, and once a minute at most in Extreme.
+    idle.swap = setInterval(idleClock, o.style === 'night' ? 60000 : 15000);
+    const every = Math.max(still ? 60 : state.settings.performanceMode ? 40 : 0, o.every) * 1000;
+    if (['art', 'slideshow'].includes(o.style) && idle.art.length > 1) idle.artTimer = setInterval(idleShowArt, every);
+  }
+  function hideIdle() {
+    idle.last = Date.now();
+    if (!idle.on) return false;
+    idle.on = false;
+    clearInterval(idle.swap); clearInterval(idle.artTimer);
+    const el = $('#idle');
+    el.classList.remove('open');
+    setTimeout(() => {
+      if (idle.on) return;
+      el.hidden = true;
+      $$('#idle .idle-art').forEach((l) => { l.classList.remove('show', 'drift-a', 'drift-b'); l.style.backgroundImage = 'none'; });
+      $('#idle-wall').replaceChildren(); // no pictures kept in memory while it's away
+    }, 450);
+    return true;
+  }
+  for (const ev of ['keydown', 'mousedown', 'wheel']) window.addEventListener(ev, () => { if (idle.on) hideIdle(); else idle.last = Date.now(); }, true);
+  window.addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY)) { if (idle.on) hideIdle(); else idle.last = Date.now(); } }, true);
+  setInterval(idleTick, 5000);
+  // Settings > Ambient screen when idle: when it starts, which look, what it shows, where the art comes from.
+  async function saveIdle(patch) { await saveSetting({ idle: { ...idleOpts(), ...patch } }); }
+  function idleMenu(start = 0) {
+    const o = idleOpts();
+    const mins = Number(state.settings.idleMinutes) || 0;
+    const again = (i) => later(() => idleMenu(i));
+    const SOURCES = [['recent', 'Recently played'], ['favorites', 'Favorites'], ['all', 'All games, mixed'], ...shelvesOf().map((x) => ['shelf:' + x.id, `Shelf: ${x.name}`])];
+    const onOff = (v) => (v ? 'On' : 'Off');
+    const usesArt = ['art', 'slideshow', 'wall'].includes(o.style);
+    openMenu('Ambient screen when idle', [
+      { label: `Starts after: ${mins ? `${mins} minutes` : 'Never (off)'}  ›`, keep: true, run: () => later(() => openMenu('Start the ambient screen after', [0, 3, 5, 10, 15, 30].map((m) => ({
+        label: `${m === mins ? '✓  ' : ''}${m ? `${m} minutes` : 'Never (off)'}`, run: async () => { await saveSetting({ idleMinutes: m }); again(0); },
+      })), { back: () => again(0) })) },
+      { label: `Look: ${IDLE_STYLES[o.style][0]}  ›`, keep: true, run: () => later(() => openMenu('Look', Object.entries(IDLE_STYLES).map(([k, [name, desc]]) => ({
+        label: `${k === o.style ? '✓  ' : ''}${name}: ${desc}`, run: async () => { await saveIdle({ style: k }); again(1); },
+      })), { back: () => again(1) })) },
+      { label: `Clock: ${onOff(o.clock)}`, keep: true, run: async () => { await saveIdle({ clock: !o.clock }); again(2); } },
+      { label: `Date: ${onOff(o.date)}`, keep: true, run: async () => { await saveIdle({ date: !o.date }); again(3); } },
+      ...(usesArt ? [
+        { label: `Game name: ${onOff(o.name)}`, keep: true, run: async () => { await saveIdle({ name: !o.name }); again(4); } },
+        { label: `Art from: ${(SOURCES.find((x) => x[0] === o.source) || SOURCES[0])[1]}  ›`, keep: true, run: () => later(() => openMenu('Art from', SOURCES.map(([k, name]) => ({
+          label: `${k === o.source ? '✓  ' : ''}${name}`, run: async () => { await saveIdle({ source: k }); again(5); },
+        })), { back: () => again(5) })) },
+        ...(o.style !== 'wall' ? [{ label: `Change the picture every: ${o.every < 60 ? `${o.every} seconds` : `${o.every / 60} minutes`}`, keep: true, run: async () => { await saveIdle({ every: IDLE_EVERY[(IDLE_EVERY.indexOf(o.every) + 1) % IDLE_EVERY.length] }); again(6); } }] : []),
+      ] : []),
+      { label: 'Preview it now (any button ends it)', run: () => setTimeout(() => showIdle(true), 300) },
+    ], { start, body: { intro: 'Shows when nothing has been pressed for a while on Home, the Library or Settings. Never over a web page, a video or a game. Any button wakes it, and that press does nothing else.' } });
+  }
+
+  // ---------- Steam friends online (Home) ----------
+  let friendsTimer = null;
+  async function refreshFriends(force) {
+    const row = $('#friends-row'), label = $('#friends-label');
+    const r = await deck.friends.get(force).catch(() => ({ error: 'unknown' }));
+    const list = (r && r.friends) || [];
+    const show = !!(r && !r.off && !r.needKey);
+    label.hidden = row.hidden = !show;
+    if (!show) return;
+    row.innerHTML = '';
+    if (r.error) { const s = document.createElement('div'); s.className = 'friend-note'; s.textContent = `Couldn't get your Steam friends: ${r.error}`; row.appendChild(s); return; }
+    if (!list.length) { const s = document.createElement('div'); s.className = 'friend-note'; s.textContent = 'None of your Steam friends are online right now'; row.appendChild(s); return; }
+    label.textContent = `Steam friends online · ${list.length}`;
+    if (list.length > 4) list.splice(4); // the rest would be cut off beside the search box
+    for (const f of list) {
+      const el = document.createElement('div');
+      el.className = 'friend' + (f.game ? ' playing' : '');
+      const av = document.createElement('img');
+      av.alt = '';
+      if (f.avatar) av.src = f.avatar;
+      const t = document.createElement('div');
+      t.className = 'friend-text';
+      const n = document.createElement('b'); n.textContent = f.name;
+      const g = document.createElement('span'); g.textContent = f.game ? `Playing ${f.game}` : f.state;
+      t.append(n, g);
+      el.append(av, t);
+      row.appendChild(el);
+    }
+  }
+  function friendsLoop() {
+    clearTimeout(friendsTimer);
+    if (state.view === 'home' && !document.hidden && !runningGame) refreshFriends(false);
+    friendsTimer = setTimeout(friendsLoop, 180000);
+  }
+  function friendsMenu() {
+    const s = state.settings;
+    const hasKey = !!s.steamApiKey;
+    openMenu('Steam friends on Home', [
+      { label: `Show on Home: ${s.friendsStrip !== false ? 'On' : 'Off'}`, run: async () => { await saveSetting({ friendsStrip: s.friendsStrip === false }); refreshFriends(true); later(friendsMenu); } },
+      { label: hasKey ? 'Change the Steam Web API key' : 'Enter your Steam Web API key', run: () => {
+        window.OSK.open({ label: 'Steam Web API key (32 letters and numbers)', value: '', mode: 'url', onDone: async (v) => {
+          updateHints();
+          try { await deck.friends.setKey(v.trim()); state.settings = await deck.setSettings({}); toast('Key saved'); refreshFriends(true); } catch (e) { toast(errText(e), 4000); }
+        }, onCancel: () => updateHints() });
+        updateHints();
+      } },
+      ...(hasKey ? [{ label: 'Remove the key', run: async () => { await deck.friends.setKey(''); state.settings = await deck.setSettings({}); refreshFriends(true); toast('Key removed'); } }] : []),
+    ], { body: {
+      intro: 'Who\'s online on Steam and what they\'re playing, in a row on Home. Steam only shares this with a Web API key from your own Steam account.',
+      list: ['Get one free at steamcommunity.com/dev/apikey (any domain name works, like localhost)', 'Your Steam friends list must be Public: Steam profile > Edit profile > Privacy settings', 'CouchDeck asks Steam at most every 3 minutes, only while Home is showing, never during a game, and not in Extreme performance mode'],
+      outro: 'The key stays on this PC and is never put in bug reports.',
+    } });
+  }
+  // ================= end 0.4.26 =================
+
   function onButton(ev) {
     const n = ev.name;
     if (!document.body.classList.contains('padmode')) { document.body.classList.add('padmode'); deck.pointerHidden(); }
     if (window.Intro && window.Intro.active) { window.Intro.skip(); return; } // any button skips the intro
+    if (hideIdle()) return; // the press that wakes the ambient screen does nothing else
     if (n === 'scroll') return; // lists follow focus already
     if (n === 'ctlmode-cursor') { deck.browser.cmd('ctlMode', { value: 'cursor' }); toast('Controller is back to the cursor'); return; }
     if (window.OSK.isOpen) { window.OSK.handle(ev); return; }
@@ -2400,6 +2933,7 @@
       return changeVolume(n === 'right' ? 0.05 : -0.05);
     }
 
+    if (state.overlay === 'gallery' && galleryButton(n)) return;
     if (state.overlay) {
       if (['up', 'down', 'left', 'right'].includes(n)) return move(n);
       if (n === 'a') return activate(state.overlayFocus && state.overlayFocus.isConnected ? state.overlayFocus : null);
@@ -2430,6 +2964,7 @@
       case 'x':
         if (f && f.dataset.game) launchGame(gameById(f.dataset.game));
         else if (f && f.dataset.tile !== undefined) tileOptions(f);
+        else if (f && f.dataset.shelf) shelfOptions(f.dataset.shelf);
         return;
       case 'y': return openSearch();
       case 'lb': return cycleView(-1);
@@ -2437,7 +2972,7 @@
       case 'lt': case 'rt': return jump(n === 'rt' ? 1 : -1);
       case 'b': if (state.view !== 'home') showView('home'); return;
       case 'select':
-        if (state.view === 'library') { state.libSort = { name: 'recent', recent: 'played', played: 'name' }[state.libSort] || 'name'; renderLibrary(); updateHints(); window.Sound.play('select'); }
+        if (state.view === 'library') { setLibSort({ name: 'recent', recent: 'played', played: 'name' }[state.libSort] || 'name'); renderLibrary(); updateHints(); window.Sound.play('select'); }
         return;
       case 'start': return openMenu('CouchDeck', [
         { label: 'Quick menu (volume, sound output, battery)', run: () => deck.quick.guide() },
@@ -2678,6 +3213,8 @@
     const info = await deck.init();
     state.settings = info.settings;
     state.version = info.version;
+    state.devIdleMs = info.devIdleMs || 0;
+    state.libSort = ['name', 'recent', 'played'].includes(state.settings.libSort) ? state.settings.libSort : 'name';
     state.discord = await deck.discordAvailable();
     refreshBugWhere();
     if (window.Intro) window.Intro.configure(state.settings.introAnimation !== false && !state.settings.extremePerformance, state.settings.sounds !== false);
@@ -2695,6 +3232,8 @@
     renderLibrary();
     renderSettings();
     showView('home', { silent: true });
+    friendsLoop();
+    deck.sleepTimer.state().then((at) => { sleepAt = at; });
     paintGlyphs();
     tick();
     setInterval(tick, 10000);

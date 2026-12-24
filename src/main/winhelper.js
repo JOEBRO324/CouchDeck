@@ -491,6 +491,131 @@ public static class CDProcs {
   }
 }
 
+// Controller mapping for keyboard-only games (padmap.js): while the game's own window is in front, buttons press
+// keys or mouse buttons (held down for as long as the button is), sticks can press directions or move the pointer.
+// The game is told apart by its program (folder, exact path or name), as for Close game. Nothing is sent while any
+// other window is in front, and everything held is let go the moment the game isn't in front any more.
+public static class CDMap {
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUTU { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public INPUTU u; }
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder s, ref int size);
+  public static bool On = false;
+  static List<int> bits = new List<int>(); static List<int> codes = new List<int>();
+  static List<string> dirs = new List<string>(); static List<string> paths = new List<string>(); static List<string> names = new List<string>();
+  static bool mouseL = false, mouseR = false, diagL = false, diagR = false;
+  static Dictionary<uint, bool> pidIs = new Dictionary<uint, bool>();
+  static int held = 0; static double accX = 0, accY = 0; static int wheelTicks = 0;
+  static string Low(string s) { return (s ?? "").Trim().Replace('/', '\\').TrimEnd('\\').ToLowerInvariant(); }
+  public static void Set(string[] d, string[] p, string[] n, int[] b, int[] c, bool ml, bool mr, bool dl, bool dr) {
+    Release();
+    dirs.Clear(); paths.Clear(); names.Clear(); bits.Clear(); codes.Clear(); pidIs.Clear();
+    foreach (string x in d ?? new string[0]) { string y = Low(x); if (y.Length > 3) dirs.Add(y + "\\"); }
+    foreach (string x in p ?? new string[0]) { string y = Low(x); if (y.Length > 3) paths.Add(y); }
+    foreach (string x in n ?? new string[0]) { string y = Low(x); if (y.Length > 0) names.Add(y); }
+    int k = Math.Min((b ?? new int[0]).Length, (c ?? new int[0]).Length);
+    for (int i = 0; i < k; i++) { bits.Add(b[i]); codes.Add(c[i]); }
+    mouseL = ml; mouseR = mr; diagL = dl; diagR = dr;
+    On = (dirs.Count + paths.Count + names.Count) > 0 && (bits.Count > 0 || ml || mr);
+  }
+  public static void Off() { Release(); On = false; }
+  static string PathOf(int pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid);
+    if (h == IntPtr.Zero) return null;
+    try { var sb = new System.Text.StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+    finally { CloseHandle(h); }
+  }
+  public static bool GameInFront() {
+    uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    if (pid == 0) return false;
+    bool v; if (pidIs.TryGetValue(pid, out v)) return v;
+    string full = PathOf((int)pid); v = false;
+    if (full != null) {
+      string low = full.ToLowerInvariant(); string file = System.IO.Path.GetFileName(low);
+      v = paths.Contains(low) || names.Contains(file);
+      if (!v) foreach (string d in dirs) if (low.StartsWith(d)) { v = true; break; }
+    }
+    pidIs[pid] = v; return v;
+  }
+  static void Send(INPUT[] a) { if (a.Length > 0) SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT))); }
+  static INPUT Mouse(uint flags, int dx, int dy, int data) { var i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.mouseData = unchecked((uint)data); i.u.mi.dwFlags = flags; return i; }
+  // The key's scan code (DirectInput games read only that), marked extended for arrows, Home, End and the like.
+  static INPUT Key(int vk, bool up) {
+    var i = new INPUT(); i.type = 1;
+    i.u.ki.wVk = (ushort)vk; i.u.ki.wScan = (ushort)MapVirtualKey((uint)vk, 0);
+    uint f = up ? 2u : 0u;
+    if (i.u.ki.wScan != 0) f |= 8u; // KEYEVENTF_SCANCODE
+    if ((vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E) f |= 1u; // KEYEVENTF_EXTENDEDKEY
+    i.u.ki.dwFlags = f; return i;
+  }
+  static void Press(int code, bool up, List<INPUT> list) {
+    if (code < 0x10000) { list.Add(Key(code, up)); return; }
+    switch (code) {
+      case 0x10001: list.Add(Mouse(up ? 0x0004u : 0x0002u, 0, 0, 0)); break;
+      case 0x10002: list.Add(Mouse(up ? 0x0010u : 0x0008u, 0, 0, 0)); break;
+      case 0x10003: list.Add(Mouse(up ? 0x0040u : 0x0020u, 0, 0, 0)); break;
+      case 0x10004: if (!up) list.Add(Mouse(0x0800, 0, 0, 120)); break;
+      case 0x10005: if (!up) list.Add(Mouse(0x0800, 0, 0, -120)); break;
+    }
+  }
+  // Let go of everything held (the game lost the front, the mapping changed or ended, the pad went away).
+  public static void Release() {
+    var list = new List<INPUT>();
+    for (int i = 0; i < bits.Count; i++) if ((held & bits[i]) != 0) Press(codes[i], true, list);
+    held = 0; accX = accY = 0; wheelTicks = 0;
+    Send(list.ToArray());
+  }
+  static double Axis(short v, double dead) {
+    double f = v / 32767.0, a = Math.Abs(f);
+    if (a < dead) return 0;
+    a = Math.Min(1.0, (a - dead) / (1 - dead));
+    return Math.Sign(f) * a * a;
+  }
+  // A stick's direction bits. diag: up/down and left/right can be held together; else only the stronger one.
+  static int StickBits(short x, short y, int baseBit, bool diag, int was) {
+    int b = 0; double fx = x / 32767.0, fy = y / 32767.0;
+    // Pressed past half way, let go below a third: no flicker right at the edge.
+    bool wasX = (was & ((baseBit << 2) | (baseBit << 3))) != 0, wasY = (was & (baseBit | (baseBit << 1))) != 0;
+    bool xOn = Math.Abs(fx) > (wasX ? 0.33 : 0.5), yOn = Math.Abs(fy) > (wasY ? 0.33 : 0.5);
+    if (!diag && xOn && yOn) { if (Math.Abs(fx) > Math.Abs(fy)) yOn = false; else xOn = false; }
+    if (yOn) b |= fy > 0 ? baseBit : (baseBit << 1);
+    if (xOn) b |= fx < 0 ? (baseBit << 2) : (baseBit << 3);
+    return b;
+  }
+  // One controller step (about 30 times a second while the game is in front). Returns true while it is working.
+  public static bool Step(bool pause, int pad) {
+    if (!On) return false;
+    if (pause || pad < 0 || !GameInFront()) { if (held != 0 || accX != 0 || accY != 0) Release(); return false; }
+    int now = (CDPad.Raw & 0xFBFF) | (CDPad.LT > 100 ? 0x10000 : 0) | (CDPad.RT > 100 ? 0x20000 : 0); // never the Guide button
+    now |= StickBits(CDPad.LX, CDPad.LY, 0x40000, diagL, held);
+    now |= StickBits(CDPad.RX, CDPad.RY, 0x400000, diagR, held);
+    var list = new List<INPUT>();
+    int down = now & ~held, up = held & ~now;
+    for (int i = 0; i < bits.Count; i++) {
+      if ((up & bits[i]) != 0) Press(codes[i], true, list);
+      if ((down & bits[i]) != 0) Press(codes[i], false, list);
+    }
+    // The wheel turns again while its button is held, about 6 times a second.
+    if (++wheelTicks % 5 == 0) for (int i = 0; i < bits.Count; i++) if ((now & held & bits[i]) != 0 && (codes[i] == 0x10004 || codes[i] == 0x10005)) Press(codes[i], false, list);
+    held = now;
+    double mx = 0, my = 0;
+    if (mouseL) { mx += Axis(CDPad.LX, 0.18); my -= Axis(CDPad.LY, 0.18); }
+    if (mouseR) { mx += Axis(CDPad.RX, 0.18); my -= Axis(CDPad.RY, 0.18); }
+    accX += mx * 34; accY += my * 34;
+    int dx = (int)accX, dy = (int)accY; accX -= dx; accY -= dy;
+    if (dx != 0 || dy != 0) list.Add(Mouse(0x0001, dx, dy, 0));
+    Send(list.ToArray());
+    return true;
+  }
+}
+
 public class CDOutput { public string id; public string name; public bool isDefault; }
 
 public static class CDAudio {
@@ -585,6 +710,11 @@ while ($true) {
           [CDApp]::Paused = $false
           Say @{ type = 'apptype'; id = $cmd.id; ok = $ok }
         }
+        # Controller mapping for a keyboard-only game: what to press, and how to tell the game's window (padmap.js).
+        'map'      {
+          if ([bool]$cmd.on) { [CDMap]::Set([string[]]@($cmd.dirs | Where-Object { $_ }), [string[]]@($cmd.paths | Where-Object { $_ }), [string[]]@($cmd.names | Where-Object { $_ }), [int[]]@($cmd.bits), [int[]]@($cmd.codes), [bool]$cmd.mouseLeft, [bool]$cmd.mouseRight, [bool]$cmd.diagLeft, [bool]$cmd.diagRight) } else { [CDMap]::Off() }
+          Say @{ type = 'log'; message = "controller mapping: $([CDMap]::On)" }
+        }
         'focus'  { $before = [CDWin]::Foreground(); [CDWin]::Minimized = $false; $ok = [CDWin]::Focus([long]$cmd.value, [bool]$cmd.force); Say @{ type = 'focused'; ok = $ok; previous = "$before"; minimized = [CDWin]::Minimized } }
       }
     } catch { Say @{ type = 'error'; message = "$_" } }
@@ -597,6 +727,8 @@ while ($true) {
     # While the quick menu is open over a game it may not get keyboard/controller focus, so we feed it the buttons.
     if ($stream -and $b -ne $prev) { Say @{ type = 'buttons'; value = $b } }
     # Backup for when Steam or Game Bar keeps the Guide button: hold View + Menu for a second.
+    # Screenshot: hold View and press RB (CouchDeck takes it only while a game or another program is in front).
+    if (($b -band 0x0020) -and ($b -band 0x0200) -and -not ($prev -band 0x0200)) { Say @{ type = 'shotcombo' } }
     if (($b -band 0x0030) -eq 0x0030) { $hold++; if ($hold -eq 11) { Say @{ type = 'chord' } } } else { $hold = 0 }
     $prev = $b
   }
@@ -613,10 +745,11 @@ while ($true) {
       if ([CDBox]::On -and $b -ge 0) { $did = [CDBox]::Step(); if ($did) { Say @{ type = 'log'; message = "steam box: $did" } } }
     }
   }
+  $mapping = $false; if ([CDMap]::On) { $mapping = [CDMap]::Step($stream, $b) }
   if ([CDApp]::Drive -and $b -ge 0) { $did = [CDApp]::Step(); if ($did -eq 'keyboard') { Say @{ type = 'appkeyboard' } } }
   if (($tick % 450) -eq 0) { $bat = [CDPad]::Battery(); if ($bat -ne $lastBattery) { $lastBattery = $bat; Say @{ type = 'battery'; value = $bat } } }
   $tick++
-  if ($stream -or [CDBox]::On -or [CDApp]::Active()) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 90 }
+  if ($stream -or [CDBox]::On -or [CDApp]::Active() -or $mapping) { Start-Sleep -Milliseconds 30 } else { Start-Sleep -Milliseconds 90 }
 }
 `;
 
@@ -704,6 +837,7 @@ function fakeReply(cmd) {
   if (cmd.cmd === 'focus') return setTimeout(() => emit({ type: 'focused', ok: true, previous: '0' }), 30);
   // The Discord app: pretend it runs with its window open (screenshots and tests of the quick menu and keyboard).
   if (cmd.cmd === 'app' || cmd.cmd === 'apppause') return;
+  if (cmd.cmd === 'map') { fakeState.map = cmd.on ? cmd : null; return; }
   if (cmd.cmd === 'appwin') return setTimeout(() => emit({ type: 'appwin', id: cmd.id, window: '7', front: false, running: true }), 30);
   if (cmd.cmd === 'appfront') return setTimeout(() => emit({ type: 'appfront', id: cmd.id, ok: true, window: '7' }), 30);
   if (cmd.cmd === 'appkeys') return setTimeout(() => emit({ type: 'appkeys', id: cmd.id, how: 'window', sent: true }), 30);

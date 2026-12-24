@@ -36,6 +36,8 @@
         <span class="search-icon"></span><span class="placeholder">Search your games or the web</span>
         <span class="hint-glyph small" data-glyph="y"></span>
       </div>
+      <!-- Steam friends online: beside the search box, shown only (no focus) -->
+      <div class="friends-box"><div class="friends-label" id="friends-label" hidden>Steam friends online</div><div class="friends" id="friends-row" hidden></div></div>
       <div class="hero-info">
         <div class="hero-source" id="hero-source"></div>
         <h1 id="hero-title"></h1>
@@ -136,6 +138,15 @@
       <div class="setup-items" id="setup-items" data-row="setup"></div>
     </div>
   </div>
+  <!-- Screenshots gallery -->
+  <div class="overlay" id="gallery" hidden>
+    <div class="gallery-panel">
+      <h2>Screenshots <span id="gallery-count"></span></h2>
+      <div class="gallery-grid" id="gallery-grid"></div>
+      <div class="empty" id="gallery-empty" hidden>No screenshots yet. Open the quick menu with the Xbox button and press Y, or in a game hold View and press RB.</div>
+    </div>
+    <div id="shot-view" hidden><img id="shot-img" alt=""><div id="shot-name"></div></div>
+  </div>
   <div class="overlay" id="menu" hidden><div class="menu-panel"><div class="menu-title" id="menu-title"></div><div class="menu-body" id="menu-body" hidden></div><div id="menu-items"></div></div></div>
 
   <!-- Typing in the Discord app: a picture of Discord as it was, behind the keyboard -->
@@ -151,6 +162,12 @@
     </div>
   </div>
 
+  <!-- Ambient screen after a few idle minutes: a big clock over drifting game art -->
+  <div id="idle" hidden>
+    <div class="idle-art"></div><div class="idle-art"></div><div id="idle-wall"></div><div class="idle-shade"></div>
+    <div class="idle-clock"><div id="idle-time"></div><div id="idle-date"></div></div>
+    <div id="idle-game"></div>
+  </div>
   <div id="toast" hidden></div>
   <footer id="hints"></footer>
 
