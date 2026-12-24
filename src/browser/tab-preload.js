@@ -109,10 +109,21 @@ ipcRenderer.on('fakepad:state', (_e, st) => { fakeState = st; });
 ipcRenderer.on('pad:sim', (_e, name) => onButton(name, false));
 
 // ---------- cursor drawing ----------
+// Inline styles a page's own style sheets can't beat (each declaration gets !important).
+function important(el, css) {
+  for (const decl of css.split(';')) {
+    const i = decl.indexOf(':');
+    if (i > 0) el.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim(), 'important');
+  }
+}
 function ensureCursor() {
   if (host && host.isConnected) return;
   host = document.createElement('couchdeck-cursor');
-  host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
+  // Every rule is marked important, and it says outright that it is shown: sites built from web components (new
+  // Reddit) hide every element the page hasn't defined (":not(:defined) { visibility: hidden }") until its script
+  // loads, and this cursor is such an element, so it stayed invisible there.
+  important(host, 'position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;z-index:2147483647;pointer-events:none;' +
+    'display:block;visibility:visible;opacity:1;transform:none;filter:none;clip-path:none;contain:none;');
   const root = host.attachShadow({ mode: 'closed' });
   // Built with DOM calls, not innerHTML: sites that enforce Trusted Types (YouTube, Google) reject innerHTML.
   // Styles are inline on the element, so a page's Content-Security-Policy can't block them either.
@@ -580,6 +591,7 @@ function buildMiniUi() {
   host.setAttribute('popover', 'manual');
   host.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;' +
     'background:transparent;overflow:hidden;z-index:2147483647;display:block;cursor:default;';
+  important(host, 'visibility:visible;opacity:1'); // shown even where the site hides elements it hasn't defined (see ensureCursor)
   const root = host.attachShadow({ mode: 'closed' });
   const shade = document.createElement('div');
   shade.style.cssText = 'position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,0) 38%,rgba(0,0,0,0) 62%,rgba(0,0,0,.45));' +

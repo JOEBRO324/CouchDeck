@@ -315,6 +315,9 @@ fast and idles as lightly as 0.4.25 (measured in Off, On and Extreme performance
   PNGs go to `Pictures\CouchDeck Screenshots`, named after the game or site and the time. **📷 Screenshots** in the
   Library shows them all as a gallery: A to view full screen (left / right for the next), X to delete (to the Recycle
   Bin), Y to open the folder. The gallery uses small copies, so a folder of 4K pictures opens quickly.
+- **Fix: the controller cursor shows on Reddit again.** New Reddit hides every page element its scripts haven't set up
+  yet, and CouchDeck's cursor counted as one, so it never appeared there. The cursor (and the mini player's
+  controls) now always show, whatever a site's style sheets say.
 
 ## What's new in 0.4.25
 
