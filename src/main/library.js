@@ -620,6 +620,42 @@ function removeManual(userData, id) {
   return true;
 }
 
+// Change a game added from the launcher (or by hand in games.json): its name, program and launch options, in place,
+// keeping anything else written for it (cover, hero). Returns the game's id, which follows the name.
+function editManual(userData, id, { name, path: target, args } = {}) {
+  const p = manualGamesPath(userData);
+  let j = null;
+  try { j = JSON.parse(readSafe(p)); } catch { j = null; }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.games)) {
+    throw new Error('Your custom games list (games.json) has a mistake in it, so nothing was changed. Fix it with Edit custom games list in Settings.');
+  }
+  const g = j.games.find((x) => x && `manual:${x.name}` === id);
+  if (!g) throw new Error('That game is no longer in your custom games list');
+  if (name !== undefined) {
+    const clean = String(name || '').trim().slice(0, 80);
+    if (!clean) throw new Error('The name can\'t be empty');
+    if (clean !== String(g.name) && j.games.some((x) => x && x !== g && String(x.name) === clean)) throw new Error(`There is already a game called ${clean}`);
+    g.name = clean;
+  }
+  if (target !== undefined) {
+    if (typeof target !== 'string' || !target.trim()) throw new Error('No program chosen');
+    g.path = target.trim();
+  }
+  if (args !== undefined) g.args = splitArgs(args);
+  fs.writeFileSync(p, JSON.stringify(j, null, 2));
+  return `manual:${g.name}`;
+}
+// A custom game's entry as written (for the Edit menu): { name, path, args } or null.
+function manualEntry(userData, id) {
+  try {
+    const j = JSON.parse(readSafe(manualGamesPath(userData)));
+    const g = (Array.isArray(j.games) ? j.games : []).find((x) => x && `manual:${x.name}` === id);
+    if (!g) return null;
+    const args = Array.isArray(g.args) ? g.args.map(String) : splitArgs(g.args);
+    return { name: String(g.name), path: String(g.path || ''), args: args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ') };
+  } catch { return null; }
+}
+
 function manualGamesPath(userData) { return path.join(userData, 'games.json'); }
 
 function loadManual(userData) {
@@ -733,4 +769,4 @@ async function launch(game) {
   });
 }
 
-module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive };
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, editManual, manualEntry, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive };

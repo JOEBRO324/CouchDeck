@@ -60,3 +60,18 @@ test('outside a scan, a registry read still asks Windows right away', () => {
   library.steamRoots();
   assert.strictEqual(syncRegCalls, 1);
 });
+
+// 0.4.26: editing a custom game from the launcher.
+test('a custom game can be renamed and pointed at another program, keeping its art', () => {
+  const lib = require('../src/main/library');
+  const fs2 = require('fs'), os2 = require('os'), path2 = require('path');
+  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'edit-'));
+  fs2.writeFileSync(path2.join(dir, 'games.json'), JSON.stringify({ games: [{ name: 'Fire Ash', path: 'C:\\Games\\Game.exe', args: [], cover: 'c.jpg' }, { name: 'Other', path: 'x.exe' }] }));
+  const id = lib.editManual(dir, 'manual:Fire Ash', { name: 'Pokémon Fire Ash', path: 'D:\\Fire Ash\\Game.exe', args: '-windowed "a b"' });
+  assert.strictEqual(id, 'manual:Pokémon Fire Ash');
+  const g = JSON.parse(fs2.readFileSync(path2.join(dir, 'games.json'), 'utf8')).games[0];
+  assert.deepStrictEqual(g, { name: 'Pokémon Fire Ash', path: 'D:\\Fire Ash\\Game.exe', args: ['-windowed', 'a b'], cover: 'c.jpg' });
+  assert.deepStrictEqual(lib.manualEntry(dir, id), { name: 'Pokémon Fire Ash', path: 'D:\\Fire Ash\\Game.exe', args: '-windowed "a b"' });
+  assert.throws(() => lib.editManual(dir, id, { name: 'Other' }), /already/);
+  assert.throws(() => lib.editManual(dir, id, { name: '  ' }), /empty/);
+});

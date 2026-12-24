@@ -9,6 +9,10 @@ const gameproc = require('./gameproc');
 const bluetooth = require('./bluetooth');
 const discord = require('./discord');
 const discordApp = require('./discordapp');
+const padmap = require('./padmap');
+const collections = require('./collections');
+const shots = require('./shots');
+const steamfriends = require('./steamfriends');
 const steamstream = require('./steamstream');
 const wol = require('./wol');
 const uninstaller = require('./uninstall');
@@ -86,6 +90,13 @@ const DEFAULT_SETTINGS = {
   playtimeExtra: {}, // Steam games: { base, add } = Steam's total when CouchDeck counted, and the seconds counted since
   favorites: [], // gameIds
   wakePc: null, // { mac, ip, name, auto }: the PC Steam streams from, woken before a Stream game (wol.js)
+  padMaps: {}, // gameId -> controller mapping for a keyboard-only game (padmap.js)
+  shelves: [], // your own shelves of games: [{ id, name, games: [gameId] }] (collections.js)
+  libSort: 'name', // Library order: 'name', 'recent' or 'played'
+  idleMinutes: 5, // the ambient screen (big clock over your game art) after this many idle minutes; 0 = never
+  friendsStrip: true, // Steam friends online on Home (needs steamApiKey)
+  steamApiKey: '', // your own Steam Web API key, only for the friends strip; never put in logs or bug reports
+  screenshotCombo: true, // hold View and press RB in a game for a screenshot
 };
 let settings = { ...DEFAULT_SETTINGS };
 // Performance mode is On in both "On" and "Extreme"; extreme cuts more on top of it.
@@ -108,7 +119,9 @@ function loadSettings() {
   }
   // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-  for (const k of ['recent', 'playtime', 'playtimeExtra']) if (!isObj(settings[k])) settings[k] = {};
+  for (const k of ['recent', 'playtime', 'playtimeExtra', 'padMaps']) if (!isObj(settings[k])) settings[k] = {};
+  settings.shelves = collections.cleanShelves(settings.shelves);
+  settings.libSort = collections.validSort(settings.libSort);
   for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
   // First-run setup: only for a brand-new install; people updating from an older version skip it.
   if (settings.setupDone === undefined) settings.setupDone = existed;
@@ -782,7 +795,7 @@ function readStartup() {
 }
 ipcMain.handle('app:init', () => {
   settings.startWithWindows = readStartup(); // reflect changes made in Task Manager too
-  return { settings, platform: process.platform, version: app.getVersion() };
+  return { settings, platform: process.platform, version: app.getVersion(), devIdleMs: DEV ? Number(process.env.COUCHDECK_IDLE_MS) || 0 : 0 };
 });
 let sourceCounts = {};
 ipcMain.handle('lib:sources', () => ({ ...sourceCounts }));
@@ -856,7 +869,11 @@ ipcMain.handle('lib:addManual', (_e, entry) => {
   if (!entry || typeof entry.path !== 'string' || !entry.path) throw new Error('No program chosen');
   return library.addManual(USER_DATA(), entry);
 });
-ipcMain.handle('lib:removeManual', (_e, id) => library.removeManual(USER_DATA(), String(id)));
+ipcMain.handle('lib:removeManual', (_e, id) => {
+  const ok = library.removeManual(USER_DATA(), String(id));
+  if (ok) { collections.forgetGame(settings, String(id)); saveSettings(); }
+  return ok;
+});
 ipcMain.handle('lib:favorite', (_e, id, on) => {
   const f = new Set(settings.favorites || []);
   if (on) f.add(String(id)); else f.delete(String(id));
@@ -918,6 +935,7 @@ function markRunning(s) {
 function endSession() {
   if (!gameSession) return;
   gameSession = null;
+  syncPadMap();
   discord.setPlaying(null);
   sendUi('game:session', null);
 }
@@ -927,6 +945,7 @@ function watchGame(game, child) {
   bugreport.note('game', `started ${game.name} (${game.source || 'game'})`);
   discord.setPlaying(game, settings.discordPresence !== false); // "Playing <game> via CouchDeck" on Discord
   sendUi('game:session', { id: game.id, name: game.name });
+  syncPadMap();
   if (child) {
     markRunning(s);
     child.once('exit', () => { s.childGone = true; if (gameSession === s) returnToLauncher(); });
@@ -1194,7 +1213,8 @@ function startHelper() {
       bugreport.note('quick', 'Guide button held: power options');
       openPowerMenu();
     } else if (msg.type === 'appkeyboard') openDiscordKeyboard();
-    else if (msg.type === 'ready') syncDiscordDrive();
+    else if (msg.type === 'ready') { syncDiscordDrive(); syncPadMap(); }
+    else if (msg.type === 'shotcombo') { if (settings.screenshotCombo !== false && win && !win.isDestroyed() && !win.isFocused() && !quickVisible()) takeScreenshot('combo'); }
     else if (msg.type === 'boxwin' || msg.type === 'boxgone') steaminstall.helperEvent(msg);
     else if (msg.type === 'battery') sendUi('quick:battery', msg.value || '');
     else if (msg.type === 'audio') { sendUi('quick:audio', msg); if (bt && msg.outputs) bt.audio(msg.outputs); }
@@ -1522,7 +1542,7 @@ ipcMain.handle('quick:state', async () => {
   else if (bt && (radio === null || radio === 'error')) radio = 'unknown';
   const w = wakeView();
   const since = gameSession && gameSession.firstSeen;
-  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, gameId: gameSession ? gameSession.game.id : null, playingMins: since ? Math.floor((Date.now() - since) / 60000) : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null, discordApp: await discordAppQuick() };
+  return { inGame: !!gameSession, game: gameSession ? gameSession.game.name : null, gameId: gameSession ? gameSession.game.id : null, playingMins: since ? Math.floor((Date.now() - since) / 60000) : null, helper: winhelper.isReady(), bt: radio, wake: w ? w.name : null, discordApp: await discordAppQuick(), sleepAt: sleepTimer ? sleepTimer.at : null };
 });
 ipcMain.handle('quick:helperLog', () => {
   const f = winhelper.logPath();
@@ -1976,6 +1996,9 @@ ipcMain.handle('settings:set', (_e, patch) => {
   settings = { ...settings, ...patch };
   if ('theme' in patch) settings.theme = styles.valid(patch.theme);
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
+  if ('shelves' in patch) settings.shelves = collections.cleanShelves(patch.shelves);
+  if ('libSort' in patch) settings.libSort = collections.validSort(patch.libSort);
+  if ('steamApiKey' in patch) settings.steamApiKey = steamfriends.validKey(patch.steamApiKey) ? String(patch.steamApiKey).trim() : '';
   // "Turn on and play" needs CouchDeck to start with Windows, so turning it on turns that on too.
   if (patch.consoleStart === true) settings.startWithWindows = true;
   // ...and turning "Start CouchDeck when the PC turns on" off turns it off too, so it can't come back on by itself later.
@@ -2325,7 +2348,8 @@ ipcMain.on('page:input', (e, ev) => {
   }
 });
 
-ipcMain.handle('sys:power', (_e, action) => {
+ipcMain.handle('sys:power', (_e, action) => powerCommand(action));
+function powerCommand(action) {
   if (process.platform !== 'win32') return false;
   const cmds = {
     shutdown: 'shutdown /s /t 0',
@@ -2336,7 +2360,7 @@ ipcMain.handle('sys:power', (_e, action) => {
   if (action === 'shutdown' || action === 'restart' || action === 'sleep') savePlaytimeNow();
   if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
-});
+}
 ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
 ipcMain.on('app:minimize', () => { endStartGuard(); minimizedByUser = true; if (win) win.minimize(); });
 
@@ -2352,6 +2376,245 @@ function startupClear() {
   onStartupClear();
 }
 ipcMain.on('app:startupClear', () => startupClear());
+
+
+// ---------- 0.4.26: controller mapping for keyboard-only games ----------
+// The running game's mapping goes to the Windows helper, which presses the keys only while that game's own window is
+// in front (padmap.js, winhelper.js CDMap). It's taken away the moment the game session ends.
+let padMapSent = '';
+function syncPadMap() {
+  const s = gameSession;
+  const m = s && padmap.mappable(s.game) ? padmap.helperBinds((settings.padMaps || {})[s.game.id]) : null;
+  const t = m ? gameTargets(s) : null;
+  const cmd = m && gameproc.hasTargets(t)
+    ? { cmd: 'map', on: true, dirs: t.dirs, paths: t.paths, names: t.names, bits: m.binds.map((b) => b[0]), codes: m.binds.map((b) => b[1]), mouseLeft: m.mouseLeft, mouseRight: m.mouseRight, diagLeft: m.diagLeft, diagRight: m.diagRight }
+    : { cmd: 'map', on: false };
+  const sig = JSON.stringify(cmd);
+  if (sig === padMapSent && winhelper.isReady()) return;
+  if (cmd.on) bugreport.note('game', `controller mapping on for ${s.game.name} (${m.binds.length} buttons)`);
+  else if (padMapSent && JSON.parse(padMapSent).on) bugreport.note('game', 'controller mapping off');
+  padMapSent = winhelper.send(cmd) ? sig : '';
+}
+ipcMain.handle('padmap:info', () => ({ buttons: padmap.BUTTONS, keys: padmap.KEY_LIST, sticks: padmap.STICK_MODES, presets: Object.fromEntries(Object.entries(padmap.PRESETS).map(([k, v]) => [k, { name: v.name, desc: v.desc }])) }));
+ipcMain.handle('padmap:get', (_e, id) => padmap.clean((settings.padMaps || {})[String(id)]));
+// change: { preset } | { button, key } | { stick: 'left'|'right', mode } | { on } | { remove: true }
+ipcMain.handle('padmap:set', (_e, id, change = {}) => {
+  id = String(id);
+  const g = games.find((x) => x.id === id);
+  if (!padmap.mappable(g)) throw new Error('This game can\'t have a controller mapping');
+  const cur = (settings.padMaps || {})[id];
+  let next = null;
+  if (change.remove) next = null;
+  else if (change.preset) next = padmap.fromPreset(String(change.preset));
+  else if (change.button) next = padmap.withButton(cur, String(change.button), String(change.key));
+  else if (change.stick) next = padmap.withStick(cur, String(change.stick), String(change.mode));
+  else if ('on' in change) next = { ...(padmap.clean(cur) || padmap.fromPreset('rpg')), on: !!change.on };
+  settings.padMaps = { ...(settings.padMaps || {}) };
+  if (next) settings.padMaps[id] = next; else delete settings.padMaps[id];
+  saveSettings();
+  if (gameSession && gameSession.game.id === id) syncPadMap();
+  return next;
+});
+
+// ---------- 0.4.26: editing custom games with the controller ----------
+ipcMain.handle('lib:manualEntry', (_e, id) => library.manualEntry(USER_DATA(), String(id)));
+ipcMain.handle('lib:editManual', (_e, id, change = {}) => {
+  id = String(id);
+  const patch = {};
+  if (typeof change.name === 'string') patch.name = change.name;
+  if (typeof change.path === 'string') patch.path = change.path;
+  if (typeof change.args === 'string') patch.args = change.args;
+  const newId = library.editManual(USER_DATA(), id, patch);
+  if (newId !== id) { collections.renameGame(settings, id, newId); saveSettings(); }
+  bugreport.note('library', `custom game edited (${Object.keys(patch).join(', ')})`);
+  return { id: newId, settings: { favorites: settings.favorites, shelves: settings.shelves, padMaps: settings.padMaps } };
+});
+// A file picker worked with the controller: drives, then folders, then programs (and, for launch options, any file).
+const PROGRAM = /\.(exe|lnk|url|bat|cmd)$/i;
+ipcMain.handle('files:list', async (_e, dir, { any = false } = {}) => {
+  const list = [];
+  if (!dir) {
+    if (process.platform === 'win32') {
+      for (const c of 'CDEFGHIJKLMNOPQRSTUVWXYZ') { const d = `${c}:\\`; try { await fs.promises.access(d); list.push({ name: d, path: d, dir: true }); } catch { /* no drive */ } }
+      const home = app.getPath('home');
+      for (const k of ['desktop', 'downloads', 'documents']) { try { list.push({ name: path.basename(app.getPath(k)), path: app.getPath(k), dir: true }); } catch { /* none */ } }
+      if (home) list.push({ name: path.basename(home), path: home, dir: true });
+    } else list.push({ name: '/', path: '/', dir: true }, { name: 'Home', path: app.getPath('home'), dir: true });
+    return { dir: '', parent: null, entries: list };
+  }
+  let names = [];
+  try { names = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(`Can't open that folder (${e.code || e.message})`); }
+  for (const d of names) {
+    if (d.name.startsWith('.') || /^\$|^System Volume Information$/i.test(d.name)) continue;
+    const full = path.join(dir, d.name);
+    if (d.isDirectory()) list.push({ name: d.name, path: full, dir: true });
+    else if (any || PROGRAM.test(d.name)) list.push({ name: d.name, path: full, dir: false });
+  }
+  list.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+  const parent = path.dirname(dir) === dir ? '' : path.dirname(dir);
+  return { dir, parent, entries: list.slice(0, 2000) };
+});
+
+// ---------- 0.4.26: shelves and Library order ----------
+ipcMain.handle('lib:shelves', (_e, list) => {
+  settings.shelves = collections.cleanShelves(list);
+  saveSettings();
+  return settings.shelves;
+});
+
+// ---------- 0.4.26: sleep timer ----------
+// From the quick menu: 30, 60 or 90 minutes. A minute before the end CouchDeck says so (with Keep watching), then
+// every video and sound in the web tabs is paused and the PC goes to sleep.
+let sleepTimer = null; // { at, warn, end }
+function clearSleepTimer() {
+  if (!sleepTimer) return;
+  clearTimeout(sleepTimer.warn); clearTimeout(sleepTimer.end);
+  sleepTimer = null;
+}
+function setSleepTimer(mins) {
+  clearSleepTimer();
+  mins = Number(mins) || 0;
+  if (mins > 0) {
+    const ms = (DEV && Number(process.env.COUCHDECK_SLEEP_TIMER_MS)) || mins * 60000; // test hook: a short timer
+    const at = Date.now() + ms;
+    sleepTimer = { at, mins };
+    sleepTimer.warn = setTimeout(() => {
+      bugreport.note('sleep', 'sleep timer: one minute left');
+      // Over a video or the launcher, CouchDeck says so on screen; over a game it doesn't take the screen away.
+      if (!gameSession && win && !win.isDestroyed() && !win.isFocused() && !quickVisible()) bringLauncherForward();
+      sendUi('sleep:warn', { at });
+    }, Math.max(0, ms - 60000));
+    sleepTimer.end = setTimeout(() => { sleepTimer = null; sleepNow('timer'); }, ms);
+    bugreport.note('sleep', `sleep timer set: ${mins} min`);
+  } else bugreport.note('sleep', 'sleep timer off');
+  sendUi('sleep:state', { at: sleepTimer ? sleepTimer.at : null });
+  return sleepTimer ? sleepTimer.at : null;
+}
+async function pauseAllMedia() {
+  const js = 'document.querySelectorAll("video,audio").forEach((m) => { try { m.pause(); } catch (e) {} })';
+  for (const t of [...tabs, discordTab]) {
+    if (!t || !t.view || t.view.webContents.isDestroyed()) continue;
+    for (const f of t.view.webContents.mainFrame.framesInSubtree) { try { await f.executeJavaScript(js); } catch { /* frame gone */ } }
+  }
+}
+async function sleepNow(why) {
+  bugreport.note('sleep', `sleep timer ended (${why}): pausing videos, then sleep`);
+  await pauseAllMedia().catch(() => {});
+  sendUi('sleep:state', { at: null });
+  if (DEV && process.env.COUCHDECK_SLEEP_TIMER_MS) { sendUi('toast', { text: '(Test) The PC would go to sleep now', ms: 4000 }); return; }
+  powerCommand('sleep');
+}
+ipcMain.handle('sleep:set', (_e, mins) => setSleepTimer(mins));
+ipcMain.handle('sleep:state', () => (sleepTimer ? sleepTimer.at : null));
+ipcMain.on('sleep:now', () => { clearSleepTimer(); sleepNow('chosen'); });
+
+// ---------- 0.4.26: screenshots ----------
+// Quick menu > Take a screenshot (any time), or hold View and press RB while a game is in front. Full-size PNGs go
+// to Pictures\CouchDeck Screenshots; small copies for the gallery go in CouchDeck's own folder.
+const shotDir = () => path.join(app.getPath('pictures'), shots.FOLDER_NAME);
+const shotThumbDir = () => path.join(USER_DATA(), 'shot-thumbs');
+let shotBusy = false;
+async function captureFull() {
+  const { desktopCapturer } = require('electron');
+  const d = launcherDisplay();
+  const w = Math.round(d.size.width * d.scaleFactor), h = Math.round(d.size.height * d.scaleFactor);
+  const sources = await withTimeout(desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } }), 8000, 'The screenshot');
+  const src = sources.find((x) => String(x.display_id) === String(d.id)) || sources[0];
+  if (!src || src.thumbnail.isEmpty()) throw new Error('Windows gave an empty picture');
+  return src.thumbnail;
+}
+function shotLabel() {
+  if (gameSession && (!win || !win.isFocused())) return gameSession.game.name;
+  if (browserVisible && activeTab && activeTab.view) { try { return siteOf(activeTab.view.webContents.getURL()) || 'Web'; } catch { return 'Web'; } }
+  return 'CouchDeck';
+}
+async function takeScreenshot(from) {
+  if (shotBusy || !win || win.isDestroyed()) return;
+  shotBusy = true;
+  try {
+    if (from === 'overlay' && quickVisible()) { quickWin.webContents.send('quick:hide'); hideQuickMenu(); await wait(gameSession && quickOverGame ? 500 : 350); }
+    else if (from === 'launcher') await wait(350); // the quick menu's closing fade
+    const label = shotLabel();
+    let img;
+    if (DEV && process.env.COUCHDECK_FAKE_SHOT) img = await win.webContents.capturePage(); // test hook: no screen capture in the cloud
+    else img = await captureFull();
+    const dir = shotDir();
+    await fs.promises.mkdir(dir, { recursive: true });
+    const file = path.join(dir, shots.freeName(dir, shots.fileName(label)));
+    await fs.promises.writeFile(file, img.toPNG());
+    await fs.promises.mkdir(shotThumbDir(), { recursive: true });
+    const sz = img.getSize();
+    await fs.promises.writeFile(shots.thumbFor(shotThumbDir(), file), img.resize({ width: Math.min(480, sz.width), quality: 'good' }).toJPEG(80));
+    bugreport.note('shot', `screenshot saved (${from})`);
+    sendUi('shot:saved', { name: path.basename(file), overGame: !!(gameSession && !win.isFocused()) });
+  } catch (e) {
+    bugreport.note('shot', `screenshot failed: ${e.message}`);
+    sendUi('toast', { text: `Couldn't take the screenshot: ${e.message}`, ms: 4000 });
+  } finally { shotBusy = false; }
+}
+ipcMain.on('shot:take', (_e, from) => takeScreenshot(from === 'overlay' ? 'overlay' : 'launcher'));
+ipcMain.handle('shot:list', async () => {
+  const list = shots.list(shotDir());
+  const { pathToFileURL } = require('url');
+  const out = [];
+  for (const x of list) {
+    const thumb = shots.thumbFor(shotThumbDir(), x.file);
+    if (!fs.existsSync(thumb)) { // taken elsewhere, or before the copy was made: make it now
+      try { const { nativeImage } = require('electron'); const im = nativeImage.createFromPath(x.file); if (!im.isEmpty()) { await fs.promises.mkdir(shotThumbDir(), { recursive: true }); await fs.promises.writeFile(thumb, im.resize({ width: Math.min(480, im.getSize().width) }).toJPEG(80)); } } catch { /* shown without a picture */ }
+    }
+    out.push({ file: x.file, name: x.name, at: x.at, thumb: fs.existsSync(thumb) ? pathToFileURL(thumb).href : '', url: pathToFileURL(x.file).href });
+  }
+  return { folder: shotDir(), list: out };
+});
+ipcMain.handle('shot:delete', async (_e, file) => {
+  if (!shots.inside(shotDir(), file)) return false;
+  await shell.trashItem(file).catch(() => fs.promises.unlink(file));
+  try { await fs.promises.unlink(shots.thumbFor(shotThumbDir(), file)); } catch { /* none */ }
+  bugreport.note('shot', 'screenshot deleted');
+  return true;
+});
+ipcMain.handle('shot:folder', () => { endStartGuard(); return shell.openPath(shotDir()); });
+
+// ---------- 0.4.26: Steam friends online (Home) ----------
+// Only while Home could show it: never during a game, never in Extreme performance mode, at most every 3 minutes.
+let friendsCache = { at: 0, data: null, error: '' };
+let friendsJob = null;
+async function getJson(url) {
+  const { net } = require('electron');
+  const r = await withTimeout(net.fetch(url, { headers: { Accept: 'application/json' } }), 10000, 'Steam');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+async function friendsNow(force) {
+  if (settings.friendsStrip === false || extremeMode() || gameSession) return { off: true };
+  if (!steamfriends.validKey(settings.steamApiKey)) return { needKey: true };
+  if (DEV && process.env.COUCHDECK_FAKE_FRIENDS) { try { return { friends: JSON.parse(fs.readFileSync(process.env.COUCHDECK_FAKE_FRIENDS, 'utf8')), at: Date.now() }; } catch (e) { return { error: e.message }; } }
+  if (!force && friendsCache.at && Date.now() - friendsCache.at < 180000) return friendsCache.data ? { ...friendsCache.data, at: friendsCache.at } : { error: friendsCache.error };
+  if (!friendsJob) {
+    friendsJob = (async () => {
+      try {
+        const steamId = steamfriends.findSteamId(library.steamRoots(), library.parseVdf);
+        const data = await steamfriends.fetchOnline({ key: settings.steamApiKey, steamId, getJson });
+        friendsCache = { at: Date.now(), data, error: '' };
+      } catch (e) {
+        friendsCache = { at: Date.now(), data: null, error: e.message };
+        bugreport.note('friends', `Steam friends: ${e.message}`);
+      }
+    })().finally(() => { friendsJob = null; });
+  }
+  await friendsJob;
+  return friendsCache.data ? { ...friendsCache.data, at: friendsCache.at } : { error: friendsCache.error };
+}
+ipcMain.handle('friends:get', (_e, force) => friendsNow(!!force));
+ipcMain.handle('friends:key', (_e, key) => {
+  const k = String(key || '').trim();
+  if (k && !steamfriends.validKey(k)) throw new Error('That doesn\'t look like a Steam Web API key (32 letters and numbers)');
+  settings.steamApiKey = k;
+  saveSettings();
+  friendsCache = { at: 0, data: null, error: '' };
+  bugreport.note('friends', k ? 'Steam Web API key saved' : 'Steam Web API key removed');
+  return !!k;
+});
 
 app.on('will-quit', () => { savePlaytimeNow(); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); });
 app.on('second-instance', (_e, argv) => { if (gamebar.isLinkStart(argv)) return; if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

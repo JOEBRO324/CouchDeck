@@ -41,6 +41,12 @@
       if (!q.outputs.length) list.push({ key: 'none', label: 'No sound outputs found', run: () => {} });
       return list;
     }
+    // Sleep timer: how long until CouchDeck pauses the videos and puts the PC to sleep.
+    if (mode === 'sleep') {
+      list.push({ key: 's:0', label: 'Off', value: q.sleepAt ? '' : '✓', run: () => setSleep(0) });
+      for (const m of [30, 60, 90]) list.push({ key: 's:' + m, label: `${m} minutes`, run: () => setSleep(m) });
+      return list;
+    }
     if (mode === 'close') {
       list.push({ key: 'close:yes', label: 'Close game', value: closeInfo.what || '', danger: true, run: () => closeGame('polite') });
       list.push({ key: 'close:no', label: 'Cancel', run: () => backToMain('closegame') });
@@ -78,6 +84,8 @@
         list.push({ key: 'ddeafen', label: 'Deafen or undeafen', value: q.dSent === 'deafen' ? q.dNote : 'Discord', run: () => discordKeys('deafen') });
       }
     }
+    list.push({ key: 'sleep', label: 'Sleep timer', value: sleepText(), run: () => { mode = 'sleep'; focus = 0; renderedKeys = []; render(); } });
+    list.push({ key: 'shot', label: 'Take a screenshot', value: 'Y', run: shot });
     list.push({ key: 'home', label: 'Open CouchDeck', run: () => goto('home') });
     list.push({ key: 'report', label: 'Report a bug', value: 'Screenshot + log', run: report });
     list.push({ key: 'power', label: 'Power options', run: () => goto('power') });
@@ -90,9 +98,9 @@
     $('#game').textContent = q.inGame && q.game ? `Playing ${q.game}${q.playingMins >= 1 ? '  ·  ' + minsText(q.playingMins) : ''}` : '';
     const bv = mode === 'bt' ? window.BtView.view(btState, btUi) : null;
     const ct = closeText();
-    $('#title').textContent = mode === 'output' ? 'Play sound on' : bv ? bv.title : ct ? ct.title : '';
+    $('#title').textContent = mode === 'output' ? 'Play sound on' : mode === 'sleep' ? 'Sleep timer' : bv ? bv.title : ct ? ct.title : '';
     const note = $('#note');
-    note.textContent = bv ? bv.note : ct ? ct.note : '';
+    note.textContent = bv ? bv.note : ct ? ct.note : mode === 'sleep' ? 'Videos pause and the PC goes to sleep when the time is up. You get a minute\'s warning first.' : '';
     if (bv && bv.pin) { const p = document.createElement('span'); p.className = 'pin'; p.textContent = bv.pin; note.appendChild(p); }
     renderBattery();
     const box = $('#items');
@@ -123,6 +131,7 @@
     const hint = (color, glyph, text) => { const s = document.createElement('span'); const b = document.createElement('b'); b.style.background = color; b.textContent = glyph; s.append(b, text); hints.appendChild(s); };
     hint('#3fb950', 'A', 'Select');
     if (mode === 'main' && q.helper) hint('#59606e', '↔', 'Adjust');
+    if (mode === 'main') hint('#d4a72c', 'Y', 'Screenshot');
     if (mode !== 'closing') hint('#e5534b', 'B', mode === 'main' ? 'Close' : 'Back');
     mark();
   }
@@ -133,6 +142,22 @@
     });
   }
 
+  function sleepText() {
+    if (!q.sleepAt) return 'Off';
+    const left = Math.max(1, Math.ceil((q.sleepAt - Date.now()) / 60000));
+    return `${left} min left`;
+  }
+  function setSleep(m) {
+    deck.sleepTimer.set(m).then((at) => { q.sleepAt = at; backToMain('sleep'); });
+  }
+  // Take a screenshot: this menu goes away first, then CouchDeck takes the picture of what's behind it.
+  function shot() {
+    stopRepeats();
+    if (mode === 'bt') { deck.bt.close(); mode = 'main'; }
+    isOpen = false;
+    document.body.classList.remove('open');
+    deck.shots.take('overlay');
+  }
   function minsText(m) {
     const h = Math.floor(m / 60), r = m % 60;
     return h ? `${h} h${r ? ` ${r} min` : ''}` : `${r} min`;
@@ -333,6 +358,8 @@
     if (name === 'down') { focus = (focus + 1) % list.length; btMoved = mode === 'bt'; mark(); return; }
     const cur = list[focus];
     if (mode === 'bt' && (name === 'b' || name === 'start')) { btAct(window.BtView.backAct(btState, btUi)); return; }
+    if (mode === 'sleep' && (name === 'b' || name === 'start')) { backToMain('sleep'); return; }
+    if (mode === 'main' && name === 'y') { shot(); return; }
     if (CLOSE_MODES.includes(mode) && (name === 'b' || name === 'start')) { if (mode !== 'closing') backToMain('closegame'); return; }
     if (mode === 'closing' && name === 'a') return;
     if (name === 'left' || name === 'right') {
