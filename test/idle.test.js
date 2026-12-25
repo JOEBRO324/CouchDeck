@@ -40,6 +40,7 @@ test('the hands point the right way', () => {
 
 test('the launcher loads the looks before app.js, and nothing of the old ones is left', () => {
   const html = read('renderer/index.html');
-  assert.ok(html.indexOf('idle.js') > 0 && html.indexOf('idle.js') < html.indexOf('app.js') && html.indexOf('idleroom.js') < html.indexOf('app.js'));
+  assert.ok(html.indexOf('idle.js') > 0 && html.indexOf('idle.js') < html.indexOf('app.js'));
+  assert.ok(!html.includes('idleroom.js') && fs.existsSync(path.join(__dirname, '../src/renderer/idleroom.js')), 'the room is loaded only when it is shown');
   for (const f of ['renderer/index.html', 'renderer/styles.css', 'renderer/app.js']) assert.doesNotMatch(read(f), /idle-art|idle-wall|idle-game|slideshow/i, f);
 });

@@ -284,11 +284,9 @@
     };
   }
 
-  function build(box, o) {
+  // room: the element to draw in, sized 16:9 (idle.js, styles.css).
+  function build(room, o) {
     ramps = ramps || Object.fromEntries(Object.entries(RAMPS).map(([k, v]) => [k, v.map(rgb)]));
-    const room = document.createElement('div');
-    room.className = 'room';
-    box.appendChild(room);
     const layer = ({ x, y, w, h }) => {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
@@ -303,14 +301,12 @@
     wet.putImageData(pour(20), 0, 0);
     pet.putImageData(cats[0], 0, 0);
     hot.putImageData(puffs[0], 0, 0);
-    const every = o.level === 'extreme' ? 0 : o.level === 'on' ? 200 : 100;
     let breath = 0, puff = 0;
     return {
       minute(d) { clockAndCalendar(main, d, o.date); },
-      every,
       beat(d) {
         const t = d.getTime();
-        wet.putImageData(pour(every / 100), 0, 0);
+        wet.putImageData(pour(o.level === 'on' ? 2 : 1), 0, 0);
         const b = Math.floor(t / 1900) % 2, s = Math.floor(t / 700) % 4;
         if (b !== breath) { breath = b; pet.putImageData(cats[b], 0, 0); }
         if (s !== puff) { puff = s; hot.putImageData(puffs[s], 0, 0); }

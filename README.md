@@ -272,6 +272,8 @@ Settings > **Ambient screen when idle** > **Look**, and **Preview it now** shows
   the black clock. The options that only those had (clock, game name, where the art comes from, picture speed) are gone.
 - The clocks shift a few pixels each minute so they can't mark an OLED TV. In Extreme performance mode nothing flips,
   fades or falls: the time just changes.
+- While it's up, the moving background behind it rests, so it uses less power than before with Performance mode Off.
+- Fixed: on a keyboard, the key that woke the ambient screen also did its usual job (Esc went Home).
 
 ## What's new in 0.4.28
 

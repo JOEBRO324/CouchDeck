@@ -2723,7 +2723,7 @@
   // After a few minutes with nothing pressed on Home, the Library or Settings (never over a web page, a video or
   // a game), one of the looks in idle.js. Any button, key or mouse move wakes it.
   const LOOKS = window.IdleLooks.LOOKS;
-  const idle = { last: Date.now(), on: false, stop: null, gone: null };
+  const idle = { last: Date.now(), on: false, stop: null, gone: null, cover: null };
   function idleBlocked() {
     return !state.booted || state.view === 'browser' || !!runningGame || document.hidden || !document.hasFocus()
       || window.OSK.isOpen || state.overlay === 'setup' || (window.Intro && window.Intro.active);
@@ -2744,6 +2744,8 @@
     idle.stop = window.IdleLooks.open(el, { ...idleOpts(), level: perfLevel() });
     requestAnimationFrame(() => { if (idle.on) el.classList.add('open'); });
     step(preview ? 'Ambient screen (preview)' : 'Ambient screen');
+    // Once it covers the screen, what's behind it (the style's moving background) stops until it goes away.
+    idle.cover = setTimeout(() => { if (idle.on) document.body.classList.add('idle-up'); }, 600);
   }
   function clearIdle() {
     clearTimeout(idle.gone);
@@ -2755,11 +2757,13 @@
     idle.last = Date.now();
     if (!idle.on) return false;
     idle.on = false;
+    clearTimeout(idle.cover);
+    document.body.classList.remove('idle-up');
     $('#idle').classList.remove('open');
     idle.gone = setTimeout(clearIdle, 450);
     return true;
   }
-  for (const ev of ['keydown', 'mousedown', 'wheel']) window.addEventListener(ev, () => { if (idle.on) hideIdle(); else idle.last = Date.now(); }, true);
+  for (const ev of ['keydown', 'mousedown', 'wheel']) window.addEventListener(ev, (e) => { if (idle.on) { hideIdle(); e.stopImmediatePropagation(); if (ev === 'keydown') e.preventDefault(); } else idle.last = Date.now(); }, true);
   window.addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY)) { if (idle.on) hideIdle(); else idle.last = Date.now(); } }, true);
   setInterval(idleTick, 5000);
   // Settings > Ambient screen when idle: when it starts, which look, and the date.

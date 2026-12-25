@@ -156,7 +156,24 @@
       };
     },
 
-    room(box, o) { return root.IdleRoom.build(box, o); },
+    // Its drawing code (idleroom.js) is loaded the first time it's shown, so it costs nothing when CouchDeck starts.
+    room(box, o) {
+      const place = make('room', box);
+      let room = null;
+      const go = () => { if (place.isConnected && !room) { room = root.IdleRoom.build(place, o); room.minute(new Date()); } };
+      if (root.IdleRoom) go();
+      else {
+        const s = document.createElement('script');
+        s.src = 'idleroom.js';
+        s.onload = () => { s.remove(); go(); };
+        document.head.appendChild(s);
+      }
+      return {
+        minute(d) { if (room) room.minute(d); },
+        every: o.level === 'extreme' ? 0 : o.level === 'on' ? 200 : 100,
+        beat(d) { if (room) room.beat(d); },
+      };
+    },
   };
   // The clocks shift a few pixels each minute, so hours of standing still can't mark an OLED TV.
   function nudge(el) { el.style.transform = `translate(${(Math.random() * 3 - 1.5).toFixed(2)}rem, ${(Math.random() * 3 - 1.5).toFixed(2)}rem)`; }
