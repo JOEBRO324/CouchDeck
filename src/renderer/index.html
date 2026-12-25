@@ -162,12 +162,8 @@
     </div>
   </div>
 
-  <!-- Ambient screen after a few idle minutes: a big clock over drifting game art -->
-  <div id="idle" hidden>
-    <div class="idle-art"></div><div class="idle-art"></div><div id="idle-wall"></div><div class="idle-shade"></div>
-    <div class="idle-clock"><div id="idle-time"></div><div id="idle-date"></div></div>
-    <div id="idle-game"></div>
-  </div>
+  <!-- Ambient screen after a few idle minutes: idle.js draws the chosen look in here -->
+  <div id="idle" hidden></div>
   <div id="toast" hidden></div>
   <footer id="hints"></footer>
 
@@ -177,6 +173,8 @@
   <script src="osk.js"></script>
   <script src="btview.js"></script>
   <script src="stylelist.js"></script>
+  <script src="idle.js"></script>
+  <script src="idleroom.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

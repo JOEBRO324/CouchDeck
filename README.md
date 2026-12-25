@@ -257,6 +257,22 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.29
+
+The ambient screen has a new set of looks. The black clock stays, and the ones built on game art are gone. Pick one in
+Settings > **Ambient screen when idle** > **Look**, and **Preview it now** shows it full screen.
+
+- **Black clock** (it was called Night): just the time, dim, on a black screen. It moves a little each minute.
+- **Flip clock**: two big cards like an old bedside clock. The cards fall over when the minute changes.
+- **Word clock**: the time in words, "It's quarter past nine", to the nearest five minutes.
+- **Analog clock**: a round clock with a second hand, and the day and date to its right.
+- **Couch room**: a pixel art living room on a rainy night, with CouchDeck's own couch. The clock on the wall shows the
+  real time and the calendar the real date. Rain runs down the window, the cat breathes and the mug steams.
+- The date can be turned off on every look. If you had Game art, Cover wall, Big clock or Slideshow picked, you now get
+  the black clock. The options that only those had (clock, game name, where the art comes from, picture speed) are gone.
+- The clocks shift a few pixels each minute so they can't mark an OLED TV. In Extreme performance mode nothing flips,
+  fades or falls: the time just changes.
+
 ## What's new in 0.4.28
 
 - **Quick menu:** it scrolls. With everything it lists now, its last rows ran off the bottom of the screen, where you
