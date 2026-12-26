@@ -26,6 +26,7 @@ const steaminstall = require('./steaminstall');
 const miniplayer = require('./miniplayer');
 const gamebar = require('./gamebar');
 const styles = require('../renderer/stylelist'); // Settings > Style ids
+const idleLooks = require('../renderer/idle'); // ambient screen looks
 // Main-process console output also goes into the bug report log (a short list in memory, see bugreport.js).
 bugreport.hookConsole();
 
@@ -93,8 +94,8 @@ const DEFAULT_SETTINGS = {
   padMaps: {}, // gameId -> controller mapping for a keyboard-only game (padmap.js)
   shelves: [], // your own shelves of games: [{ id, name, games: [gameId] }] (collections.js)
   libSort: 'name', // Library order: 'name', 'recent' or 'played'
-  idleMinutes: 5, // the ambient screen (big clock over your game art) after this many idle minutes; 0 = never
-  idle: { style: 'art', clock: true, date: true, name: true, source: 'recent', every: 20 }, // how the ambient screen looks
+  idleMinutes: 5, // the ambient screen (a clock) after this many idle minutes; 0 = never
+  idle: { style: idleLooks.DEFAULT, date: true }, // which ambient screen (renderer/idle.js), and whether it shows the date
   friendsStrip: true, // Steam friends online on Home (needs steamApiKey)
   steamApiKey: '', // your own Steam Web API key, only for the friends strip; never put in logs or bug reports
   screenshotCombo: true, // hold View and press RB in a game for a screenshot
@@ -121,7 +122,7 @@ function loadSettings() {
   // A hand-edited file with a wrong kind of value (e.g. "recent": null) used to break the Library scan every time.
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   for (const k of ['recent', 'playtime', 'playtimeExtra', 'padMaps']) if (!isObj(settings[k])) settings[k] = {};
-  if (!isObj(settings.idle)) settings.idle = { ...DEFAULT_SETTINGS.idle };
+  settings.idle = idleLooks.clean(settings.idle); // a look from 0.4.26-0.4.28 that's gone becomes the black clock
   settings.shelves = collections.cleanShelves(settings.shelves);
   settings.libSort = collections.validSort(settings.libSort);
   for (const k of ['favorites', 'hiddenSources', 'webShortcuts']) if (!Array.isArray(settings[k])) settings[k] = [...DEFAULT_SETTINGS[k]];
@@ -2000,6 +2001,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('screenshotCombo' in (patch || {})) setImmediate(syncPadMap); // a running game's mapping lets RB through again (or not)
   if ('theme' in patch) settings.theme = styles.valid(patch.theme);
   if ('webShortcuts' in patch) settings.webShortcuts = cleanShortcuts(patch.webShortcuts);
+  if ('idle' in patch) settings.idle = idleLooks.clean(patch.idle);
   if ('shelves' in patch) settings.shelves = collections.cleanShelves(patch.shelves);
   if ('libSort' in patch) settings.libSort = collections.validSort(patch.libSort);
   if ('steamApiKey' in patch) settings.steamApiKey = steamfriends.validKey(patch.steamApiKey) ? String(patch.steamApiKey).trim() : '';
