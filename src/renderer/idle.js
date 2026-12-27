@@ -1,10 +1,11 @@
-// The looks of the ambient screen (Settings > Ambient screen when idle): four clocks and a pixel art living room.
-// app.js decides when it shows and hides; this file only draws. Everything is made when it opens and thrown away
+// The looks of the ambient screen (Settings > Ambient screen when idle): four clocks, an OLED screen
+// saver and a pixel art living room. app.js decides when it shows and hides; this file only draws. Everything is made when it opens and thrown away
 // when it closes, and nothing here runs in between. Shared with the main process and the tests (require), so a
 // saved look that no longer exists lands on one that does.
 //
 // How often each look wakes up (level: 'off' | 'on' | 'extreme' performance mode):
 //   black, flip, word: once a minute. analog: once a second for the second hand (Extreme has none: once a minute).
+//   oled: 20 times a second (On: 10), only the few pixels that are lit. Extreme: once a minute, nothing moves.
 //   room: rain 10 times a second (On: 5), drawn on a canvas of 84 x 60 pixels. Extreme: a still picture.
 (function (root) {
   const LOOKS = {
@@ -12,6 +13,7 @@
     flip: ['Flip clock', 'like an old bedside one, flips each minute'],
     word: ['Word clock', '“It’s quarter past nine”'],
     analog: ['Analog clock', 'with the day and date beside it'],
+    oled: ['OLED screen saver', 'fireflies on pure black that form the time'],
     room: ['Couch room', 'pixel art, a rainy night, a real clock on the wall'],
   };
   const DEFAULT = 'night';
@@ -156,25 +158,27 @@
       };
     },
 
-    // Its drawing code (idleroom.js) is loaded the first time it's shown, so it costs nothing when CouchDeck starts.
-    room(box, o) {
-      const place = make('room', box);
-      let room = null;
-      const go = () => { if (place.isConnected && !room) { room = root.IdleRoom.build(place, o); room.minute(new Date()); } };
-      if (root.IdleRoom) go();
-      else {
-        const s = document.createElement('script');
-        s.src = 'idleroom.js';
-        s.onload = () => { s.remove(); go(); };
-        document.head.appendChild(s);
-      }
-      return {
-        minute(d) { if (room) room.minute(d); },
-        every: o.level === 'extreme' ? 0 : o.level === 'on' ? 200 : 100,
-        beat(d) { if (room) room.beat(d); },
-      };
-    },
+    oled(box, o) { return late(box, o, 'idleoled.js', 'IdleOled', o.level === 'extreme' ? 0 : o.level === 'on' ? 100 : 50); },
+    room(box, o) { return late(make('room', box), o, 'idleroom.js', 'IdleRoom', o.level === 'extreme' ? 0 : o.level === 'on' ? 200 : 100); },
   };
+  // A look with its own file, loaded the first time it's shown, so it costs nothing when CouchDeck starts.
+  function late(place, o, file, name, every) {
+    let look = null, gone = false;
+    const go = () => { if (!look && !gone) { look = root[name].build(place, o); look.minute(new Date()); } };
+    if (root[name]) go();
+    else {
+      const s = document.createElement('script');
+      s.src = file;
+      s.onload = () => { s.remove(); go(); };
+      document.head.appendChild(s);
+    }
+    return {
+      minute(d) { if (look) look.minute(d); },
+      every,
+      beat(d) { if (look) look.beat(d); },
+      end() { gone = true; },
+    };
+  }
   // The clocks shift a few pixels each minute, so hours of standing still can't mark an OLED TV.
   function nudge(el) { el.style.transform = `translate(${(Math.random() * 3 - 1.5).toFixed(2)}rem, ${(Math.random() * 3 - 1.5).toFixed(2)}rem)`; }
 
@@ -195,10 +199,10 @@
       timer = setTimeout(run, Math.min(step - (now % step) + 5, 20000));
     };
     run();
-    return () => { stopped = true; clearTimeout(timer); el.replaceChildren(); };
+    return () => { stopped = true; clearTimeout(timer); if (look.end) look.end(); el.replaceChildren(); };
   }
 
-  const api = { LOOKS, DEFAULT, valid, clean, words, angles, open };
+  const api = { LOOKS, DEFAULT, valid, clean, words, angles, timeParts, dateText, open };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.IdleLooks = api;
 })(typeof window !== 'undefined' ? window : globalThis);

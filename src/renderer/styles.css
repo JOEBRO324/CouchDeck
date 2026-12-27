@@ -552,6 +552,8 @@ body.idle-up > :not(#idle), body.idle-up > :not(#idle) *, body.idle-up > :not(#i
 .analog-face .pin { fill: var(--accent); }
 .analog-day { color: #d3cdc1; font-size: 6.4rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
 .analog-date { font-size: 3.4rem; font-weight: 500; color: rgba(233,228,218,.55); margin-top: .6rem; }
+/* OLED screen saver */
+.oled { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Couch room: 320 x 180 pixels, filling the screen */
 .room { position: absolute; left: 50%; top: 50%; width: max(100vw, 177.78vh); aspect-ratio: 16 / 9; transform: translate(-50%, -50%); }
 .room canvas { position: absolute; image-rendering: pixelated; }
