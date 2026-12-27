@@ -1712,7 +1712,7 @@
         ? { key: 'update', label: `Updating to ${upd.label}…`, desc: upd.text, value: `${upd.pct}%`, run: () => showUpdateProgress() }
         : { key: 'update', label: 'Check for updates', desc: 'Downloads the newest version from GitHub (or uses a newer zip or setup in Downloads)', value: state.version ? `v${state.version}` : '', run: () => checkUpdate(true) },
       { label: 'Add a game or emulator', desc: 'Any program on this PC, with optional launch options (e.g. a ROM)', value: '+', run: () => addGameFlow() },
-      { label: 'Ambient screen when idle', desc: 'A clock or a cozy room after a few minutes with nothing pressed (never over a video or a game). Five looks to pick from', value: Number(s.idleMinutes) ? `${s.idleMinutes} min` : 'Off', run: () => idleMenu() },
+      { label: 'Ambient screen when idle', desc: 'A clock, a cozy room or an OLED screen saver after a few minutes with nothing pressed (never over a video or a game). Six looks to pick from', value: Number(s.idleMinutes) ? `${s.idleMinutes} min` : 'Off', run: () => idleMenu() },
       { label: 'Steam friends on Home', desc: s.extremePerformance ? 'Off while extreme performance mode is on' : s.steamApiKey ? 'Who\'s online on Steam and what they\'re playing' : 'Needs your own free Steam Web API key. A: set it up', value: s.extremePerformance ? 'Off' : s.friendsStrip !== false && s.steamApiKey ? 'On' : 'Off', run: () => (s.extremePerformance ? extremeNote() : friendsMenu()) },
       { label: 'Screenshots', desc: 'Quick menu > Take a screenshot (or Y there). In a game, hold View and press RB. Saved in Pictures > CouchDeck Screenshots', value: '›', run: () => openMenu('Screenshots', [
         { label: 'See your screenshots', run: () => later(() => openGallery()) },

@@ -109,6 +109,31 @@
     }
   }
 
+  // The plant on the bookshelf: a pothos. Broad leaves crowd over the pot, and two vines hang down the shelf's sides.
+  function pothos(p) {
+    // One leaf from its stalk end (x, y): dir is where its tip points (degrees, 0 = right, 90 = down).
+    const leaf = (x, y, dir, len, wide, bias) => {
+      const a = dir * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a);
+      const half = (t) => (t < 0 || t > 1 ? -1 : wide * Math.sqrt(Math.min(1, t * 4.5)) * (1 - t) ** 0.7);
+      for (let j = Math.floor(y - len); j <= y + len; j++) for (let i = Math.floor(x - len); i <= x + len; i++) {
+        const dx = i - x, dy = j - y, along = dx * ux + dy * uy, side = dx * uy - dy * ux, w = half(along / len);
+        if (Math.abs(side) > w) continue;
+        const rib = Math.abs(side) < 0.5 && along > 0.8 && along < len - 1.2;
+        const up = -(side * -ux) / (wide || 1); // the half that faces up catches the light
+        p.lit(i, j, 'leaf', bias + (rib ? 1.5 : up * 0.9));
+      }
+    };
+    const vine = (pts, bias) => { for (let k = 1; k < pts.length; k++) { const [x0, y0] = pts[k - 1], [x1, y1] = pts[k], n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 0; i <= n; i++) p.lit(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), 'leaf', bias); } };
+    // The back of the bunch, then the pot, then the vines and the leaves in front of it
+    for (const [x, y, d, l, w] of [[22, 66, -90, 12, 3.4], [20, 66, -125, 11, 3.2], [25, 66, -55, 11, 3.2], [18, 68, -160, 9, 3], [27, 68, -20, 9, 3]]) leaf(x, y, d, l, w, 0.9);
+    p.round(17, 68, 12, 8, 2, 'pot', 1.8);
+    p.rect(16, 67, 14, 2, 'pot', 2.6);
+    vine([[18, 66], [13, 69], [11, 74], [11, 84], [12, 91]], 1.6);
+    vine([[27, 66], [32, 69], [34, 74], [34, 81]], 1.6);
+    for (const [x, y, d, l, w] of [[11, 73, 150, 6, 2.2], [11, 78, 35, 6, 2.2], [11, 83, 145, 6, 2.2], [12, 89, 80, 6, 2.2], [34, 73, 30, 6, 2.2], [34, 78, 140, 6, 2.2], [34, 80, 70, 6, 2.2]]) leaf(x, y, d, l, w, 2.3);
+    for (const [x, y, d, l, w] of [[19, 65, -165, 9, 2.9], [26, 65, -15, 9, 2.9], [21, 66, -110, 9, 2.8], [25, 66, -72, 8, 2.8], [20, 65, 140, 7, 2.5], [25, 65, 50, 7, 2.5], [22, 63, 95, 7, 2.7]]) leaf(x, y, d, l, w, 2.5);
+  }
+
   function paint() {
     const p = painter(0, 0, W, H), r = dice(4242);
     // Wall (a faint stripe in the wallpaper), skirting board, floorboards
@@ -140,8 +165,7 @@
     }
     p.rect(26, 114, 9, 7, 'dark', 2); p.rect(27, 115, 7, 4, 'teal', 1.6); p.flat(33, 120, rgb('#b4524a')); // a little old console
     p.rect(11, 146, 3, 4, 'wood', 0); p.rect(33, 146, 3, 4, 'wood', 0);
-    p.round(17, 69, 11, 7, 2, 'pot', 1.4);
-    for (const [x, y] of [[15, 67], [18, 64], [22, 62], [26, 64], [30, 67], [13, 70], [31, 71], [12, 74], [32, 76], [11, 78], [32, 80], [33, 84]]) { p.lit(x, y, 'leaf', 2.4); p.lit(x + 1, y, 'leaf', 3); p.lit(x, y + 1, 'leaf', 1.6); p.lit(x + 1, y + 1, 'leaf', 2); p.lit(x, y + 2, 'leaf', 1); }
+    pothos(p);
     p.rect(9, 28, 26, 22, 'wood', 1.5);
     p.rect(11, 30, 22, 18, 'blue', (x, y) => 2.4 - (y - 30) / 9);
     p.oval(26, 35, 2.6, 2.6, (x, y) => p.lit(x, y, 'paper', 2.6));

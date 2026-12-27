@@ -257,6 +257,17 @@ To keep reports private and light: web addresses are cut down to the site name, 
 token is hidden, web pages' own messages (Discord chats, sign-ins) are never recorded, and there's no screenshot when
 Discord is on screen (its own section, or discord.com in a web tab). The log is a short list kept in memory and nothing is written until you save a report.
 
+## What's new in 0.4.30
+
+- **A screen saver for OLED TVs and monitors.** Fireflies wander on a pure black screen, gather into the time, carry it
+  slowly across the screen and scatter again, and the next time it shows up somewhere else. Pick it in Settings >
+  **Ambient screen when idle** > **Look** > **OLED screen saver**. **Preview it now** shows it full screen.
+- How it protects an OLED: about 97% of the screen is completely off at any moment, what's lit is dim and warm, and no
+  firefly lights the same spot for more than a few seconds. The date can be turned off, like on the other looks.
+- In Extreme performance mode nothing moves, so the time stands still and is somewhere else each minute.
+- **Couch room**: the plant on the bookshelf is a proper plant now, with broad leaves over its pot and two vines hanging
+  down the shelf.
+
 ## What's new in 0.4.29
 
 The ambient screen has a new set of looks. The black clock stays, and the ones built on game art are gone. Pick one in
