@@ -270,11 +270,12 @@ pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach, std.Unsaf
         // Same text as `reg query`; null when the key or value isn't there. `list`: several at once.
         let m: Msg = Msg.new("reg")
         m.id(c)
-        if c.get_view("list") is .Some(l) {
+        let many: bool = if c.get_view("list") is .Some(l) { l.is_array() } else { false }
+        if many && c.get_view("list") is .Some(l) {
             m.raw("list", "[")
             for i in 0..l.len() {
                 if i > 0 { m.b.push_byte(',') }
-                if l.at_view(i) is .Some(a) { put_answer(mut m.b, reg_query(strings(a))) }
+                if l.at_view(i) is .Some(a) { put_answer(mut m.b, reg_query(strings(a))) } else { m.b.push_str("null") }
             }
             m.b.push_byte(']')
         } else {
