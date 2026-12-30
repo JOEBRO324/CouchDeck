@@ -14,6 +14,7 @@ const held = {}; // name -> { since, last }
 let stickDir = null;
 let lastField = null;
 let host = null, dot = null;
+let drawnAt = '', drawnShown = ''; // what the cursor's element was last given (see updateCursor)
 
 const YT_TEST = process.argv.includes('--couchdeck-yt-test'); // test hook: treat every page as YouTube
 // YouTube with the ad blocker on: Couch Deck's own ad fix (below) goes in here, before the page's first script. The
@@ -131,21 +132,23 @@ function ensureCursor() {
   dot.style.cssText = 'position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;' +
     'background:radial-gradient(circle,rgba(255,255,255,.95) 0 5px,rgba(91,140,255,.35) 6px 15px,rgba(91,140,255,0) 16px);' +
     'box-shadow:0 0 0 2px rgba(255,255,255,.85),0 4px 14px rgba(0,0,0,.45);transition:opacity .25s;will-change:transform;';
+  drawnAt = drawnShown = '';
   root.appendChild(dot);
   (document.documentElement || document).appendChild(host);
 }
 function updateCursor() {
   if (!document.documentElement) return;
   ensureCursor();
-  // Only written when it changed: the cursor is redrawn on every controller read, and a write, even of the same
-  // value, makes the page work out its styles again.
+  // Only written when it changed: this runs on every controller read, about 60 times a second. Compared with what was
+  // written last, not with dot.style.transform: the browser hands that back in its own spelling ("1px, 2px"), so it
+  // never matched.
   const transform = `translate(${cur.x}px,${cur.y}px)` + (pressedUntil > performance.now() ? ' scale(.8)' : '');
-  if (dot.style.transform !== transform) dot.style.transform = transform;
+  if (drawnAt !== transform) dot.style.transform = drawnAt = transform;
   // Fades out when the stick hasn't moved for a while; much sooner while a video is fullscreen.
   const idle = performance.now() - cur.shownAt > (document.fullscreenElement ? 2500 : 6000);
   const hidden = mode !== 'page' || ctlMode !== 'cursor' || idle;
   const opacity = hidden ? '0' : '1';
-  if (dot.style.opacity !== opacity) dot.style.opacity = opacity;
+  if (drawnShown !== opacity) dot.style.opacity = drawnShown = opacity;
   // The page's own Windows mouse pointer is hidden while the controller is in use (see pointerHidden).
   if (!hidden && !pointerHidden && padActive) setPointerHidden(true);
 }
@@ -274,9 +277,9 @@ function scrollAt(dx, dy) {
     }
   }
   while (el && el !== document.documentElement) {
-    const cs = getComputedStyle(el);
-    const canY = dy && /(auto|scroll|overlay)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
-    const canX = dx && /(auto|scroll|overlay)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    // Most boxes hold nothing that sticks out: those are passed without asking for their styles, on every frame.
+    const canY = dy && el.scrollHeight > el.clientHeight + 1 && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY);
+    const canX = dx && el.scrollWidth > el.clientWidth + 1 && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowX);
     if (canY || canX) {
       const before = el.scrollTop + el.scrollLeft;
       el.scrollBy(dx, dy);
