@@ -5,10 +5,15 @@ edition = "2021"
 publish = false
 description = "Couch Deck's Windows helper: Xbox button, controller keys, sound, programs, registry reads"
 
-[dependencies]
-serde_json = "1.0.158"
+# For the tests on Windows only (scripts/compare-pad.js); neither is part of the app.
+[[example]]
+name = "replay"
+[[example]]
+name = "fakepad"
+crate-type = ["cdylib"]
 
 [target.'cfg(windows)'.dependencies]
+serde_json = "1.0.158"
 windows-core = "0.101.0"
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",
@@ -17,6 +22,7 @@ windows = { version = "0.101.0", features = [
   "Win32_System_Registry",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Power",
+  "Win32_System_Performance",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",
@@ -35,6 +41,7 @@ windows = { version = "0.101.0", features = [
   "Foundation",
   "Foundation_Collections",
   "Devices_Radios",
+  "Devices_Enumeration",
 ] }
 
 [profile.release]

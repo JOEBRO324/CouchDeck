@@ -135,13 +135,13 @@ impl BoxDriver {
 
 /// Letters and digits only, lower case: "Portal 2" and "Portal® 2" both become "portal2".
 fn squash(s: &str) -> String {
-    s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+    lower(s).chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
 
 /// Steam windows that are never the box: the main window, friends and chat, store and news pop-ups, Big Picture,
 /// and the notification pop-ups ("a friend is now online").
 fn never_box(title: &str) -> bool {
-    let l = title.to_lowercase();
+    let l = lower(title);
     title == "Steam"
         || ["friends", "steam big picture", "notificationtoasts", "steam - news", "steamwebhelper"].iter().any(|p| l.starts_with(p))
         || ["notification", "toast", "overlay"].iter().any(|p| l.contains(p))
@@ -155,7 +155,7 @@ pub fn box_score(title: &str, want: &str, popup: bool, w: i32, h: i32) -> i32 {
     if title.is_empty() || never_box(title) || popup || w < 150 || h < 80 {
         return 0;
     }
-    let l = title.to_lowercase();
+    let l = lower(title);
     let (sq, g) = (squash(title), squash(want));
     if l.starts_with("install") || l.starts_with("uninstall") || ["sign in", "steam guard", "login"].iter().any(|p| l.contains(p)) {
         return 2;
@@ -421,6 +421,8 @@ impl PadMap {
 pub enum Press {
     Guide,
     GuideHold,
+    /// Every change, while the quick menu is fed the buttons.
+    Changed(i32),
     ShotCombo,
     Chord,
 }
@@ -436,7 +438,7 @@ pub struct Buttons {
 }
 
 impl Buttons {
-    pub fn step(&mut self, b: i32, now: u64, mut say: impl FnMut(Press)) -> bool {
+    pub fn step(&mut self, b: i32, now: u64, stream: bool, mut say: impl FnMut(Press)) {
         let prev = std::mem::replace(&mut self.prev, b);
         let new = b & !prev;
         if new & 0x0400 != 0 {
@@ -447,6 +449,9 @@ impl Buttons {
         if b & 0x0400 != 0 && !self.guide_held && now - self.guide_at >= 1000 {
             self.guide_held = true;
             say(Press::GuideHold);
+        }
+        if stream && b != prev {
+            say(Press::Changed(b));
         }
         // Screenshot: hold View and press RB.
         if b & 0x0020 != 0 && new & 0x0200 != 0 {
@@ -462,14 +467,29 @@ impl Buttons {
         } else {
             (self.chord_at, self.chord_said) = (None, false);
         }
-        b != prev
     }
 }
 
 // ---------- telling a game's programs apart ----------
 
+/// Lower case letter by letter, as Windows compares names (a word's last sigma stays a plain one).
+pub fn lower(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let mut l = c.to_lowercase();
+            if l.len() == 1 { l.next().unwrap_or(c) } else { c }
+        })
+        .collect()
+}
 pub fn low_path(s: &str) -> String {
-    s.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    lower(s.trim().replace('/', "\\").trim_end_matches('\\'))
+}
+
+/// The program's name without its folder and ".exe", lower case.
+pub fn stem(path: &str) -> String {
+    let low = low_path(path);
+    let file = low.rsplit('\\').next().unwrap_or("");
+    file.strip_suffix(".exe").unwrap_or(file).to_string()
 }
 
 /// A game's programs: inside one of its folders, one of its exact programs, or one of its program names.
@@ -482,14 +502,14 @@ pub struct Targets {
 
 impl Targets {
     pub fn new(dirs: &[String], paths: &[String], names: &[String]) -> Self {
-        let lows = |l: &[String], min: usize| l.iter().map(|s| low_path(s)).filter(|s| s.len() > min).collect::<Vec<_>>();
+        let lows = |l: &[String], min: usize| l.iter().map(|s| low_path(s)).filter(|s| s.encode_utf16().count() > min).collect::<Vec<_>>();
         Targets { dirs: lows(dirs, 3).into_iter().map(|d| d + "\\").collect(), paths: lows(paths, 3), names: lows(names, 0) }
     }
     pub fn is_empty(&self) -> bool {
         self.dirs.is_empty() && self.paths.is_empty() && self.names.is_empty()
     }
     pub fn has(&self, full: &str) -> bool {
-        let low = full.to_lowercase();
+        let low = lower(full);
         let file = low.rsplit('\\').next().unwrap_or("");
         self.paths.contains(&low) || self.names.iter().any(|n| n == file) || self.dirs.iter().any(|d| low.starts_with(d.as_str()))
     }

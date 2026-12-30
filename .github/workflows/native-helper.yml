@@ -1,5 +1,6 @@
 # Builds the native Windows helper (native/helper, Rust), runs its tests, and compares it on a real Windows with the
-# PowerShell helper it replaces: same answers, start time, memory and CPU (scripts/compare-helper.js).
+# PowerShell helpers it replaces: the same controller work (scripts/compare-pad.js), the same answers, start time, memory
+# and CPU (scripts/compare-helper.js), the same Bluetooth messages (scripts/compare-bluetooth.js).
 name: Native helper
 on:
   push:
@@ -11,14 +12,40 @@ jobs:
   helper:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      EXE: native/helper/target/release/couchdeck-helper.exe
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cargo test --release --manifest-path native/helper/Cargo.toml
-      - run: cargo build --release --manifest-path native/helper/Cargo.toml
-      - run: node scripts/compare-helper.js native/helper/target/release/couchdeck-helper.exe
+      # Built inside its folder: that's where cargo finds .cargo/config.toml (no Visual C++ runtime needed).
+      - name: Tests and build
+        working-directory: native/helper
+        run: |
+          cargo test --release
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --example replay
+          if ($LASTEXITCODE) { exit 1 }
+          cargo rustc --release --example fakepad -- -C "link-arg=/EXPORT:fake_state,@100,NONAME"
+      - name: Size and the DLLs it needs
+        id: built
+        shell: bash
+        run: |
+          ls -l $EXE
+          objdump -p $EXE | grep "DLL Name" | sort -u
+          if objdump -p $EXE | grep -iE "DLL Name: (vcruntime|msvcp|api-ms-win-crt)"; then exit 1; fi
+      - name: Controller, both helpers
+        if: always() && steps.built.outcome == 'success'
+        run: node scripts/compare-pad.js $env:EXE native/helper/target/release/examples/replay.exe native/helper/target/release/examples/fakepad.dll
+      - name: Answers, speed and memory, both helpers
+        if: always() && steps.built.outcome == 'success'
+        run: node scripts/compare-helper.js $env:EXE
+      - name: Bluetooth, both helpers
+        if: always() && steps.built.outcome == 'success'
+        run: node scripts/compare-bluetooth.js $env:EXE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
