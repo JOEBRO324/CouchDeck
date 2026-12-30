@@ -12,7 +12,7 @@ env:
   BLOOD_CPU: x86-64
 jobs:
   helper:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 40
     defaults:
       run:
