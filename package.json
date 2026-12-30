@@ -7,7 +7,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "windowed": "electron . --windowed",
-    "helper": "cargo build --release --locked --manifest-path native/helper/Cargo.toml",
+    "helper": "cd native/helper && cargo build --release --locked",
     "dist": "electron-builder --win nsis zip --x64"
   },
   "build": {

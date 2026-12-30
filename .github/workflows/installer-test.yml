@@ -30,10 +30,10 @@ jobs:
           name: quick-menu-check
           path: quick-menu-check
           if-no-files-found: ignore
-      - name: Build the Windows helper (its C runtime built in, so it needs no extra DLL)
+      - name: Build the Windows helper
         run: npm run helper
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
+      - name: The helper gives the same answers as the programs it replaces
+        run: node --test test/winhelper-live.test.js
       - run: npx electron-builder --win nsis --x64 --publish never
       - name: Install, start, update and uninstall
         shell: pwsh

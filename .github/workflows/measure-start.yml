@@ -14,7 +14,6 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run helper
-        env: { RUSTFLAGS: -C target-feature=+crt-static }
       - run: npx electron-builder --win dir --x64 --publish never
       - shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
