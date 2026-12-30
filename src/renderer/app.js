@@ -171,7 +171,7 @@
   function gridSpot(card) {
     if (!card || !card.classList.contains('card') || !card.isConnected) return null;
     const parent = card.parentElement;
-    if (parent.id === 'grid') return card === parent.firstElementChild ? null : { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
+    if (parent.id === 'grid') return { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
     if (parent.classList.contains('track')) return { card, left: card.offsetLeft, width: parent.scrollWidth, box: parent.parentElement.clientWidth };
     return null;
   }
@@ -185,7 +185,7 @@
   function followGrid(card, pre) {
     const grid = $('#grid');
     if (gridAt === card) return;
-    // The first card is always at the top: nothing to measure when the Library opens for the first time.
+    // The first card is always at the top.
     if (card === grid.firstElementChild) { grid.style.transform = 'translate3d(0,0px,0)'; gridAt = card; return; }
     // Until the list has been slid once, positions can count from the section instead of the list: measure again then.
     gridAt = grid.style.transform ? card : null;
