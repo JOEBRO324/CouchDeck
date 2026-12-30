@@ -61,6 +61,9 @@ jobs:
         run: cargo build --release --manifest-path native/helper/Cargo.toml
       - name: Compare all three
         run: node scripts/compare-helper.js native/helper-blood/blood-helper.exe native/helper/target/release/couchdeck-helper.exe
+      - name: Thousands of questions in a row
+        if: always()
+        run: node native/helper-blood/stress.js native/helper-blood/blood-helper.exe native/helper/target/release/couchdeck-helper.exe
       - name: Blood and Rust on the same work
         if: always()
         working-directory: native/helper-blood/bench
