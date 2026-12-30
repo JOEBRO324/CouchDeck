@@ -96,11 +96,22 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 /* focus ring used by most focusable things */
 .focusable { position: relative; outline: none; }
 .focusable::after {
-  content: ""; position: absolute; inset: -.3rem; border-radius: inherit; pointer-events: none;
+  content: ""; position: absolute; inset: -.3rem; pointer-events: none;
   box-shadow: 0 0 0 .22rem var(--ring), 0 0 1.6rem .2rem rgba(var(--accent-rgb),.55);
   opacity: 0; transform: scale(.97); transition: opacity .2s var(--ease), transform .25s var(--spring);
 }
 .focusable.focused::after { opacity: 1; transform: none; }
+/* The ring's corners follow the thing it's around. Each one is spelled out rather than "inherit": a child that inherits
+   its parent's corners makes Chromium redo the styles of everything inside that parent on every frame it moves. */
+.home-search::after, .chip::after { border-radius: var(--r-pill, 2rem); }
+.tile::after { border-radius: var(--r-tile, 1rem); }
+.icon-btn::after { border-radius: 50%; }
+.address::after { border-radius: 1.6rem; }
+.power-tile::after { border-radius: var(--r-panel, 1.3rem); }
+.setting::after { border-radius: var(--r-item, .9rem); }
+.menu-item::after { border-radius: var(--r-item, .7rem); }
+.btn::after { border-radius: 2rem; }
+.result::after, .quick-item::after, .shot::after { border-radius: .8rem; }
 
 /* ---------- home ---------- */
 #view-home { display: flex; flex-direction: column; }
@@ -128,7 +139,7 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 .carousel.small .noart { font-size: .95rem; padding: .8rem; }
 /* With a Favorites row Home is taller than the screen; it slides up (translate) to follow the focus. */
 #view-home.with-favs { bottom: -19rem; }
-#views:has(#view-home.with-favs.active) { overflow: hidden; }
+#views:has(> #view-home.with-favs.active) { overflow: hidden; }
 #view-home { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s linear .5s, content-visibility 0s linear .5s allow-discrete, translate .45s var(--ease); }
 #view-home.active { transition: opacity .35s var(--ease), transform .5s var(--ease), visibility 0s, content-visibility 0s allow-discrete, translate .45s var(--ease); }
 .card .stream-badge { position: absolute; left: .5rem; top: .5rem; z-index: 2; padding: .15rem .5rem; border-radius: var(--r-pill, 1rem); font-size: .7rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: rgba(0,0,0,.62); color: #fff; }
@@ -148,7 +159,7 @@ body:not([data-view="home"]) .bg-shade::after { opacity: 1; }
 .card.has-art .noart { visibility: hidden; }
 .card .cover img.noart-icon { position: absolute; inset: auto; left: 50%; top: 38%; width: 4.5rem; height: 4.5rem; object-fit: contain; opacity: 1; transform: translate(-50%, -50%); filter: drop-shadow(0 .4rem 1rem rgba(0,0,0,.5)); }
 .card::after { display: none; }
-.card .cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 .22rem var(--ring); opacity: 0; transition: opacity .2s var(--ease); }
+.card .cover::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-card, .9rem); pointer-events: none; box-shadow: inset 0 0 0 .22rem var(--ring); opacity: 0; transition: opacity .2s var(--ease); }
 .card.focused .cover::after { opacity: 1; }
 .card.focused .cover { box-shadow: 0 0 0 .1rem rgba(var(--ink),.3), 0 1rem 2.4rem rgba(0,0,0,.6), 0 0 2rem rgba(var(--accent-rgb),.45); }
 .card.focused { transform: translateY(-.5rem) scale(1.07); z-index: 2; }
@@ -496,10 +507,10 @@ body.perf #setup { background: rgba(var(--bg-rgb), .97); }
 .gallery-grid { flex: 1; overflow-y: auto; scrollbar-width: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1.2rem; align-content: start; padding: .6rem; margin: -.6rem; }
 .gallery-grid::-webkit-scrollbar { display: none; }
 .shot { display: flex; flex-direction: column; gap: .4rem; padding: 0; border: 0; background: none; color: var(--text-2); text-align: left; font: inherit; border-radius: .8rem; transition: transform .25s var(--spring); }
-.shot img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .8rem; background: rgba(var(--ink),.08); border: 2px solid transparent; }
+.shot img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: .8rem; background: rgba(var(--ink),.08); border: 2px solid var(--shot-edge, transparent); box-shadow: var(--shot-glow, none); }
 .shot span { font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shot.focused { transform: scale(1.04); color: var(--text); }
-.shot.focused img { border-color: var(--accent); box-shadow: 0 0 0 .25rem rgba(var(--accent-rgb),.35); }
+/* handed down as variables: a ".focused img" rule would make every game cover's style be redone on each move too */
+.shot.focused { transform: scale(1.04); color: var(--text); --shot-edge: var(--accent); --shot-glow: 0 0 0 .25rem rgba(var(--accent-rgb),.35); }
 #shot-view { position: absolute; inset: 0; z-index: 2; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 #shot-view img { max-width: 100%; max-height: calc(100% - 3rem); object-fit: contain; }
 #shot-name { color: #ddd; padding: .8rem; font-weight: 600; }

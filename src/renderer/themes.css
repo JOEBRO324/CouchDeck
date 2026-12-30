@@ -222,20 +222,31 @@ body.perf::after { animation: none !important; }
 body:not(.perf) #ambient i:nth-child(1) { animation-duration: 24s; }
 body:not(.perf) #ambient i:nth-child(2) { animation-duration: 30s; }
 body:not(.perf) #ambient i:nth-child(3) { animation-duration: 36s; }
-/* the selected game's art drifts slowly (after its 6 s settle-in) */
-body:not(.perf):not(.still) .bg-layer.show { animation: art-drift 34s ease-in-out 6s infinite alternate; }
+/* the selected game's art drifts slowly (after its 6 s settle-in). The drift only exists once that settle-in is over
+   (a delayed switch of --drift1/2, one per layer): with both on "transform" at the same time, even one still waiting to
+   begin, Chromium runs them on the page's own thread and keeps redrawing the page for as long as the art shows. */
+body:not(.perf):not(.still) #backdrop:has(> .bg-layer.show:nth-child(1)) { --drift1: art-drift; transition: --drift1 0s linear 6.05s allow-discrete; }
+body:not(.perf):not(.still) #backdrop:has(> .bg-layer.show:nth-child(2)) { --drift2: art-drift; transition: --drift2 0s linear 6.05s allow-discrete; }
+body:not(.perf):not(.still) .bg-layer.show { animation: var(--drift1, none) 34s ease-in-out -.05s infinite alternate; }
+body:not(.perf):not(.still) .bg-layer.show:nth-child(2) { animation-name: var(--drift2, none); }
 @keyframes art-drift { from { transform: scale(1); } to { transform: scale(1.07) translate(-1.2%, .8%); } }
-/* the selected cover floats a little */
-body:not(.perf) .card.focused { animation: card-float 3.2s ease-in-out .35s infinite; }
-@keyframes card-float { 0%, 100% { transform: translateY(-.5rem) scale(1.07); } 50% { transform: translateY(-.75rem) scale(1.07); } }
+/* the selected cover floats a little. The float moves "translate", on top of the raise in styles.css: moving "transform"
+   while that raise was still on its way kept the float off the GPU, and the page then redrew itself for every frame of
+   it. card-hold only pins the raise from the moment the float begins, as the float itself did before. */
+body:not(.perf) .card.focused { animation: card-hold 1ms .35s forwards, card-float 3.2s ease-in-out .35s infinite; }
+@keyframes card-hold { from, to { transform: translateY(-.5rem) scale(1.07); } }
+@keyframes card-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -.25rem; } }
 /* a new game's title slides in on Home */
 body:not(.perf) .hero-info.enter > * { animation: hero-in .35s var(--ease) both; }
 body:not(.perf) .hero-info.enter > :nth-child(2) { animation-delay: .05s; }
 body:not(.perf) .hero-info.enter > :nth-child(3) { animation-delay: .1s; }
 @keyframes hero-in { from { opacity: 0; transform: translateX(-1.4rem); } }
 /* the section underline's colours flow, the couch logo gently bobs, a selected Home tile's letter pops */
-body:not(.perf) .nav-indicator { background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent)) 0 0 / 200% 100%; animation: nav-flow 3s linear infinite; }
-@keyframes nav-flow { to { background-position: -200% 0; } }
+/* (the underline's colours are a longer strip sliding under it: moving the background itself redrew the page every frame) */
+body:not(.perf) .nav-indicator { background: none; overflow: hidden; }
+body:not(.perf) .nav-indicator::before { content: ""; position: absolute; top: 0; bottom: 0; left: -200%; width: 400%;
+  background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent)) 0 0 / 50% 100%; animation: nav-flow 3s linear infinite; }
+@keyframes nav-flow { to { transform: translateX(50%); } }
 body:not(.perf) .brand-mark { animation: mark-breathe 4.5s ease-in-out infinite; }
 @keyframes mark-breathe { 50% { transform: translateY(-.08rem) scale(1.08); } }
 body:not(.perf) .tile.focused .tile-icon { animation: icon-pop .45s var(--spring); }
