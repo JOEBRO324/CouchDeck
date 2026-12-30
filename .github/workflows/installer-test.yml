@@ -2,8 +2,6 @@
 # uninstall, with the native Windows helper in it (scripts/test-installer.ps1). Runs on pull requests that touch packaging or the main process, and by hand.
 name: Installer test
 on:
-  push:
-    branches: [native-main]
   pull_request:
     paths: [package.json, package-lock.json, build/**, src/main/**, src/renderer/**, native/**, scripts/check-quick-menu.js, scripts/test-installer.ps1, .github/workflows/**]
   workflow_dispatch:
