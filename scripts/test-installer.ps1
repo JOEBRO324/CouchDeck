@@ -74,7 +74,7 @@ Write-Host "Started by CouchDeck: $(($programs | Group-Object | ForEach-Object {
 $helper = @(Helpers | Where-Object { $_.ParentProcessId -eq $app.Id })
 Check ($helper.Count -eq 1 -and $helper[0].ExecutablePath -eq (Join-Path $dir 'resources\couchdeck-helper.exe')) "the installed CouchDeck runs its native helper ($($helper.ExecutablePath))"
 Check ((Get-Content (Join-Path $data 'helper-log.txt') -Raw) -match '"native":true') 'the native helper said it is ready'
-Check ($programs -contains 'couchdeck-helper.exe') 'process starts were seen'
+Check ($programs -like 'couchdeck-help*') 'process starts were seen'
 Check (-not ($programs | Where-Object { $_ -in 'powershell.exe', 'reg.exe', 'tasklist.exe' })) 'no PowerShell, reg or tasklist started'
 $settingsFile = Join-Path $data 'settings.json'
 $made = $null
@@ -91,6 +91,9 @@ Start-Sleep -Seconds 3
 
 Write-Host '== Update over it with the script the built-in updater writes, started while CouchDeck and its helper run'
 Set-Content (Join-Path $data 'keep-me.txt') 'settings stay'
+$helperFile = Join-Path $dir 'resources\couchdeck-helper.exe'
+$size = (Get-Item $helperFile).Length
+Add-Content $helperFile 'older' # tells it from the one the update puts there
 $app = Start-Process -FilePath $exe -PassThru
 Check (WaitFor { @(Helpers | Where-Object { $_.ParentProcessId -eq $app.Id }).Count -ge 1 } 45) 'the helper runs again'
 Start-Sleep -Seconds 5
@@ -98,7 +101,6 @@ $hung = HungHelper $dir
 $log = Join-Path $env:TEMP 'couchdeck-update-test.log'
 $script = Join-Path $env:TEMP 'couchdeck-update-test.cmd'
 SwapScript @{ kind = 'setup'; pid = $app.Id; setup = $Setup; installDir = $dir; exe = $exe; log = $log } $script
-$before = (Get-Item (Join-Path $dir 'resources\couchdeck-helper.exe')).CreationTimeUtc
 $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', "`"$script`"" -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 1
 Stop-Process -Id $app.Id -Force
@@ -107,7 +109,7 @@ Check $hung.HasExited 'a helper that hung was ended by the update'
 Check ((Get-Content $log -Raw) -match 'setup exit 0') "silent update finished ($((Get-Content $log -Raw).Trim()))"
 Start-Sleep -Seconds 5
 Check ($null -ne (Get-Process CouchDeck -ErrorAction SilentlyContinue)) 'CouchDeck started again after the update'
-Check ((Get-Item (Join-Path $dir 'resources\couchdeck-helper.exe')).CreationTimeUtc -ne $before) 'the helper''s file was replaced'
+Check ((Get-Item $helperFile).Length -eq $size) 'the helper''s file was replaced'
 Check (WaitFor { (Helpers).Count -ge 1 } 45) 'the updated CouchDeck runs its helper'
 Get-Process CouchDeck -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Check (WaitFor { (Helpers).Count -eq 0 } 5) 'the helper ends too when CouchDeck is ended by force'

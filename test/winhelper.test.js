@@ -32,7 +32,7 @@ const ran = [];
 let answers = {};
 cp.execFile = (file, args, opts, cb) => {
   ran.push({ file, args, opts });
-  const a = answers[file] ? answers[file](args) : { err: Object.assign(new Error('not there'), { code: 'ENOENT' }) };
+  const a = answers[file] ? answers[file](args) : { err: Object.assign(new Error('not there'), { code: 'ENOENT', syscall: `spawn ${file}` }) };
   if (!a.never) setImmediate(() => cb(a.err || null, a.out || ''));
   return {};
 };

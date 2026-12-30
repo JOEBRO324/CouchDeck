@@ -191,7 +191,7 @@ function once(cmd, { ms = 10000, low = false } = {}) {
   const exe = fakeState ? null : nativeExe();
   if (!exe) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const failed = (e) => { if (/^(ENOENT|EACCES|EPERM|UNKNOWN)$/.test(e.code)) nativeBad = true; };
+    const failed = (e) => { if (/^spawn/.test(e.syscall || '')) nativeBad = true; }; // Windows wouldn't start it
     let p = null;
     try {
       p = cp.execFile(exe, ['--once', JSON.stringify(cmd)], { encoding: 'utf8', windowsHide: true, timeout: ms, maxBuffer: 32 * 1024 * 1024 }, (err, out) => {
