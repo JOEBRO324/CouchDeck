@@ -26,6 +26,7 @@ jobs:
           node-version: 22
       # Built inside its folder: that's where cargo finds .cargo/config.toml (no Visual C++ runtime needed).
       - name: Tests and build
+        id: built
         working-directory: native/helper
         run: |
           cargo test --release
@@ -36,7 +37,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cargo rustc --release --example fakepad -- -C "link-arg=/EXPORT:fake_state,@100,NONAME"
       - name: Size and the DLLs it needs
-        id: built
         shell: bash
         run: |
           ls -l $EXE
