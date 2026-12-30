@@ -1,0 +1,162 @@
+/// Registry reads, answered in the same text form as Windows' own `reg query`, so the callers (library.js and others)
+/// read either one. One program start for a whole library scan instead of ten, and none at all while a game runs.
+namespace couchdeck_helper
+
+@target(os: "windows")
+pub extern service Reg {
+    fn open(parent: u64, @ptr path: [u16], options: u32, access: u32, mut key: u64) -> i32 = "RegOpenKeyExW"
+    fn close(key: u64) -> i32 = "RegCloseKey"
+    fn value(key: u64, i: u32, @ptr mut name: [u16], mut chars: u32, reserved: u64, mut kind: u32, @ptr mut data: [u8], mut size: u32) -> i32 = "RegEnumValueW"
+    fn child(key: u64, i: u32, @ptr mut name: [u16], mut chars: u32, reserved: u64, class: u64, class_chars: u64, written: u64) -> i32 = "RegEnumKeyExW"
+}
+
+struct Root {
+    key: u64
+    name: str
+}
+priv fn root(name: str) -> Option<Root> {
+    let n: str = std.text.ascii_upper_str(name)
+    if n == "HKLM" || n == "HKEY_LOCAL_MACHINE" {
+        .Some(Root { key: 0xFFFF_FFFF_8000_0002, name: "HKEY_LOCAL_MACHINE" })
+    } else if n == "HKCU" || n == "HKEY_CURRENT_USER" {
+        .Some(Root { key: 0xFFFF_FFFF_8000_0001, name: "HKEY_CURRENT_USER" })
+    } else if n == "HKCR" || n == "HKEY_CLASSES_ROOT" {
+        .Some(Root { key: 0xFFFF_FFFF_8000_0000, name: "HKEY_CLASSES_ROOT" })
+    } else {
+        .None
+    }
+}
+
+priv fn open_key(parent: u64, path: str) -> Option<u64> needs { Reg } {
+    let key: u64 = 0
+    if Reg.open(parent, wide_z(path), 0, 0x20019, mut key) != 0 { return .None }
+    .Some(key)
+}
+
+priv fn put_int(mut out: std.bytes.Bytes, data: [u8], bytes: u64) {
+    let n: u64 = 0
+    let i: u64 = std.num.min(bytes, data.len)
+    while i > 0 {
+        i -= 1
+        n = (n << 8) | data[i].to_u64()
+    }
+    out.push_str("0x")
+    out.push_str(std.text.fmt_hex_u64(n, 1))
+}
+/// UTF-16 bytes as text, up to the first zero, or with the zeros between the parts of a REG_MULTI_SZ shown as `\0`.
+priv fn put_text(mut out: std.bytes.Bytes, data: [u8], many: bool) {
+    let w: Vec<u16> = Vec.with_capacity(data.len / 2)
+    let i: u64 = 0
+    while i + 1 < data.len {
+        w.push(data[i].to_u16() | (data[i + 1].to_u16() << 8))
+        i += 2
+    }
+    if !many {
+        out.push_str(from_wide_z(w))
+        return
+    }
+    let end: u64 = w.len()
+    while end > 0 && w[end - 1] == 0 { end -= 1 }
+    out.push_str(from_wide(w.view_of()[0..end]).replace("\u{0}", "\\0"))
+}
+priv fn put_value(mut out: std.bytes.Bytes, kind: u32, data: [u8]) {
+    if kind == 1 {
+        out.push_str("REG_SZ    ")
+        put_text(mut out, data, false)
+    } else if kind == 2 {
+        out.push_str("REG_EXPAND_SZ    ")
+        put_text(mut out, data, false)
+    } else if kind == 4 {
+        out.push_str("REG_DWORD    ")
+        put_int(mut out, data, 4)
+    } else if kind == 11 {
+        out.push_str("REG_QWORD    ")
+        put_int(mut out, data, 8)
+    } else if kind == 7 {
+        out.push_str("REG_MULTI_SZ    ")
+        put_text(mut out, data, true)
+    } else {
+        out.push_str(if kind == 3 { "REG_BINARY    " } else { "REG_NONE    " })
+        for b in data { out.push_hex(b.to_u64(), 2, std.enc.Case.Upper) }
+    }
+}
+/// The values of a key as `reg query` prints them. `only`: just that value ("" is the default one).
+priv fn put_values(mut out: std.bytes.Bytes, key: u64, only: Option<str>) needs { Reg } {
+    let name: Vec<u16> = Vec.filled(16384, 0u16)
+    let data: Vec<u8> = Vec.filled(4096, 0u8)
+    let i: u32 = 0
+    while true {
+        let chars: u32 = name.len().to_u32()
+        let size: u32 = data.len().to_u32()
+        let kind: u32 = 0
+        let r: i32 = Reg.value(key, i, mut name, mut chars, 0, mut kind, mut data, mut size)
+        if r == 234 && size.to_u64() > data.len() {
+            data = Vec.filled(size.to_u64(), 0u8)
+            continue
+        }
+        if r != 0 { break }
+        i += 1
+        let n: str = from_wide(name.view_of()[0..chars.to_u64()])
+        if only is .Some(want) { if !want.eq_ignore_ascii_case(n) { continue } }
+        out.push_str("    ")
+        out.push_str(if n.is_empty() { "(Default)" } else { n })
+        out.push_str("    ")
+        put_value(mut out, kind, data.view_of()[0..size.to_u64()])
+        out.push_str("\r\n")
+    }
+}
+priv fn children(key: u64) -> Vec<str> needs { Reg } {
+    let list: Vec<str> = []
+    let name: Vec<u16> = Vec.filled(256, 0u16)
+    while true {
+        let n: u32 = 256
+        if Reg.child(key, list.len().to_u32(), mut name, mut n, 0, 0, 0, 0) != 0 { break }
+        list.push(from_wide(name.view_of()[0..n.to_u64()]))
+    }
+    list
+}
+priv fn put_tree(mut out: std.bytes.Bytes, key: u64, full: str) needs { Reg } {
+    let start: u64 = out.len()
+    out.push_str("\r\n$full\r\n")
+    let head: u64 = out.len()
+    put_values(mut out, key, .None)
+    if out.len() == head { out.truncate(start) }
+    for c in children(key) {
+        if open_key(key, c) is .Some(sub) {
+            put_tree(mut out, sub, "$full\\$c")
+            let _ = Reg.close(sub)
+        }
+    }
+}
+/// `args` as for reg.exe: ["query", key, "/v", name] or [..., "/ve"] or [..., "/s"] or just the key.
+/// Nothing: the key or value isn't there.
+pub fn reg_query(args: Vec<str>) -> Option<std.bytes.Bytes> needs { Reg } {
+    if args.len() < 2 || !args[0].eq_ignore_ascii_case("query") { return .None }
+    let path: str = args[1].clone()
+    let cut: u64 = std.text.find(path, "\\") ?? path.len()
+    if cut == path.len() { return .None }
+    let .Some(top) = root(path[0..cut]) else { return .None }
+    let rest: str = path[cut + 1..path.len()].clone()
+    let .Some(key) = open_key(top.key, rest) else { return .None }
+    let full: str = "${top.name}\\$rest"
+    let how: str = if args.len() > 2 { std.text.ascii_lower_str(args[2]) } else { "" }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024)
+    let found: bool = true
+    if how == "/s" {
+        put_tree(mut out, key, full)
+    } else if how == "/v" || how == "/ve" {
+        let want: str = if how == "/v" && args.len() > 3 { args[3].clone() } else { "" }
+        out.push_str("\r\n$full\r\n")
+        let head: u64 = out.len()
+        if how == "/ve" || args.len() > 3 { put_values(mut out, key, .Some(want)) }
+        found = out.len() > head
+        out.push_str("\r\n")
+    } else {
+        out.push_str("\r\n$full\r\n")
+        put_values(mut out, key, .None)
+        out.push_str("\r\n")
+        for c in children(key) { out.push_str("$full\\$c\r\n") }
+    }
+    let _ = Reg.close(key)
+    if found { .Some(out) } else { .None }
+}

@@ -1,0 +1,169 @@
+/// Store apps (Xbox app, Game Pass) and the Bluetooth radio, through Windows' newer APIs.
+namespace couchdeck_helper
+
+@target(os: "windows")
+pub extern service Appx {
+    fn family(@ptr name: [u16], filter: u32, mut count: u32, names: u64, mut chars: u32, buf: u64, props: u64) -> i32 = "FindPackagesByPackageFamily"
+}
+
+/// How many packages of this family the user has (Game Bar: "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe").
+pub fn installed(family: str) -> u32 needs { Appx } fails { Wrong } {
+    let count: u32 = 0
+    let chars: u32 = 0
+    let r: i32 = Appx.family(wide_z(family), 16, mut count, 0, mut chars, 0, 0)
+    // "Buffer too small": there are some, and only their number was asked for.
+    if r != 0 && r != 122 { fail Wrong { message: "package list: error $r" } }
+    count
+}
+
+priv fn unescape(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+priv fn space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+/// The first `attr="..."` of the first `<tag ...>` in the XML ("" when missing). A namespace in front of the tag's
+/// name is fine. Enough for the two short, machine-written files read here.
+pub fn attr(xml: str, tag: str, want: str) -> str {
+    let b: [u8] = xml
+    let at: u64 = 0
+    while true {
+        at = b.find_byte(at, b.len, '<')
+        if at == b.len { return "" }
+        at += 1
+        let end: u64 = b.find_byte(at, b.len, '>')
+        let name_end: u64 = at
+        while name_end < end && !space(b[name_end]) && b[name_end] != '/' { name_end += 1 }
+        let name: str = xml[at..name_end].clone()
+        if name != tag && !name.ends_with(":$tag") { continue }
+        let i: u64 = name_end
+        while true {
+            let eq: u64 = b.find_byte(i, end, '=')
+            if eq == end { return "" }
+            let key: str = xml[i..eq].trim()
+            let q: u64 = eq + 1
+            while q < end && space(b[q]) { q += 1 }
+            if q == end || (b[q] != '"' && b[q] != '\'') { return "" }
+            let close: u64 = b.find_byte(q + 1, end, b[q])
+            if close == end { return "" }
+            if key == want { return unescape(xml[q + 1..close].clone()) }
+            i = close + 1
+        }
+    }
+    ""
+}
+priv fn read_text(path: str) -> str needs { std.sys.Fs } {
+    let b: Vec<u8> = std.sys.Fs.read(path) ?? []
+    if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+        let w: Vec<u16> = []
+        let i: u64 = 2
+        while i + 1 < b.len() {
+            w.push(b[i].to_u16() | (b[i + 1].to_u16() << 8))
+            i += 2
+        }
+        return from_wide(w)
+    }
+    std.text.from_utf8_lossy(b).replace("\u{FEFF}", "")
+}
+
+/// Where a package is installed.
+priv fn folder_of(package: u64) -> str needs { Objects, std.Unsafe } {
+    let folder: u64 = 0
+    if Vtable.get(slot(package, 7), package, mut folder) < 0 { return "" }
+    defer drop_obj(folder)
+    let item: u64 = 0
+    if Vtable.query(slot(folder, 0), folder, guid(0x4207a996_ca2f_42f7, 0xbde8_8b10457a7f30), mut item) < 0 { return "" }
+    defer drop_obj(item)
+    text_prop(item, 12)
+}
+priv fn game(package: u64, mut out: std.bytes.Bytes) needs { Objects, std.Unsafe, std.sys.Fs } {
+    let framework: u8 = 1
+    if Vtable.get_u8(slot(package, 8), package, mut framework) < 0 || framework != 0 { return }
+    let dir: str = folder_of(package)
+    if dir.is_empty() || !(std.sys.Fs.exists("$dir\\MicrosoftGame.config") ?? false) { return }
+    let cfg: str = read_text("$dir\\MicrosoftGame.config")
+    let man: str = read_text("$dir\\AppxManifest.xml")
+    let id: u64 = 0
+    if Vtable.get(slot(package, 6), package, mut id) < 0 { return }
+    defer drop_obj(id)
+    if !out.is_empty() { out.push_byte(',') }
+    out.push_str("{\"name\":")
+    put_json_str(mut out, attr(cfg, "ShellVisuals", "DefaultDisplayName"))
+    out.push_str(",\"pkg\":")
+    put_json_str(mut out, text_prop(id, 6))
+    out.push_str(",\"pfn\":")
+    put_json_str(mut out, text_prop(id, 13))
+    out.push_str(",\"app\":")
+    put_json_str(mut out, attr(man, "Application", "Id"))
+    out.push_str(",\"dir\":")
+    put_json_str(mut out, dir)
+    out.push_str(",\"exe\":")
+    put_json_str(mut out, attr(cfg, "Executable", "Name"))
+    out.push_byte('}')
+}
+/// Store packages that are games carry a MicrosoftGame.config.
+pub fn store_games() -> str needs { Objects, std.Unsafe, std.sys.Fs } fails { Wrong } {
+    let name: u64 = hstring("Windows.Management.Deployment.PackageManager")
+    defer free_string(name)
+    let any: u64 = 0
+    check(Com.ro_activate(name, mut any))?
+    defer drop_obj(any)
+    let pm: u64 = 0
+    check(Vtable.query(slot(any, 0), any, guid(0x9a7d4b65_5e8f_4fc7, 0xa2e5_7f6925cb8b53), mut pm))?
+    defer drop_obj(pm)
+    let all: u64 = 0
+    check(Vtable.get_by(slot(pm, 12), pm, 0, mut all))?
+    defer drop_obj(all)
+    let it: u64 = 0
+    check(Vtable.get(slot(all, 6), all, mut it))?
+    defer drop_obj(it)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let more: u8 = 0
+    check(Vtable.get_u8(slot(it, 7), it, mut more))?
+    while more != 0 {
+        let p: u64 = 0
+        if Vtable.get(slot(it, 6), it, mut p) >= 0 {
+            game(p, mut out)
+            drop_obj(p)
+        }
+        check(Vtable.get_u8(slot(it, 8), it, mut more))?
+    }
+    out.to_str() ?? ""
+}
+pub fn free_string(s: u64) needs { Com } { let _ = Com.string_free(s) }
+
+/// The Bluetooth radio: "on", "off" or "none".
+pub fn bluetooth() -> str needs { Objects, std.Unsafe, std.sys.Clock } fails { Wrong } {
+    let name: u64 = hstring("Windows.Devices.Radios.Radio")
+    defer free_string(name)
+    let f: u64 = 0
+    check(Com.ro_factory(name, guid(0x5fb6a12e_67cb_46ae, 0xaae9_65919f86eff4), mut f))?
+    defer drop_obj(f)
+    let job: u64 = 0
+    check(Vtable.get(slot(f, 6), f, mut job))?
+    defer drop_obj(job)
+    let info: u64 = 0
+    check(Vtable.query(slot(job, 0), job, guid(0x00000036_0000_0000, 0xc000_000000000046), mut info))?
+    defer drop_obj(info)
+    let state: u32 = 0
+    for _i in 0..500 {
+        check(Vtable.get_u32(slot(info, 7), info, mut state))?
+        if state != 0 { break }
+        sleep_ms(10)
+    }
+    if state != 1 { fail Wrong { message: "the radio list didn't come" } }
+    let list: u64 = 0
+    check(Vtable.get(slot(job, 8), job, mut list))?
+    defer drop_obj(list)
+    let n: u32 = 0
+    check(Vtable.get_u32(slot(list, 7), list, mut n))?
+    for i in 0..n {
+        let r: u64 = 0
+        check(Vtable.get_at(slot(list, 6), list, i, mut r))?
+        defer drop_obj(r)
+        let kind: u32 = 0
+        let on: u32 = 0
+        check(Vtable.get_u32(slot(r, 11), r, mut kind))?
+        check(Vtable.get_u32(slot(r, 9), r, mut on))?
+        if kind == 3 { return if on == 1 { "on" } else { "off" } }
+    }
+    "none"
+}

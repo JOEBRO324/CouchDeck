@@ -1,0 +1,89 @@
+/// Calls on COM and WinRT objects: an object's address leads to its table of functions, and each is called by its
+/// place in that table. Every answer below 0 is an error.
+namespace couchdeck_helper
+
+@target(os: "windows")
+pub extern service Com {
+    fn init(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
+    fn create(@ptr class: [u64], outer: u64, where_: u32, @ptr iid: [u64], mut obj: u64) -> i32 = "CoCreateInstance"
+    fn free(p: u64) = "CoTaskMemFree"
+    fn clear_variant(@ptr mut v: [u64]) -> i32 = "PropVariantClear"
+    fn ro_activate(name: u64, mut obj: u64) -> i32 = "RoActivateInstance"
+    fn ro_factory(name: u64, @ptr iid: [u64], mut obj: u64) -> i32 = "RoGetActivationFactory"
+    fn string_new(@ptr text: [u16], chars: u32, mut s: u64) -> i32 = "WindowsCreateString"
+    fn string_free(s: u64) -> i32 = "WindowsDeleteString"
+    fn string_text(s: u64, mut chars: u32) -> u64 = "WindowsGetStringRawBuffer"
+}
+@target(os: "windows")
+pub extern service Vtable {
+    @indirect fn release(f: u64, obj: u64) -> u32
+    @indirect fn query(f: u64, obj: u64, @ptr iid: [u64], mut out: u64) -> i32
+    @indirect fn call(f: u64, obj: u64) -> i32
+    @indirect fn get(f: u64, obj: u64, mut out: u64) -> i32
+    @indirect fn get_u32(f: u64, obj: u64, mut out: u32) -> i32
+    @indirect fn get_u8(f: u64, obj: u64, mut out: u8) -> i32
+    @indirect fn get_f32(f: u64, obj: u64, mut out: f32) -> i32
+    @indirect fn get_by(f: u64, obj: u64, arg: u64, mut out: u64) -> i32
+    @indirect fn get_at(f: u64, obj: u64, i: u32, mut out: u64) -> i32
+    @indirect fn get_pair(f: u64, obj: u64, a: i32, b: i32, mut out: u64) -> i32
+    @indirect fn activate(f: u64, obj: u64, @ptr iid: [u64], where_: u32, args: u64, mut out: u64) -> i32
+    @indirect fn value_of(f: u64, obj: u64, @ptr key: [u64], @ptr mut variant: [u64]) -> i32
+    @indirect fn set_f32(f: u64, obj: u64, v: f32, context: u64) -> i32
+    @indirect fn set_i32(f: u64, obj: u64, v: i32, context: u64) -> i32
+    @indirect fn set_default(f: u64, obj: u64, @ptr id: [u16], role: i32) -> i32
+}
+pub layer Objects = { Com, Vtable }
+
+/// A GUID as it lies in memory, from its two halves written in the usual order.
+pub fn guid(high: u64, low: u64) -> [u64; 2] {
+    let flipped: u64 = 0
+    let rest: u64 = low
+    for _i in 0..8 {
+        flipped = (flipped << 8) | (rest & 0xFF)
+        rest = rest >> 8
+    }
+    [(high >> 32) | (((high >> 16) & 0xFFFF) << 32) | ((high & 0xFFFF) << 48), flipped]
+}
+
+/// The address of an object's function number `i`.
+pub fn slot(obj: u64, i: u64) -> u64 needs { std.Unsafe } {
+    let table: u64 = std.ffi.Ptr.from_raw<u64>(obj).read()
+    std.ffi.Ptr.from_raw<u64>(table).read_at(i)
+}
+pub fn drop_obj(obj: u64) needs { Objects, std.Unsafe } {
+    if obj != 0 { let _ = Vtable.release(slot(obj, 2), obj) }
+}
+/// UTF-16 text at an address, `chars` long or up to its zero.
+pub fn text_at(p: u64, chars: Option<u32>) -> str needs { std.Unsafe } {
+    if p == 0 { return "" }
+    let from: std.ffi.Ptr<u16> = std.ffi.Ptr.from_raw<u16>(p)
+    let w: Vec<u16> = []
+    let i: u64 = 0
+    while true {
+        if chars is .Some(n) { if i >= n.to_u64() { break } }
+        let c: u16 = from.read_at(i)
+        if chars.is_none() && c == 0 { break }
+        w.push(c)
+        i += 1
+    }
+    from_wide(w)
+}
+/// A WinRT object's text property, or "".
+pub fn text_prop(obj: u64, i: u64) -> str needs { Objects, std.Unsafe } {
+    let s: u64 = 0
+    if Vtable.get(slot(obj, i), obj, mut s) < 0 { return "" }
+    let n: u32 = 0
+    let p: u64 = Com.string_text(s, mut n)
+    let t: str = text_at(p, .Some(n))
+    let _ = Com.string_free(s)
+    t
+}
+pub fn hstring(s: str) -> u64 needs { Com } {
+    let w: Vec<u16> = wide_z(s)
+    let h: u64 = 0
+    let _ = Com.string_new(w, (w.len() - 1).to_u32(), mut h)
+    h
+}
+pub fn check(r: i32) fails { Wrong } {
+    if r < 0 { fail Wrong { message: "error 0x${std.text.fmt_hex_u64(r.to_u32().to_u64(), 8)}" } }
+}

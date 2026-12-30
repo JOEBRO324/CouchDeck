@@ -49,3 +49,13 @@ test "json" {
     m.end()
     assert (m.b.to_str()?) == "{\"type\":\"a\\\"b\",\"n\":-5,\"t\":\"x\\ny\\u0001é\"}\n"
 }
+test "guid bytes" {
+    let g: [u64; 2] = guid(0xa95664d2_9614_4f35, 0xa746_de8db63617e6)
+    assert g[0] == 0x4f35_9614_a95664d2
+    assert g[1] == 0xe617_36b6_8dde_46a7
+}
+test "xml attribute" {
+    let xml: str = "<?xml version='1.0'?><Game><mx:Shell a = \"1\" Name='A &amp; B'/></Game>"
+    assert attr(xml, "Shell", "Name") == "A & B"
+    assert attr(xml, "Shell", "Nope") == ""
+}

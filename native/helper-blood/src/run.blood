@@ -1,7 +1,7 @@
 /// The helper's loop: commands from Couch Deck, and the controller 11 times a second (30 while it's driving something).
 namespace couchdeck_helper
 
-pub layer Reach = { Win, XInputCalls, std.sys.SystemStdio, std.sys.Clock.Live }
+pub layer Reach = { Win, XInputCalls, Reg, Appx, Objects, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live }
 
 /// What a command that went wrong answers.
 @derive(Show)
@@ -20,19 +20,23 @@ pub fn log(text: str) needs { std.sys.Stdio } {
 
 // Reading a command's fields, as forgiving as the PowerShell version: numbers may come as text and the other way round.
 priv fn list(c: std.json.Value, k: str) -> Vec<str> {
+    if c.get_view(k) is .Some(v) { strings(v) } else { [] }
+}
+priv fn strings(v: std.json.Value) -> Vec<str> {
     let out: Vec<str> = []
-    if c.get_view(k) is .Some(v) {
-        if v.as_str() is .Some(s) {
-            if !s.is_empty() { out.push(s.clone()) }
-        } else {
-            for i in 0..v.len() {
-                if v.at_view(i) is .Some(x) {
-                    if x.as_str() is .Some(s) { if !s.is_empty() { out.push(s.clone()) } }
-                }
+    if v.as_str() is .Some(s) {
+        if !s.is_empty() { out.push(s.clone()) }
+    } else {
+        for i in 0..v.len() {
+            if v.at_view(i) is .Some(x) {
+                if x.as_str() is .Some(s) { if !s.is_empty() { out.push(s.clone()) } }
             }
         }
     }
     out
+}
+priv fn put_answer(mut out: std.bytes.Bytes, a: Option<std.bytes.Bytes>) {
+    if a is .Some(b) { put_json_bytes(mut out, b) } else { out.push_str("null") }
 }
 priv fn ints(c: std.json.Value, k: str) -> Vec<i64> {
     let out: Vec<i64> = []
@@ -112,9 +116,25 @@ priv fn Helper.app_window(mut h: Helper, c: std.json.Value) -> u64 needs { Win }
     h.app.window()
 }
 
-pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach } fails { Wrong } {
+pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach, std.Unsafe } fails { Wrong } {
     let cmd: str = text(c, "cmd")
-    if cmd == "battery" {
+    if cmd == "audio" {
+        say(audio_state(true))
+    } else if cmd == "volume" {
+        let level: f64 = 0.0
+        if c.get_view("value") is .Some(v) { level = v.as_f64() ?? 0.0 }
+        let wrong: Option<Wrong> = (try set_volume(level)).err()
+        say(audio_state(false))
+        if wrong is .Some(w) { fail Wrong { message: w.message.clone() } }
+    } else if cmd == "mute" {
+        let wrong: Option<Wrong> = (try set_mute(yes(c, "value"))).err()
+        say(audio_state(false))
+        if wrong is .Some(w) { fail Wrong { message: w.message.clone() } }
+    } else if cmd == "output" {
+        let wrong: Option<Wrong> = (try set_output(text(c, "value"))).err()
+        say(audio_state(true))
+        if wrong is .Some(w) { fail Wrong { message: w.message.clone() } }
+    } else if cmd == "battery" {
         h.battery = "?"
         h.battery_at = 0
     } else if cmd == "stream" {
@@ -246,6 +266,40 @@ pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach } fails { 
         m.text("previous", "$before")
         m.yes("minimized", minimized)
         say(move m)
+    } else if cmd == "reg" {
+        // Same text as `reg query`; null when the key or value isn't there. `list`: several at once.
+        let m: Msg = Msg.new("reg")
+        m.id(c)
+        if c.get_view("list") is .Some(l) {
+            m.raw("list", "[")
+            for i in 0..l.len() {
+                if i > 0 { m.b.push_byte(',') }
+                if l.at_view(i) is .Some(a) { put_answer(mut m.b, reg_query(strings(a))) }
+            }
+            m.b.push_byte(']')
+        } else {
+            m.raw("out", "")
+            put_answer(mut m.b, reg_query(list(c, "args")))
+        }
+        say(move m)
+    } else if cmd == "storegames" {
+        let all: str = store_games()?
+        let m: Msg = Msg.new("storegames")
+        m.id(c)
+        m.raw("list", "[$all]")
+        say(move m)
+    } else if cmd == "package" {
+        let n: u32 = installed(text(c, "family"))?
+        let m: Msg = Msg.new("package")
+        m.id(c)
+        m.int("count", n.to_i64())
+        say(move m)
+    } else if cmd == "bluetooth" {
+        let state: str = bluetooth()?
+        let m: Msg = Msg.new("bluetooth")
+        m.id(c)
+        m.text("state", state)
+        say(move m)
     } else if cmd == "sleep" {
         // A real sleep, not hibernation.
         let m: Msg = Msg.new("sleep")
@@ -258,7 +312,7 @@ pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach } fails { 
 }
 
 /// One look at the controller. Returns how many milliseconds to wait until the next.
-pub fn Helper.tick(mut h: Helper) -> u64 needs { Reach } {
+pub fn Helper.tick(mut h: Helper) -> u64 needs { Reach, std.Unsafe } {
     let pad: Option<Pad> = h.pads.pad()
     if pad is .Some(p) {
         let b: i32 = p.buttons()
@@ -304,7 +358,7 @@ pub fn Helper.tick(mut h: Helper) -> u64 needs { Reach } {
 }
 
 /// True while Steam's box is being watched.
-priv fn Helper.steam_box(mut h: Helper, pad: Option<Pad>) -> bool needs { Reach } {
+priv fn Helper.steam_box(mut h: Helper, pad: Option<Pad>) -> bool needs { Reach, std.Unsafe } {
     let steam: Option<Steam> = std.mem.take(mut h.steam)
     let .Some(s) = move steam else { return false }
     if now_ms() > s.until {
@@ -338,7 +392,7 @@ priv fn Helper.steam_box(mut h: Helper, pad: Option<Pad>) -> bool needs { Reach 
     true
 }
 
-pub fn Helper.handle(mut h: Helper, line: [u8]) needs { Reach } {
+pub fn Helper.handle(mut h: Helper, line: [u8]) needs { Reach, std.Unsafe } {
     let from: u64 = if line.len >= 3 && line[0] == 0xEF && line[1] == 0xBB && line[2] == 0xBF { 3 } else { 0 }
     let t: str = std.text.from_utf8_lossy(line[from..line.len]).trim()
     if t.is_empty() { return }
@@ -376,7 +430,7 @@ priv fn read_lines(lines: std.sync.Channel<Vec<u8>>) needs { std.sys.Stdio } {
     std.sync.Channel.close(lines)
 }
 
-pub fn run() needs { Reach, std.tasks.Tasks } {
+pub fn run() needs { Reach, std.Unsafe, std.tasks.Tasks } {
     let h: Helper = Helper.new()
     let lines: std.sync.Channel<Vec<u8>> = std.sync.Channel.unbounded()
     scope {

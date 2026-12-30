@@ -8,6 +8,7 @@ namespace couchdeck_helper
 
 pub fn main() {
     provide { std.Unsafe, Reach, std.sys.SystemEnv, std.tasks.PoolTasks } {
+        let _ = Com.init(0, 0)
         if (std.sys.Env.arg(0) ?? "") == "--once" {
             let h: Helper = Helper.new()
             h.handle(std.sys.Env.arg(1) ?? "")

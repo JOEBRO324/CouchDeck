@@ -1,0 +1,112 @@
+/// System volume and the default sound output (TV or headset), through Windows' Core Audio.
+namespace couchdeck_helper
+
+priv const ALL: u32 = 23 // CLSCTX_ALL
+
+priv fn devices() -> u64 needs { Objects, std.Unsafe } fails { Wrong } {
+    let e: u64 = 0
+    check(Com.create(guid(0xbcde0395_e52f_467c, 0x8e3d_c4579291692e), 0, ALL, guid(0xa95664d2_9614_4f35, 0xa746_de8db63617e6), mut e))?
+    e
+}
+/// The default output for films and games.
+priv fn main_device() -> u64 needs { Objects, std.Unsafe } fails { Wrong } {
+    let e: u64 = devices()?
+    defer drop_obj(e)
+    let d: u64 = 0
+    check(Vtable.get_pair(slot(e, 4), e, 0, 1, mut d))?
+    d
+}
+/// The IAudioEndpointVolume of the default output.
+priv fn volume() -> u64 needs { Objects, std.Unsafe } fails { Wrong } {
+    let d: u64 = main_device()?
+    defer drop_obj(d)
+    let v: u64 = 0
+    check(Vtable.activate(slot(d, 3), d, guid(0x5cdf2c82_841e_4546, 0x9722_0cf74078229a), ALL, 0, mut v))?
+    v
+}
+priv fn id_of(d: u64) -> str needs { Objects, std.Unsafe } {
+    let p: u64 = 0
+    if Vtable.get(slot(d, 5), d, mut p) < 0 { return "" }
+    let s: str = text_at(p, .None)
+    Com.free(p)
+    s
+}
+/// The name Windows shows for it (PKEY_Device_FriendlyName).
+priv fn name_of(d: u64) -> str needs { Objects, std.Unsafe } {
+    let store: u64 = 0
+    if Vtable.get_by(slot(d, 4), d, 0, mut store) < 0 { return "" }
+    defer drop_obj(store)
+    let g: [u64; 2] = guid(0xa45c254e_df1c_4efd, 0x8020_67d146a850e0)
+    let v: Vec<u64> = [0u64, 0u64, 0u64]
+    if Vtable.value_of(slot(store, 5), store, [g[0], g[1], 14u64], mut v) < 0 { return "" }
+    // A PROPVARIANT: its kind (31: text) first, then the text's address.
+    let s: str = if (v[0] & 0xFFFF) == 31 { text_at(v[1], .None) } else { "" }
+    let _ = Com.clear_variant(mut v)
+    s
+}
+priv fn outputs() -> str needs { Objects, std.Unsafe } fails { Wrong } {
+    let main: str = ""
+    try {
+        let d: u64 = main_device()?
+        main = id_of(d)
+        drop_obj(d)
+    } catch { Wrong { .. } => {} }
+    let e: u64 = devices()?
+    defer drop_obj(e)
+    let list: u64 = 0
+    check(Vtable.get_pair(slot(e, 3), e, 0, 1, mut list))?
+    defer drop_obj(list)
+    let n: u32 = 0
+    check(Vtable.get_u32(slot(list, 3), list, mut n))?
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..n {
+        let d: u64 = 0
+        if Vtable.get_at(slot(list, 4), list, i, mut d) < 0 { continue }
+        let id: str = id_of(d)
+        if !out.is_empty() { out.push_byte(',') }
+        out.push_str(if id == main { "{\"isDefault\":true,\"name\":" } else { "{\"isDefault\":false,\"name\":" })
+        put_json_str(mut out, name_of(d))
+        out.push_str(",\"id\":")
+        put_json_str(mut out, id)
+        out.push_byte('}')
+        drop_obj(d)
+    }
+    out.to_str() ?? ""
+}
+/// The answer to every sound command. Volume -1: no sound output at all.
+pub fn audio_state(with_outputs: bool) -> Msg needs { Objects, std.Unsafe } {
+    let level: f32 = 0.0 - 1.0
+    let mute: u32 = 0
+    try {
+        let v: u64 = volume()?
+        let l: f32 = 0.0
+        if Vtable.get_f32(slot(v, 9), v, mut l) >= 0 { level = l }
+        let _ = Vtable.get_u32(slot(v, 15), v, mut mute)
+        drop_obj(v)
+    } catch { Wrong { .. } => {} }
+    let shown: str = ""
+    std.text.push_f32_shortest(mut shown, level)
+    let m: Msg = Msg.new("audio")
+    m.raw("volume", shown)
+    m.yes("mute", mute != 0)
+    if with_outputs { m.raw("outputs", "[${outputs() ?? ""}]") }
+    m
+}
+pub fn set_volume(level: f64) needs { Objects, std.Unsafe } fails { Wrong } {
+    let v: u64 = volume()?
+    defer drop_obj(v)
+    check(Vtable.set_f32(slot(v, 7), v, std.num.clamp(level, 0.0, 1.0).to_f32(), 0))?
+}
+pub fn set_mute(on: bool) needs { Objects, std.Unsafe } fails { Wrong } {
+    let v: u64 = volume()?
+    defer drop_obj(v)
+    check(Vtable.set_i32(slot(v, 14), v, if on { 1 } else { 0 }, 0))?
+}
+/// IPolicyConfig: undocumented but stable since Windows 7, how Windows' own sound settings change the default device.
+pub fn set_output(id: str) needs { Objects, std.Unsafe } fails { Wrong } {
+    let p: u64 = 0
+    check(Com.create(guid(0x870af99c_171d_4f9e, 0xaf0d_e63df40c2bc9), 0, ALL, guid(0xf8679f50_850a_41cf, 0x9c72_430f290290c8), mut p))?
+    defer drop_obj(p)
+    let w: Vec<u16> = wide_z(id)
+    for role in 0..3i32 { check(Vtable.set_default(slot(p, 13), p, w, role))? }
+}

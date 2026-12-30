@@ -52,9 +52,10 @@ pub struct Msg {
     b: std.bytes.Bytes
 }
 
-pub fn put_json_str(mut b: std.bytes.Bytes, s: str) {
+pub fn put_json_str(mut b: std.bytes.Bytes, s: str) { put_json_bytes(mut b, s) }
+/// `raw` is UTF-8.
+pub fn put_json_bytes(mut b: std.bytes.Bytes, raw: [u8]) {
     b.push_byte('"')
-    let raw: [u8] = s
     let from: u64 = 0
     for i in 0..raw.len {
         let c: u8 = raw[i]
