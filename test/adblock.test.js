@@ -154,6 +154,15 @@ test('the saved list: sealed and checked, damage is found, a list from before st
   await adblock.start({}, dir, { enabled: true });
   adblock.ensure();
   assert.ok(!calls.includes('read list'));
+  // Nor one whose saving was cut off (a power cut): no mark at the end, and the engine wasn't asked to check it.
+  const { ElectronBlocker } = fakeLib;
+  for (const [bytes, ok] of [[sealed, true], [sealed.subarray(0, plain.length), false], [before, true]]) {
+    const next = freshAdblock(1);
+    fs.writeFileSync(path.join(next.dir, 'adblock-engine.bin'), bytes);
+    fakeLib.ElectronBlocker = { ...ElectronBlocker, deserialize: (d) => ({ ...fakeEngine(), config: real.FiltersEngine.deserialize(d).config }) };
+    try { await next.adblock.start({}, next.dir, { enabled: true }); next.adblock.ensure(); } finally { fakeLib.ElectronBlocker = ElectronBlocker; }
+    assert.strictEqual(calls.includes('enable'), ok);
+  }
 });
 
 test('only a page\'s own answer is looked at, with the engine that is in use', async () => {

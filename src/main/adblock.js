@@ -74,9 +74,12 @@ function load(userData) {
     const p = cachePath(userData);
     const st = fs.statSync(p);
     const age = Math.max(0, Date.now() - st.mtimeMs);
-    const data = unseal(fs.readFileSync(p));
+    const file = fs.readFileSync(p);
+    const data = unseal(file);
     // The engine keeps working from these bytes, so they are handed over as they are, not copied.
     const engine = ghostery().ElectronBlocker.deserialize(new Uint8Array(data.buffer, data.byteOffset, data.length));
+    // Neither our mark nor the engine's own check: a list whose saving was cut off. It is downloaded again.
+    if (data === file && engine.config && !engine.config.integrityCheck) throw new Error('the saved list is cut off');
     writeTag(userData); // this engine reads it
     return { engine, fresh: age < MAX_AGE, age };
   } catch { return null; } // no cache yet, or it's from an older engine version
