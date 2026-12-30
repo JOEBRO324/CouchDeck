@@ -1,0 +1,86 @@
+# Tries Couch Deck's launcher page in a Rust program on Windows' own web engine (native/shell): the feature tests, and
+# start time, memory and CPU against the Electron app on the same machine.
+name: Native shell
+on:
+  push:
+    branches: [native-shell]
+    paths: [native/shell/**, .github/workflows/native-shell.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --manifest-path native/shell/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - name: Bigger screen
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Test library
+        shell: pwsh
+        run: |
+          Start-Process -Wait -NoNewWindow node_modules/electron/dist/electron.exe -ArgumentList 'native/shell/bench/mkfix.js', "$env:RUNNER_TEMP\fixture"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\data" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\fixture\games.json" "$env:RUNNER_TEMP\data"
+          Set-Content "$env:RUNNER_TEMP\data\settings.json" '{"setupDone":true,"introAnimation":false,"sounds":false,"theme":"crimson","idleMinutes":0,"homePage":"about:blank"}'
+      - name: Feature tests
+        shell: pwsh
+        run: |
+          $exe = 'native/shell/target/release/couchdeck-shell.exe'
+          & $exe --src . --data "$env:RUNNER_TEMP\data" --tests out/tests.json --shots out/shots
+          $env:COUCHDECK_EXTRA_ARGS = '--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows'
+          & $exe --src . --data "$env:RUNNER_TEMP\data2" --tests out/tests-awake.json --shots out/shots2 --only covered
+        timeout-minutes: 12
+      - name: The same request test in Electron
+        shell: pwsh
+        run: node_modules/electron/dist/electron.exe native/shell/bench/req.js | Out-Host
+        timeout-minutes: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-tests
+          path: |
+            out
+            native/shell/target/release/couchdeck-shell.exe
+          if-no-files-found: ignore
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --manifest-path native/shell/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - name: Bigger screen
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Measure
+        run: node native/shell/bench/bench.js . native/shell/target/release out 6
+      - name: Size on disk
+        shell: pwsh
+        run: |
+          npx electron-builder --win dir --x64 --publish never
+          $mb = { param($p) [math]::Round((Get-ChildItem $p -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1) }
+          "Electron app installed: $(& $mb dist/win-unpacked) MB"
+          "Rust program: $(& $mb native/shell/target/release/couchdeck-shell.exe) MB, launcher files: $(& $mb src/renderer) MB"
+          "WebView2 runtime (part of Windows): $(& $mb 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application') MB"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-bench
+          path: out/bench.json
+          if-no-files-found: ignore
