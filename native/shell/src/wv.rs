@@ -343,6 +343,8 @@ impl View {
             f(v, m);
         })?;
         self.cdp("Page.enable", json!({}));
+        // Without this the binding isn't there when a new page starts (seen on Chromium 156).
+        self.cdp("Runtime.enable", json!({}));
         self.cdp("Runtime.addBinding", json!({ "name": "__deckOut", "executionContextName": "couchdeck" }));
         self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "worldName": "couchdeck" }));
         Ok(())

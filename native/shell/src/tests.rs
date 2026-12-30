@@ -56,7 +56,7 @@ fn route(path: &str, port: u16) -> (&'static str, &'static str, Vec<u8>) {
     match p {
         "/input" => html(format!("{rec}<style>body{{margin:0;height:3000px}}button,input,iframe{{position:absolute;left:20px}}</style><form action='/plain' onsubmit='ev.push([\"submit\"]);return false'><button type=button style='top:20px;width:200px;height:40px' onclick='window.popped=window.open(\"/plain?popup\")'>b</button><input id=i style='top:80px;width:200px;height:30px'></form><iframe id=f src='http://localhost:{port}/frame' style='top:130px;width:400px;height:200px'></iframe>")),
         "/frame" => html(format!("{rec}<style>body{{margin:0;height:2000px}}</style><input id=fi style='position:absolute;left:10px;top:10px;width:200px;height:30px'><iframe src='http://127.0.0.1:{port}/plain?nested' style='position:absolute;top:60px'></iframe>")),
-        "/first" => html("<script>window.first={dom:document.documentElement.dataset.deck||null,leak:Object.getOwnPropertyNames(window).filter(k=>/deck/i.test(k))};let seen=false;const e=new Error();Object.defineProperty(e,'stack',{get(){seen=true;return ''}});console.debug(e);window.cdpSeen=seen;</script><h1>first</h1>".into()),
+        "/first" => html("<script>window.first={early:performance.getEntriesByName('early').length,leak:Object.getOwnPropertyNames(window).filter(k=>/deck/i.test(k))};let seen=false;const e=new Error();Object.defineProperty(e,'stack',{get(){seen=true;return ''}});console.debug(e);window.cdpSeen=seen;</script><h1>first</h1>".into()),
         "/csp" => ("text/html", "Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'none'; require-trusted-types-for 'script'\r\n", b"<!doctype html><title>csp</title><h1 class=ad-box>csp</h1>".to_vec()),
         "/ads" => html(format!("<script src='/ad-script.js'></script><img src='/ad-img.png'><div class=ad-box style='height:90px'>ad</div><iframe src='http://localhost:{port}/adhost'></iframe><script>new Worker('/worker.js');fetch('/ad-fetch').catch(()=>0);navigator.sendBeacon('/ad-beacon');try{{new WebSocket('ws://127.0.0.1:{port}/ad-ws')}}catch(e){{}};navigator.serviceWorker.register('/sw.js').catch(()=>0);fetch('/ok-fetch')</script>")),
         "/adhost" => html("<script src='/ad-in-frame.js'></script><div class=ad-box>ad</div><script src='/ok-in-frame.js'></script>".into()),
@@ -279,12 +279,12 @@ pub fn run(src: &Path, data: &Path, out: &str, shots: &str, only: &str) -> Res<(
         let msgs: Rc<RefCell<Vec<Value>>> = Rc::default();
         let m = msgs.clone();
         // One script that marks the page before its first script, one that is Couch Deck's real page preload.
-        let mark = "document.documentElement.dataset.deck='early';globalThis.__deckSecret=1;";
+        let mark = "performance.mark('early');globalThis.__deckSecret=1;";
         let ap = app.clone();
         v.isolated_preload(&format!("{mark}\n{}", tab_script(src, true)), Box::new(move |v, x| { ap.from_page(v, &x); m.borrow_mut().push(x) })).unwrap();
         v.go_wait(&a("/first"), 15000);
         let first = v.eval("({first,cdpSeen,deckOut:typeof __deckOut,secret:typeof __deckSecret})");
-        let world = v.eval_world("({secret:typeof __deckSecret,h1:document.querySelector('h1').textContent,page:typeof first})");
+        let world = v.eval_world("({secret:typeof __deckSecret,h1:document.querySelector('h1').textContent,page:typeof first,webview:typeof (window.chrome&&chrome.webview)})");
         v.go_wait(&a("/csp"), 15000);
         let csp = v.eval_world("({title:document.title,secret:typeof __deckSecret})");
         let css = v.eval_world("(()=>{const s=new CSSStyleSheet();s.replaceSync('.ad-box{display:none!important}');document.adoptedStyleSheets=[...document.adoptedStyleSheets,s];return getComputedStyle(document.querySelector('.ad-box')).display})()");
