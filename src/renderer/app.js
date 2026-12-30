@@ -60,8 +60,14 @@
     updateHints();
   }
 
+  // Asked for on every move, but the buttons are the same for most of them: only a real change is drawn, since a
+  // redraw makes the page lay itself out and paint that bar again.
+  let hintsShown = null;
   function setHints(list) {
-    $('#hints').innerHTML = list.map(([g, t]) => `<span class="hint">${glyph(g)}${t}</span>`).join('');
+    const html = list.map(([g, t]) => `<span class="hint">${glyph(g)}${t}</span>`).join('');
+    if (html === hintsShown) return;
+    hintsShown = html;
+    $('#hints').innerHTML = html;
   }
 
   function updateHints() {
@@ -129,7 +135,11 @@
     }
     if (el.closest('#view-home')) followHome(el);
     if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
-    if (el.closest('#settings-list')) followList(el, $('#settings-list'));
+    if (el.closest('#settings-list') && settingsAt !== el) {
+      const list = $('#settings-list');
+      settingsAt = list.style.transform ? el : null; // see followGrid
+      followList(el, list);
+    }
     if (el.closest('#search-results')) followList(el, $('#search-results'));
     if ((state.view === 'home' || state.view === 'library') && !state.overlay) updateHints();
   }
@@ -161,12 +171,24 @@
   function gridSpot(card) {
     if (!card || !card.classList.contains('card') || !card.isConnected) return null;
     const parent = card.parentElement;
-    if (parent.id === 'grid') return { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
+    if (parent.id === 'grid') return card === parent.firstElementChild ? null : { card, top: card.offsetTop, height: parent.scrollHeight, box: parent.parentElement.clientHeight };
     if (parent.classList.contains('track')) return { card, left: card.offsetLeft, width: parent.scrollWidth, box: parent.parentElement.clientWidth };
     return null;
   }
+  // Where the Library and Settings lists were last slid to, and for which item. Opening the section again with nothing
+  // changed needs no new sum, and that matters: reading a card's place while its section is still hidden makes the
+  // page work out the styles of every card, and then once more when the section shows. Forgotten when the list is
+  // redrawn, and when the window or the style changes (either can change the size of the cards).
+  let gridAt = null, settingsAt = null;
+  function forgetSpots() { gridAt = settingsAt = null; }
+  window.addEventListener('resize', forgetSpots);
   function followGrid(card, pre) {
     const grid = $('#grid');
+    if (gridAt === card) return;
+    // The first card is always at the top: nothing to measure when the Library opens for the first time.
+    if (card === grid.firstElementChild) { grid.style.transform = 'translate3d(0,0px,0)'; gridAt = card; return; }
+    // Until the list has been slid once, positions can count from the section instead of the list: measure again then.
+    gridAt = grid.style.transform ? card : null;
     const spot = pre && pre.card === card && pre.top !== undefined ? pre : { top: card.offsetTop, height: grid.scrollHeight, box: grid.parentElement.clientHeight };
     const max = Math.max(0, spot.height - spot.box + 40);
     const ty = Math.min(max, Math.max(0, spot.top - spot.box * 0.22));
@@ -196,9 +218,11 @@
     }).catch(() => toast('Windows didn\'t start Discord. Try once more', 3600));
   }
   function navKey() { return state.view === 'browser' && state.discordMode ? 'discord' : state.view; }
-  function setDiscordMode(on) {
+  // switching: showView goes on to show the browser and marks the section itself, so it's measured only once.
+  function setDiscordMode(on, { switching } = {}) {
     state.discordMode = !!on;
     document.body.classList.toggle('discord-mode', state.discordMode);
+    if (switching) return;
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === navKey()));
     moveNavIndicator();
     if (state.view === 'browser') requestAnimationFrame(() => sendBrowserBounds());
@@ -209,12 +233,12 @@
     if (name === 'settings' && state.view !== 'settings') refreshBugWhere(); // Google Drive may have started since
     if (name === 'discord') {
       const wasDiscord = navKey() === 'discord';
-      setDiscordMode(true);
+      setDiscordMode(true, { switching: state.view !== 'browser' });
       deck.browser.cmd('discord');
       if (state.view === 'browser') { if (!silent && !wasDiscord) window.Sound.play('tab'); updateHints(); return; }
       name = 'browser';
     } else if (name === 'browser' && state.discordMode) {
-      setDiscordMode(false);
+      setDiscordMode(false, { switching: state.view !== 'browser' });
       deck.browser.cmd('leaveDiscord');
       if (state.view === 'browser') { if (!silent) window.Sound.play('tab'); updateHints(); return; }
     }
@@ -241,6 +265,7 @@
       deck.browser.show(false, from === VIEWS.indexOf('browser')); // leaving the browser: a playing video pops out
     }
     if (name === 'library' && !state.focus.library) setFocus($('#grid .card') || $('#lib-filters .chip'), { silent: true });
+    if (name === 'settings' && settingsStale) renderSettings();
     if (name === 'settings' && !state.focus.settings) setFocus($('#settings-list .setting'), { silent: true });
     if (name === 'power' && !state.focus.power) setFocus($('#view-power .power-tile'), { silent: true });
     if (name === 'home' && !state.focus.home) setFocus($('#recent-track .card') || $('#home-search'), { silent: true });
@@ -419,16 +444,18 @@
   const EAGER_CARDS = 72; // about the first three screens of the Library
   const gameById = (id) => state.games.find((g) => g.id === id);
   function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+  // An empty card, copied for each game: cheaper than reading the same piece of HTML hundreds of times.
+  const emptyCard = document.createElement('div');
+  emptyCard.className = 'card focusable';
+  emptyCard.innerHTML = `<div class="cover"><div class="noart"><span></span></div></div><div class="card-title"></div>`;
   function card(g, { eager } = {}) {
-    const c = document.createElement('div');
+    const c = emptyCard.cloneNode(true);
     if (eager) c.dataset.eager = '1';
-    c.className = 'card focusable';
     c.dataset.game = g.id;
     const h = hue(g.name);
     c.style.setProperty('--h', h);
-    c.innerHTML = `<div class="cover"><div class="noart"><span></span></div></div><div class="card-title"></div>`;
-    c.querySelector('.noart span').textContent = g.name;
-    c.querySelector('.card-title').textContent = g.name;
+    c.firstElementChild.firstElementChild.firstElementChild.textContent = g.name; // shown until its cover is there
+    c.lastElementChild.textContent = g.name;
     const f = artFound[g.id];
     if (f) Object.assign(g, { cover: g.cover || f.cover, hero: g.hero || f.hero, icon: g.icon || f.icon });
     setCardArt(c, g);
@@ -811,6 +838,7 @@
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
+    gridAt = null;
     // The first screens of covers load right away, so they are ready the moment the Library opens: a hidden
     // section skips its drawing work, which also keeps its lazy pictures waiting until it shows.
     list.forEach((g, i) => grid.appendChild(card(g, { eager: i < EAGER_CARDS })));
@@ -1440,7 +1468,7 @@
       mode: 'search',
       doneLabel: 'Search',
       compact: true,
-      onChange: (t) => renderSearch(t),
+      onChange: (t) => { if (t !== searched) renderSearch(t); }, // not when only the cursor moved
       onDone: (t) => {
         state.oskTarget = null;
         const q = t.trim();
@@ -1454,7 +1482,9 @@
     });
     updateHints();
   }
+  let searched = null; // what the results on screen are for
   function renderSearch(q) {
+    searched = q;
     $('#search-query').textContent = q ? `Results for “${q}”` : 'Start typing…';
     const box = $('#search-results');
     box.innerHTML = '';
@@ -1508,12 +1538,17 @@
     }
     deck.browser.bounds({ x: r.left, y: r.top, width: r.width, height: h });
   }
+  let tabsShown = null;
   function renderTabs(s) {
     state.browser = s;
     if (state.view === 'browser' && !!s.discord !== !!state.discordMode && s.active != null) setDiscordMode(s.discord);
     const box = $('#tabs');
-    box.innerHTML = '';
-    s.tabs.forEach((t) => {
+    // The page in front reports in for every step of loading: the strip is drawn again only when a tab changed.
+    const sig = JSON.stringify([s.active, s.tabs.map((t) => [t.id, t.title || t.url, t.favicon, !!t.loading, !!t.asleep])]);
+    const changed = sig !== tabsShown;
+    tabsShown = sig;
+    if (changed) box.innerHTML = '';
+    if (changed) s.tabs.forEach((t) => {
       const el = document.createElement('div');
       el.className = 'tab' + (t.id === s.active ? ' active' : '') + (t.loading ? ' loading' : '');
       el.innerHTML = `<span class="fav"></span><span class="t"></span>`;
@@ -1826,28 +1861,43 @@
   }
   function extremeNote() { toast('Turned off by extreme performance mode (Settings > Performance mode)', 3200); }
 
+  // The rows are drawn when Settings shows, not at start or behind another section: whatever changes in between only
+  // marks them as out of date (showView draws them).
+  let settingsStale = true;
   function renderSettings() {
     const list = $('#settings-list');
+    if (state.view !== 'settings') { settingsStale = true; if (state.focus.settings) state.focus.settings.classList.remove('focused'); state.focus.settings = null; return; }
+    const fresh = settingsStale;
+    settingsStale = false;
+    settingsAt = null;
     const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
-    list.innerHTML = '';
     list.dataset.row = 'settings';
-    settingsItems().forEach((it) => {
-      const r = document.createElement('div');
-      r.className = 'setting focusable' + (it.danger ? ' danger' : '');
-      if (it.key) r.dataset.key = it.key;
-      r.innerHTML = `<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>`;
-      r.querySelector('.s-label').textContent = it.label;
-      r.querySelector('.s-desc').textContent = it.desc || '';
-      r.querySelector('.s-value').textContent = it.value;
+    const items = settingsItems();
+    // Same rows as before: only the texts that changed are touched. (Drawn anew when Settings was away, so the
+    // selection is simply there when it opens instead of sliding over from the old row.)
+    const same = !fresh && list.children.length === items.length && items.every((it, i) => (list.children[i].dataset.key || '') === (it.key || '') && list.children[i].classList.contains('danger') === !!it.danger);
+    if (!same) list.innerHTML = '';
+    items.forEach((it, i) => {
+      let r = list.children[i];
+      if (!r) {
+        r = document.createElement('div');
+        r.className = 'setting focusable' + (it.danger ? ' danger' : '');
+        if (it.key) r.dataset.key = it.key;
+        r.innerHTML = `<div><div class="s-label"></div><div class="s-desc"></div></div><div class="s-value"></div>`;
+        const row = r;
+        r.addEventListener('click', () => { setFocus(row); row.__run(); });
+        list.appendChild(r);
+      }
+      const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+      put(r.firstElementChild.firstElementChild, it.label);
+      put(r.firstElementChild.lastElementChild, it.desc || '');
+      put(r.lastElementChild, it.value);
       r.classList.toggle('on', it.value === 'On');
       r.__run = it.run;
-      r.addEventListener('click', () => { setFocus(r); it.run(); });
-      list.appendChild(r);
     });
-    state.focus.settings = null;
     // placeFocus: when first-time setup (run again from Settings) is on top, its own selection stays put. setFocus
     // used to hand the setup's selection to a hidden Settings row, so after setup nothing in Settings was selected.
-    if (state.view === 'settings') placeFocus('settings', $$('.setting', list)[Math.max(0, idx)]);
+    placeFocus('settings', list.children[Math.max(0, idx)]);
   }
   async function toggleSetting(k) { await saveSetting({ [k]: !state.settings[k] }); }
   async function cycleSetting(k, opts) { const i = opts.indexOf(state.settings[k]); await saveSetting({ [k]: opts[(i + 1) % opts.length] }); }
@@ -1864,6 +1914,7 @@
     document.body.classList.toggle('extreme', extreme);
     document.body.classList.toggle('still', state.settings.animatedBackground === false || extreme);
     document.documentElement.dataset.theme = THEMES.some((t) => t.id === state.settings.theme) ? state.settings.theme : 'midnight';
+    forgetSpots();
     $('#nav-discord').hidden = !discordSectionOn();
     document.body.classList.toggle('discord-app', discordAppMode());
     requestAnimationFrame(moveNavIndicator);
@@ -2072,6 +2123,7 @@
     const r = $('.setting[data-key="update"]');
     if (!r) return;
     if (!upd.active) { renderSettings(); return; }
+    settingsAt = null; // the row can get taller
     r.querySelector('.s-label').textContent = `Updating to ${upd.label}…`;
     r.querySelector('.s-desc').textContent = upd.text;
     r.querySelector('.s-value').textContent = `${upd.pct}%`;
@@ -3081,6 +3133,7 @@
     // A bigger window or screen makes the cards bigger: sharper copies are made in the background.
     clearTimeout(resizeThumbs);
     resizeThumbs = setTimeout(() => { if (state.booted && cardWidthPx() > thumbWidth) askThumbs(state.games); }, 1500);
+    forgetSpots();
     moveNavIndicator(); if (state.view === 'browser') sendBrowserBounds(); const f = currentFocus(); if (f) onFocusChanged(f); });
   new ResizeObserver(() => { if (state.view === 'browser') sendBrowserBounds(); }).observe($('#browser-viewport'));
   deck.onFocus((focused) => {
@@ -3152,7 +3205,6 @@
     renderHome();
     if (!state.settings.setupDone) { const waitIntro = () => ((window.Intro && window.Intro.active) ? setTimeout(waitIntro, 300) : openSetup()); waitIntro(); }
     renderLibrary();
-    renderSettings();
     showView('home', { silent: true });
     friendsLoop();
     deck.sleepTimer.state().then((at) => { sleepAt = at; });
