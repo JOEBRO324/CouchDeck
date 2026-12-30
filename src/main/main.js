@@ -5,6 +5,7 @@ const fs = require('fs');
 const { exec, execFile } = require('child_process');
 const library = require('./library');
 const winhelper = require('./winhelper');
+const winask = require('./winask');
 const gameproc = require('./gameproc');
 const bluetooth = require('./bluetooth');
 const discord = require('./discord');
@@ -958,16 +959,14 @@ function watchGame(game, child) {
   // Games started through a launcher (Battle.net): watch for the game's own process instead.
   if (game.watchExe && game.watchExe.length && process.platform === 'win32') {
     const names = game.watchExe.map((n) => n.toLowerCase());
-    const pollExe = () => {
+    const pollExe = async () => {
       if (gameSession !== s) return;
-      execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
-        if (gameSession !== s) return;
-        const running = !err && String(out).toLowerCase().split(/\r?\n/).some((l) => names.includes((l.match(/^"([^"]+)"/) || [])[1]));
-        if (running && !s.seenRunning) { markRunning(s); }
-        if (s.seenRunning && !running) return returnToLauncher();
-        if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
-        setTimeout(pollExe, pollEvery());
-      });
+      const running = await winask.anyRunning(names);
+      if (gameSession !== s) return;
+      if (running && !s.seenRunning) { markRunning(s); }
+      if (s.seenRunning && !running) return returnToLauncher();
+      if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
+      setTimeout(pollExe, pollEvery());
     };
     setTimeout(pollExe, pollEvery());
     return;
@@ -976,18 +975,15 @@ function watchGame(game, child) {
   if (process.platform !== 'win32') return;
   if (!steamId) { watchByFolder(s); return; }
   // Steam sets HKCU\Software\Valve\Steam\RunningAppID while a game runs.
-  const poll = () => {
+  const poll = async () => {
     if (gameSession !== s) return;
-    execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'RunningAppID'], { windowsHide: true }, (err, out) => {
-      if (gameSession !== s) return;
-      const m = !err && String(out).match(/RunningAppID\s+REG_DWORD\s+0x([0-9a-f]+)/i);
-      const running = m ? parseInt(m[1], 16) : 0;
-      if (running && !s.seenRunning) { markRunning(s); }
-      if (s.seenRunning && !running) return returnToLauncher();
-      // Gave up waiting for the game to start (cancelled, failed update...): stop watching after 10 minutes.
-      if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
-      setTimeout(poll, pollEvery());
-    });
+    const running = await winask.steamRunningApp();
+    if (gameSession !== s) return;
+    if (running && !s.seenRunning) { markRunning(s); }
+    if (s.seenRunning && !running) return returnToLauncher();
+    // Gave up waiting for the game to start (cancelled, failed update...): stop watching after 10 minutes.
+    if (!s.seenRunning && Date.now() - s.started > 600000) { endSession(); return; }
+    setTimeout(poll, pollEvery());
   };
   setTimeout(poll, pollEvery());
 }
@@ -1235,14 +1231,15 @@ function startHelper() {
 }
 
 // ---------- Bluetooth pairing (quick menu > Pair a Bluetooth device) ----------
-// Its own PowerShell process, started only for a quick "is there Bluetooth?" check and while the pairing screen is
-// open (see bluetooth.js). Device names stay out of the log: bug reports can end up on GitHub.
+// Its own process, started only while the pairing screen is open; the quick "is there Bluetooth?" check asks the Windows
+// helper (see bluetooth.js). Device names stay out of the log: bug reports can end up on GitHub.
 let bt = null;
 function startBluetooth() {
   if (bt) return;
   const fake = DEV && !!process.env.COUCHDECK_FAKE_HELPER;
   bt = bluetooth.create({
-    transport: fake ? bluetooth.fakeTransport({ addOutput: winhelper.fakeAddOutput }) : bluetooth.powershellTransport(USER_DATA(), (t) => bugreport.note('bluetooth', t)),
+    transport: fake ? bluetooth.fakeTransport({ addOutput: winhelper.fakeAddOutput }) : bluetooth.helperTransport(USER_DATA(), (t) => bugreport.note('bluetooth', t), { nativeExe: bluetooth.NATIVE_PAIRING ? winhelper.nativeExe() : null }),
+    quickRadio: fake ? null : () => winhelper.once({ cmd: 'bluetooth' }, { ms: 15000 }).then((r) => r && r.state),
     push: (snap) => sendUi('bt:update', snap),
     askAudio: () => winhelper.send({ cmd: 'audio' }),
     log: (t) => bugreport.note('bluetooth', t),
@@ -1424,7 +1421,7 @@ ipcMain.on('pad:guide', () => { if (Date.now() - lastGuide < 600) return; lastGu
 // the Guide button dead until CouchDeck was restarted).
 ipcMain.handle('app:uninstall', async () => { await uninstaller.uninstall({ shortcut: settings.desktopShortcutMade && settings.desktopShortcutMade.file }); steaminstall.stop(); winhelper.stop(); discord.stop(); if (bt) bt.stop(); return true; });
 ipcMain.handle('discord:available', () => discord.available());
-ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots()) }));
+ipcMain.handle('stream:status', () => ({ error: steamstream.lastError(), account: !!steamstream.steamAccount(library.steamRoots({ recent: true })) }));
 
 // ---------- Wake my PC: Wake on LAN for the PC that Steam streams from (see wol.js) ----------
 // Nothing here runs by itself: only while the launcher waits for a wake, looks for the PC in Settings, or once per
@@ -2360,11 +2357,10 @@ function powerCommand(action) {
   const cmds = {
     shutdown: 'shutdown /s /t 0',
     restart: 'shutdown /r /t 0',
-    // rundll32 SetSuspendState hibernates when hibernation is on, so ask .NET for a real sleep instead.
-    sleep: 'powershell -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState(\'Suspend\', $false, $false)"',
   };
   if (action === 'shutdown' || action === 'restart' || action === 'sleep') savePlaytimeNow();
-  if (cmds[action]) exec(cmds[action], { windowsHide: true });
+  if (action === 'sleep') winask.sleepPc();
+  else if (cmds[action]) exec(cmds[action], { windowsHide: true });
   return true;
 }
 ipcMain.on('app:quit', () => { endStartGuard(); app.quit(); });
@@ -2613,7 +2609,7 @@ async function friendsNow(force) {
   if (!friendsJob) {
     friendsJob = (async () => {
       try {
-        const steamId = steamfriends.findSteamId(library.steamRoots(), library.parseVdf);
+        const steamId = steamfriends.findSteamId(library.steamRoots({ recent: true }), library.parseVdf);
         const data = await steamfriends.fetchOnline({ key: settings.steamApiKey, steamId, getJson });
         friendsCache = { at: Date.now(), data, error: '' };
       } catch (e) {

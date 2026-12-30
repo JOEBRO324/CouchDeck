@@ -17,6 +17,7 @@ const { app } = require('electron');
 const { spawn } = require('child_process');
 const { ours } = require('./shortcut');
 const { installKind, UNINSTALLER } = require('./updater');
+const { EXE: HELPER } = require('./winhelper');
 const gamebar = require('./gamebar');
 
 const APP_FILES = ['CouchDeck.exe', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'chrome_100_percent.pak', 'chrome_200_percent.pak',
@@ -34,7 +35,8 @@ function uninstall({ shortcut } = {}) {
   const q = (p) => `"${p}"`;
   const lines = ['@echo off', 'set n=0', ':wait',
     `tasklist /FI "PID eq ${process.pid}" /NH 2>nul | find "${process.pid}" >nul || goto clean`,
-    'set /a n+=1', 'if %n% GEQ 60 goto clean', 'ping -n 2 127.0.0.1 >nul', 'goto wait', ':clean'];
+    'set /a n+=1', 'if %n% GEQ 60 goto clean', 'ping -n 2 127.0.0.1 >nul', 'goto wait', ':clean',
+    `taskkill /F /IM ${HELPER} >nul 2>&1`]; // normally gone by now; a hung one would keep its file from being removed
   if (installKind(process.execPath) === 'setup') {
     // Silent, and it also deletes the data folder; Windows asks for permission first for an install in Program Files.
     lines.push(`start "" /wait ${q(path.join(installDir, UNINSTALLER))} /S --delete-app-data`);

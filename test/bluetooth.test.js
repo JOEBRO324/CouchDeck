@@ -285,3 +285,104 @@ test('the PowerShell script gives up on a pairing or forget Windows never finish
   assert.ok(bt.PS.includes("$s -eq 'Aborted' -and $age -gt 4"));
   assert.ok(bt.PS.includes('Add-Type -IgnoreWarnings -TypeDefinition'));
 });
+
+// ---------- the native helper ----------
+const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+test('check(): the native helper says whether there is Bluetooth, and PowerShell never starts', async () => {
+  for (const state of ['on', 'off', 'none']) {
+    const h = fakeHelper(); let asks = 0;
+    const b = bt.create({ transport: h.transport, throttleMs: () => 0, quickRadio: async () => { asks++; return state; } });
+    b.check();
+    b.check(); // while the first is still on its way
+    await settle();
+    assert.strictEqual(b.radio(), state);
+    b.check();
+    await settle();
+    assert.strictEqual(asks, 1);
+    assert.strictEqual(h.transport.running(), false);
+    b.stop();
+  }
+});
+
+test('check(): the native helper can\'t tell, or fails: PowerShell is asked, as before', async () => {
+  for (const quickRadio of [async () => null, async () => undefined, async () => { throw new Error('x'); }]) {
+    const h = fakeHelper();
+    const b = bt.create({ transport: h.transport, throttleMs: () => 0, quickRadio });
+    b.check();
+    await settle();
+    assert.deepStrictEqual(h.sent.map((c) => c.cmd), ['radio']);
+    h.say({ type: 'radio', state: 'off' });
+    assert.strictEqual(b.radio(), 'off');
+    b.stop();
+  }
+});
+
+test('check(): the pairing screen opening meanwhile, or CouchDeck closing, wins over the quick answer', async () => {
+  let answer;
+  const quickRadio = () => new Promise((r) => { answer = r; });
+  let h = fakeHelper();
+  let b = bt.create({ transport: h.transport, throttleMs: () => 0, quickRadio });
+  b.check();
+  await settle();
+  b.open();
+  answer('none');
+  await settle();
+  assert.strictEqual(b.radio(), null);
+  h.say({ type: 'radio', state: 'on' });
+  assert.strictEqual(h.sent[h.sent.length - 1].cmd, 'scan');
+  b.stop();
+  h = fakeHelper();
+  b = bt.create({ transport: h.transport, throttleMs: () => 0, quickRadio });
+  b.check();
+  await settle();
+  b.stop();
+  answer(null);
+  await settle();
+  assert.strictEqual(h.transport.running(), false);
+});
+
+test('the pairing process: PowerShell, or the native helper with PowerShell behind it; waiting commands carry over', (t) => {
+  const cp = require('child_process');
+  const { EventEmitter } = require('node:events');
+  const fs = require('fs'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cd-bt-'));
+  const spawn = cp.spawn; const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => { cp.spawn = spawn; Object.defineProperty(process, 'platform', { value: platform }); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let started = [];
+  cp.spawn = (file, args) => {
+    const p = new EventEmitter();
+    const stream = () => Object.assign(new EventEmitter(), { setEncoding() {} });
+    Object.assign(p, { file, args, wrote: [], stdout: stream(), stderr: stream(), stdin: Object.assign(new EventEmitter(), { write: (x) => p.wrote.push(x.trim()) }), kill() {} });
+    started.push(p);
+    return p;
+  };
+  const open = (nativeExe) => { started = []; const heard = []; const x = bt.helperTransport(dir, () => {}, { nativeExe }); x.on((m) => heard.push(m)); x.start(); x.send({ cmd: 'radio' }); return { x, heard }; };
+  const ready = (p) => p.stdout.emit('data', '{"type":"ready"}\n');
+
+  let r = open(null);
+  assert.strictEqual(started[0].file, 'powershell.exe');
+  assert.ok(fs.readFileSync(path.join(dir, 'couchdeck-bluetooth.ps1'), 'utf8').endsWith(bt.PS));
+  assert.deepStrictEqual(started[0].wrote, []);
+  ready(started[0]);
+  assert.deepStrictEqual(started[0].wrote, ['{"cmd":"radio"}']);
+  started[0].emit('exit', 0);
+  assert.deepStrictEqual(r.heard.map((m) => m.type), ['ready', 'stopped']);
+  assert.strictEqual(r.x.running(), false);
+
+  r = open('C:\\h.exe');
+  assert.deepStrictEqual([started[0].file, started[0].args], ['C:\\h.exe', ['--bluetooth']]);
+  ready(started[0]);
+  assert.deepStrictEqual(started[0].wrote, ['{"cmd":"radio"}']);
+  assert.strictEqual(started.length, 1);
+  r.x.stop();
+
+  r = open('C:\\h.exe');
+  started[0].emit('exit', 1);
+  assert.deepStrictEqual(started.map((p) => p.file), ['C:\\h.exe', 'powershell.exe']);
+  assert.deepStrictEqual(r.heard, [], 'the screen doesn\'t hear of the swap');
+  ready(started[1]);
+  assert.deepStrictEqual(started[1].wrote, ['{"cmd":"radio"}']);
+  assert.strictEqual(bt.NATIVE_PAIRING, false);
+});

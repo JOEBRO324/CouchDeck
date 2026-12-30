@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { app, net } = require('electron');
+const { EXE: HELPER } = require('./winhelper');
 
 const REPO = process.env.COUCHDECK_UPDATE_REPO || 'JOEBRO324/CouchDeck';
 const { execFile, spawn } = require('child_process');
@@ -130,6 +131,8 @@ function run(cmd, args) {
 // The lines that wait for CouchDeck (process pid) to close, then put the new version in place and start it again.
 // zip: copy the unpacked files (src) over the install folder. setup: run the setup silently into the same folder
 // (--updated keeps the shortcuts and the settings; /D= must come last and without quotes).
+// The Windows helper ends by itself when CouchDeck closes; one that hangs would keep its own file from being replaced,
+// so it's ended first.
 function swapScript({ kind, pid, src, setup, installDir, exe, tmp, log }) {
   const lines = [
     '@echo off',
@@ -141,6 +144,7 @@ function swapScript({ kind, pid, src, setup, installDir, exe, tmp, log }) {
     'ping -n 2 127.0.0.1 >nul',
     'goto wait',
     ':copy',
+    `taskkill /F /IM ${HELPER} >nul 2>&1`,
   ];
   if (kind === 'setup') {
     lines.push(`start "" /wait "${setup}" --updated /S /D=${installDir}`, `echo setup exit %errorlevel% > "${log}"`);

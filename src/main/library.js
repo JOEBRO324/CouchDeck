@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const { shell } = require('electron');
 const { spawn } = require('child_process');
+const winhelper = require('./winhelper');
+const winask = require('./winask');
 
 // ---- tiny VDF (Valve KeyValues) parser, enough for libraryfolders.vdf and appmanifest_*.acf
 function parseVdf(text) {
@@ -33,9 +35,9 @@ function readSafe(p) {
 
 // GUESS: default Steam location. We also check a few common alternates and the registry via `reg query`.
 // ---- Registry reads. Each one starts reg.exe and waits for it, which also holds up the rest of the app while it
-// runs. A library scan needs about ten of them, so scanAll() starts them all at once, without waiting on any, and
-// the store scanners below then read the answers from memory. Outside a scan (or for a key not read ahead) reg()
-// still asks Windows right away, as before.
+// runs. A library scan needs about ten of them, so scanAll() gets them all at once from the Windows helper (or, without
+// it, starts all ten together), without waiting on any, and the store scanners below then read the answers from memory.
+// Outside a scan (or for a key not read ahead) reg() still asks Windows right away, as before.
 const REG_TREE_OPTS = { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 };
 let regAhead = null; // Map of 'arg\0arg...' -> output, or null when reg failed (key missing)
 function reg(args) {
@@ -61,7 +63,11 @@ const SCAN_REG_READS = [
   ...EPIC_KEYS.map((k) => ['query', k, '/v', 'AppDataPath']),
   ...[...UNINSTALL_KEYS, ...GOG_KEYS, UBISOFT_KEY].map((k) => ['query', k, '/s']),
 ];
-function readRegistryAhead() {
+async function readRegistryAhead() {
+  const said = await winhelper.ask({ cmd: 'reg', list: SCAN_REG_READS }, 10000);
+  if (said && Array.isArray(said.list) && said.list.length === SCAN_REG_READS.length) {
+    return new Map(SCAN_REG_READS.map((args, i) => [args.join('\0'), said.list[i]]));
+  }
   const { execFile } = require('child_process');
   const ahead = new Map();
   return Promise.all(SCAN_REG_READS.map((args) => new Promise((resolve) => {
@@ -69,7 +75,9 @@ function readRegistryAhead() {
   }))).then(() => ahead);
 }
 
-function steamRoots() {
+// recent: the registry answer from the last scan will do (Steam doesn't move, and asking again holds up the app).
+let steamSaid = null; // { at, out }: what the last scan was told
+function steamRoots({ recent = false } = {}) {
   const candidates = [
     'C:\\Program Files (x86)\\Steam',
     'C:\\Program Files\\Steam',
@@ -78,7 +86,7 @@ function steamRoots() {
   ];
   if (process.platform === 'win32') {
     try {
-      const out = reg(STEAM_KEY);
+      const out = recent && steamSaid && Date.now() - steamSaid.at < 30 * 60000 ? steamSaid.out : reg(STEAM_KEY);
       const m = out.match(/SteamPath\s+REG_SZ\s+(.+)/);
       if (m) candidates.unshift(m[1].trim().replace(/\//g, '\\'));
     } catch { /* Steam not installed */ }
@@ -98,16 +106,14 @@ function pidAlive(pid) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
-function steamActive() {
-  if (process.platform !== 'win32') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    require('child_process').execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess'], { encoding: 'utf8', windowsHide: true, timeout: 4000 }, (err, out) => {
-      if (err && !out) return resolve(err.code === 1 ? { running: false, signedIn: false } : null); // 1: key not there yet
-      const a = parseSteamActive(out);
-      const running = pidAlive(a.pid);
-      resolve({ running, signedIn: running && a.user > 0 });
-    });
-  });
+async function steamActive() {
+  if (process.platform !== 'win32') return null;
+  const r = await winask.regQuery(['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess']);
+  if (!r) return null;
+  if (r.missing) return { running: false, signedIn: false }; // key not there yet
+  const a = parseSteamActive(r.out);
+  const running = pidAlive(a.pid);
+  return { running, signedIn: running && a.user > 0 };
 }
 
 // Steam's own app state bits, as it writes them in each appmanifest's StateFlags (Steamworks EAppState).
@@ -534,8 +540,8 @@ function scanEA() {
   return games;
 }
 
-// ---- Xbox app / Game Pass: Store packages that are games carry a MicrosoftGame.config. Read with PowerShell
-// (one call, in the background), started through the Start menu entry (shell:AppsFolder).
+// ---- Xbox app / Game Pass: Store packages that are games carry a MicrosoftGame.config. Read by the
+// Windows helper, or with PowerShell (one call, in the background), started through the Start menu entry (shell:AppsFolder).
 const XBOX_PS = `
 $ErrorActionPreference = 'SilentlyContinue'
 $out = @()
@@ -551,35 +557,41 @@ foreach ($p in Get-AppxPackage) {
 }
 ConvertTo-Json -Compress -InputObject @($out)
 `;
-function scanXbox() {
-  if (process.platform !== 'win32') return Promise.resolve([]);
-  const { execFile } = require('child_process');
-  return new Promise((resolve) => {
-    const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
+// The list the script above makes, from the Windows helper when it's there. Listing Store apps is slow, CPU-heavy work
+// that nobody watches: on a small PC it gives way to the screen (the end of the startup intro, the launcher itself).
+async function listStoreGames() {
+  const said = await winhelper.once({ cmd: 'storegames' }, { ms: 30000, low: true });
+  if (said && Array.isArray(said.list)) return said.list;
+  return new Promise((resolve, reject) => {
+    const child = require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', XBOX_PS],
       { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
-        if (err && !out) { log(`Xbox: couldn't list Store apps (${err.message.split('\n')[0]})`); return resolve([]); }
+        if (err && !out) return reject(err);
         let list = [];
         try { list = JSON.parse(String(out).trim() || '[]'); } catch { log('Xbox: unexpected PowerShell output'); }
-        const games = [];
-        for (const x of [].concat(list)) {
-          if (!x || !x.pfn || !x.app) continue;
-          const name = x.name && !/^ms-resource:/i.test(x.name) ? x.name : prettyFolder(String(x.pkg || '').replace(/^[^.]+\./, ''));
-          log(`Xbox: ${name}: added`);
-          games.push({
-            id: `xbox:${x.pfn}`, name, source: 'Xbox', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
-            iconPath: x.exe && x.dir ? path.join(x.dir, x.exe) : '',
-            installDir: x.dir || '',
-            watchExe: x.exe ? [path.basename(x.exe)] : undefined,
-            launch: { type: 'appsfolder', target: `shell:AppsFolder\\${x.pfn}!${x.app}` },
-          });
-        }
-        log(`Xbox: ${games.length} game(s) found`);
-        resolve(games);
+        resolve([].concat(list));
       });
-    // Listing Store apps is slow, CPU-heavy work that nobody watches: on a small PC it gives way to the screen
-    // (the end of the startup intro, the launcher itself).
-    if (child && child.pid) try { require('os').setPriority(child.pid, require('os').constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already gone */ } // never without a pid: that would lower CouchDeck itself
+    winhelper.lowPriority(child);
   });
+}
+async function scanXbox() {
+  if (process.platform !== 'win32') return [];
+  let list;
+  try { list = await listStoreGames(); } catch (e) { log(`Xbox: couldn't list Store apps (${e.message.split('\n')[0]})`); return []; }
+  const games = [];
+  for (const x of list) {
+    if (!x || !x.pfn || !x.app) continue;
+    const name = x.name && !/^ms-resource:/i.test(x.name) ? x.name : prettyFolder(String(x.pkg || '').replace(/^[^.]+\./, ''));
+    log(`Xbox: ${name}: added`);
+    games.push({
+      id: `xbox:${x.pfn}`, name, source: 'Xbox', lastPlayed: 0, sizeBytes: 0, cover: null, hero: null,
+      iconPath: x.exe && x.dir ? path.join(x.dir, x.exe) : '',
+      installDir: x.dir || '',
+      watchExe: x.exe ? [path.basename(x.exe)] : undefined,
+      launch: { type: 'appsfolder', target: `shell:AppsFolder\\${x.pfn}!${x.app}` },
+    });
+  }
+  log(`Xbox: ${games.length} game(s) found`);
+  return games;
 }
 
 // "-fullscreen "D:\ROMs\My Game.iso"" -> ['-fullscreen', 'D:\ROMs\My Game.iso']
@@ -711,10 +723,11 @@ function demoGames() {
 async function scanAll(userData, { includeDemo } = {}) {
   scanLog.length = 0;
   uninstallCache = null;
-  const xbox = scanXbox(); // starts PowerShell now, collected below
+  const xbox = scanXbox(); // starts now, collected below
   const ahead = process.platform === 'win32' ? await readRegistryAhead() : null;
   const safe = (fn, label) => { try { return fn(); } catch (e) { log(`${label}: scan failed (${e.message})`); return []; } };
   regAhead = ahead;
+  if (ahead) steamSaid = { at: Date.now(), out: ahead.get(STEAM_KEY.join('\0')) || '' };
   let games;
   try {
     games = [

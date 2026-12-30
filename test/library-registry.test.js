@@ -40,6 +40,7 @@ cp.execFile = (file, args, opts, cb) => {
 const realSync = cp.execFileSync;
 cp.execFileSync = (file, ...rest) => { if (file === 'reg') { syncRegCalls++; throw new Error('key missing'); } return realSync(file, ...rest); };
 
+require('../src/main/winhelper')._useExe(null); // reg.exe, also on a PC where the native helper has been built
 const library = require('../src/main/library');
 
 test('a scan reads every registry key at once, and the stores find their games from those answers', async () => {

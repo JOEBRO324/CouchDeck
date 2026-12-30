@@ -6,7 +6,8 @@
 // Nothing here depends on how the app is built inside: CouchDeck only starts it, finds its window and presses keys.
 const fs = require('fs');
 const path = require('path');
-const { execFile, spawn } = require('child_process');
+const { spawn } = require('child_process');
+const winask = require('./winask');
 
 // Folder under %LOCALAPPDATA% and program inside its app-x.y.z folder, stable first.
 const FLAVORS = [['Discord', 'Discord.exe'], ['DiscordPTB', 'DiscordPTB.exe'], ['DiscordCanary', 'DiscordCanary.exe']];
@@ -93,14 +94,13 @@ const realFs = {
   readdir: (p) => fs.readdirSync(p),
 };
 
-function readProtocol() {
-  return new Promise((resolve) => {
-    const ask = (key, next) => execFile('reg', ['query', key, '/ve'], { windowsHide: true, timeout: 4000 }, (err, out) => {
-      const v = err ? null : regDefault(out);
-      if (v || !next) resolve(v || ''); else next();
-    });
-    ask('HKCU\\Software\\Classes\\discord\\shell\\open\\command', () => ask('HKLM\\Software\\Classes\\discord\\shell\\open\\command', null));
-  });
+async function readProtocol() {
+  for (const hive of ['HKCU', 'HKLM']) {
+    const r = await winask.regQuery(['query', `${hive}\\Software\\Classes\\discord\\shell\\open\\command`, '/ve']);
+    const v = r && regDefault(r.out);
+    if (v) return v;
+  }
+  return '';
 }
 
 // The real check, on Windows only. fake (running from source): a pretend Discord, for tests and screenshots.

@@ -66,7 +66,7 @@ function readCache() {
 async function streamableGames(userData, installedIds, { force = false } = {}) {
   cacheFile = path.join(userData, 'steam-owned.json');
   lastError = '';
-  const steamId = steamAccount(library.steamRoots());
+  const steamId = steamAccount(library.steamRoots({ recent: true }));
   let cache = readCache();
   if (!steamId) { lastError = 'No Steam account found on this PC'; return []; }
   const refresh = async () => {

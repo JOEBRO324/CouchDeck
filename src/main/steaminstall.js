@@ -23,7 +23,7 @@ let dirsCache = { at: 0, dirs: [] };
 function steamappsDirs() {
   if (Date.now() - dirsCache.at < 60000 && dirsCache.dirs.length) return dirsCache.dirs;
   const dirs = [];
-  for (const root of library.steamRoots()) {
+  for (const root of library.steamRoots({ recent: true })) {
     const libs = new Set([root]);
     try {
       const data = library.parseVdf(fs.readFileSync(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8')).libraryfolders || {};
