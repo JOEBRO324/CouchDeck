@@ -65,13 +65,34 @@ function findUpdate(extraFolder, kind = installKind()) {
   return best;
 }
 
+// The answer to a small web request, as JSON (null unless it's a plain 200). This runs at every start, so it uses Electron's
+// own request: net.fetch would first load a whole fetch library into the main process for this one question.
+function getJson(url, headers, ms = 30000) {
+  return new Promise((resolve, reject) => {
+    const req = net.request({ url });
+    for (const [k, v] of Object.entries(headers)) req.setHeader(k, v);
+    const timer = setTimeout(() => { req.abort(); reject(new Error('no answer')); }, ms);
+    const end = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    req.on('error', end(reject));
+    req.on('response', (res) => {
+      const parts = [];
+      res.on('data', (d) => parts.push(d));
+      res.on('error', end(reject));
+      res.on('aborted', end(() => reject(new Error('cut off'))));
+      res.on('end', end(() => {
+        if (res.statusCode !== 200) return resolve(null);
+        try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch (e) { reject(e); }
+      }));
+    });
+    req.end();
+  });
+}
 // The newest GitHub release, if it is newer than this one and has the right Windows file attached. Never throws.
 async function findOnline(kind = installKind()) {
   try {
     const current = (app.getVersion() || '0.0.0').split('.').map(Number);
-    const res = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'CouchDeck-updater', Accept: 'application/vnd.github+json' } });
-    if (!res.ok) return null;
-    const rel = await res.json();
+    const rel = await getJson(`https://api.github.com/repos/${REPO}/releases/latest`, { 'User-Agent': 'CouchDeck-updater', Accept: 'application/vnd.github+json' });
+    if (!rel) return null;
     const asset = (rel.assets || []).find((a) => NAMES[kind].test(a.name));
     if (!asset) return null;
     const v = versionOf(asset.name, kind);
