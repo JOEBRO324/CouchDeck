@@ -406,10 +406,11 @@ function loop(t) {
   lastT = t;
   const focused = document.hasFocus() && document.visibilityState === 'visible';
   // Schedule first, so one error on an odd page can't stop the controller. Without focus (a menu or another app
-  // is in front) the page only checks 5 times a second instead of every frame. While the sticks rest and no
+  // is in front) the page only checks 5 times a second instead of every frame, on a timer while it's in view; a page out
+  // of sight waits for its next frame, which only comes when it is shown again. While the sticks rest and no
   // button is down the controller is read on a 16 ms timer instead of every frame: asking for frames makes the
   // page draw 60 times a second even when nothing on it moves. The cursor and scrolling still move frame by frame.
-  if (!focused) setTimeout(() => requestAnimationFrame(loop), 200);
+  if (!focused) setTimeout(() => (document.visibilityState === 'visible' ? loop(performance.now()) : requestAnimationFrame(loop)), 200);
   else if (t - padBusyAt < 300) requestAnimationFrame(loop);
   else setTimeout(() => loop(performance.now()), 16);
   try {
