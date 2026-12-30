@@ -277,9 +277,9 @@ function scrollAt(dx, dy) {
     }
   }
   while (el && el !== document.documentElement) {
-    // Most boxes hold nothing that sticks out: those are passed without asking for their styles, on every frame.
-    const canY = dy && el.scrollHeight > el.clientHeight + 1 && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY);
-    const canX = dx && el.scrollWidth > el.clientWidth + 1 && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowX);
+    const cs = getComputedStyle(el);
+    const canY = dy && /(auto|scroll|overlay)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+    const canX = dx && /(auto|scroll|overlay)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
     if (canY || canX) {
       const before = el.scrollTop + el.scrollLeft;
       el.scrollBy(dx, dy);
