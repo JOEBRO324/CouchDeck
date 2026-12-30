@@ -33,8 +33,21 @@ jobs:
           if gh release view "v$VER" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.ver.outputs.new == 'true'
         run: npm ci
+      - name: Build the Windows helper (its C runtime built in, so it needs no extra DLL)
+        if: steps.ver.outputs.new == 'true'
+        run: npm run helper
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
       - if: steps.ver.outputs.new == 'true'
         run: npx electron-builder --win nsis zip --x64 --publish never
+      # electron-builder only warns when a file to pack isn't there.
+      - name: Is the helper in the app, and does it answer?
+        if: steps.ver.outputs.new == 'true'
+        run: |
+          HELPER=dist/win-unpacked/resources/couchdeck-helper.exe
+          test -f "$HELPER"
+          if grep -aqi vcruntime140 "$HELPER"; then echo "the helper needs an extra DLL"; exit 1; fi
+          "$HELPER" --once '{"cmd":"running","names":["explorer.exe"]}' | grep '"type":"running"'
       - name: Publish release
         if: steps.ver.outputs.new == 'true'
         env:
