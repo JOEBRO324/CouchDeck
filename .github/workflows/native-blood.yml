@@ -61,6 +61,18 @@ jobs:
         run: cargo build --release --manifest-path native/helper/Cargo.toml
       - name: Compare all three
         run: node scripts/compare-helper.js native/helper-blood/blood-helper.exe native/helper/target/release/couchdeck-helper.exe
+      - name: Blood and Rust on the same work
+        if: always()
+        working-directory: native/helper-blood/bench
+        run: |
+          node make-input.js .
+          Push-Location blood; blood build bench.main -o ../bench-blood.exe; Pop-Location
+          cargo build --release --manifest-path rust/Cargo.toml
+          foreach ($i in 1..7) {
+            "Blood  $(& ./bench-blood.exe .)"
+            "Rust   $(& ./rust/target/release/bench.exe .)"
+          }
+          Get-Item bench-blood.exe, rust/target/release/bench.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         if: always()
         with:

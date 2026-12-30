@@ -1,3 +1,7 @@
 .blood/
 *.exe
 *.pdb
+reg.txt
+paths.txt
+games.txt
+target/

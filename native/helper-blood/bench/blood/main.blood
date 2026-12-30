@@ -1,0 +1,113 @@
+namespace bench
+
+struct Program {
+    name: str
+    dir: str
+    exe: str
+}
+
+struct Fields {
+    name: view str
+    dir: view str
+    exe: view str
+    hidden: bool
+}
+
+priv fn cut(s: view str, at: str) -> (view str, view str) {
+    let i: u64 = std.text.find(s, at) ?? s.len()
+    if i == s.len() { return (s[0..0], s[0..0]) }
+    (s[0..i], s[i + at.len()..s.len()])
+}
+
+priv fn programs(text: str) -> Vec<Program> {
+    let list: Vec<Program> = []
+    let none: view str = text[0..0]
+    let name: view str = none
+    let dir: view str = none
+    let exe: view str = none
+    let hidden: bool = false
+    let at: u64 = 0
+    while at <= text.len() {
+        let done: bool = at == text.len()
+        let stop: u64 = std.text.find_byte_in(text, at, text.len(), '\n')
+        let end: u64 = stop
+        if end > at && text.byte(end - 1) == '\r' { end -= 1 }
+        let line: view str = text[at..end]
+        at = stop + 1
+        if done || line.starts_with("HKEY_") {
+            if !name.is_empty() && !hidden {
+                let d: u64 = dir.len()
+                while d > 0 && dir.byte(d - 1) == '\\' { d -= 1 }
+                let trimmed: view str = dir[0..d]
+                list.push(Program { name: name.to_owned(), dir: std.text.lower(trimmed), exe: std.text.lower(exe) })
+            }
+            name = none
+            dir = none
+            exe = none
+            hidden = false
+            if done { break }
+            continue
+        }
+        if !line.starts_with("    ") { continue }
+        let rest: view str = line[4..line.len()]
+        let k: u64 = std.text.find(rest, "    ") ?? rest.len()
+        if k == rest.len() { continue }
+        let key: view str = rest[0..k]
+        let v: u64 = std.text.find_from(rest, "    ", k + 4) ?? rest.len()
+        if v == rest.len() { continue }
+        let value: view str = rest[v + 4..rest.len()]
+        if key == "DisplayName" {
+            name = value
+        } else if key == "InstallLocation" {
+            dir = value
+        } else if key == "DisplayIcon" {
+            let comma: u64 = std.text.find_byte_in(value, 0, value.len(), ',')
+            exe = value[0..comma]
+        } else if key == "SystemComponent" {
+            hidden = value == "0x1"
+        }
+    }
+    list
+}
+
+priv fn owned(paths: Vec<str>, dirs: Vec<str>, names: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for p in paths {
+        let low: str = std.text.lower(p)
+        let at: u64 = low.len()
+        while at > 0 && low.byte(at - 1) != '\\' { at -= 1 }
+        let file: view str = low[at..low.len()]
+        let mine: bool = false
+        for x in names { if x == file { mine = true; break } }
+        if !mine {
+            for d in dirs { if low.starts_with(d) { mine = true; break } }
+        }
+        if mine { n += 1 }
+    }
+    n
+}
+
+priv fn ms(ns: u64) -> str { std.text.fmt_f64_fixed(ns.to_f64() / 1000000.0, 1) }
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let at: str = std.sys.Env.arg(0) ?? "."
+        let text: str = std.sys.Fs.read_text("$at/reg.txt")?
+        let paths: Vec<str> = std.sys.Fs.read_text("$at/paths.txt")?.lines()
+        let dirs: Vec<str> = []
+        for d in std.sys.Fs.read_text("$at/games.txt")?.lines() { dirs.push(std.text.lower(d)) }
+        let names: Vec<str> = ["nothing.exe", "game.exe"]
+        let check: u64 = 0
+        let t: u64 = std.sys.Clock.now()
+        for _i in 0..40 {
+            let l: Vec<Program> = programs(text)
+            check += l.len()
+            for p in l { check += p.name.len() + p.dir.len() + p.exe.len() }
+        }
+        let parsed: u64 = std.sys.Clock.now()
+        let found: u64 = 0
+        for _i in 0..40 { found += owned(paths, dirs, names) }
+        let end: u64 = std.sys.Clock.now()
+        std.sys.Stdio.write_out("registry ${ms(parsed - t)} ms, paths ${ms(end - parsed)} ms, check $check $found\n")?
+    }
+}
