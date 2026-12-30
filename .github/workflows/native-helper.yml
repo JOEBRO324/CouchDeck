@@ -1,0 +1,29 @@
+# Builds the native Windows helper (native/helper, Rust), runs its tests, and compares it on a real Windows with the
+# PowerShell helper it replaces: same answers, start time, memory and CPU (scripts/compare-helper.js).
+name: Native helper
+on:
+  push:
+    branches: [native-*]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo test --release --manifest-path native/helper/Cargo.toml
+      - run: cargo build --release --manifest-path native/helper/Cargo.toml
+      - run: node scripts/compare-helper.js native/helper/target/release/couchdeck-helper.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-helper
+          path: |
+            helper-compare.json
+            native/helper/target/release/couchdeck-helper.exe
+          if-no-files-found: ignore

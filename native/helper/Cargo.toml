@@ -1,0 +1,45 @@
+[package]
+name = "couchdeck-helper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Couch Deck's Windows helper: Xbox button, controller keys, sound, programs, registry reads"
+
+[dependencies]
+serde_json = "1.0.158"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.101.0"
+windows = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Power",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_Security",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Management_Deployment",
+  "ApplicationModel",
+  "Storage",
+  "Storage_Search",
+  "Foundation",
+  "Foundation_Collections",
+  "Devices_Radios",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

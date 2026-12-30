@@ -888,4 +888,4 @@ function request(cmd, ms = 4000) {
 function stop() { stopping = true; if (proc) { try { proc.kill(); } catch { /* gone */ } proc = null; ready = false; } }
 function isReady() { return ready; }
 
-module.exports = { logPath, start, startFake, fakeAddOutput, stop, on, send, request, isReady };
+module.exports = { PS, logPath, start, startFake, fakeAddOutput, stop, on, send, request, isReady };
