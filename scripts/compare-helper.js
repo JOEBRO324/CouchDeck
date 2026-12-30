@@ -47,7 +47,8 @@ function usage(pid) {
 async function cpuOver(h, seconds) { const a = usage(h.p.pid); const t = performance.now(); await sleep(seconds * 1000); const b = usage(h.p.pid); return { ...b, pct: (b.cpu - a.cpu) / ((performance.now() - t) / 1000) * 100 }; }
 const plain = (m) => { const { ms, id, ...rest } = m || {}; return rest; };
 
-(async () => {
+module.exports = { usage };
+if (require.main === module) (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-helper-'));
   const ps1 = path.join(dir, 'helper.ps1');
   fs.writeFileSync(ps1, '\ufeff' + winhelper.PS, 'utf8');

@@ -1,5 +1,5 @@
 //! Windows, programs, the controller and key presses.
-use crate::keys::{low_path, Ev, Pad, Targets};
+use crate::keys::{lower, stem, Ev, Pad, Targets};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use windows::core::{s, BOOL, PCSTR, PWSTR};
@@ -92,7 +92,11 @@ impl XInput {
     pub fn look_again(&mut self) {
         self.since = u32::MAX / 2;
     }
-    pub fn battery(&self) -> String {
+    pub fn battery(&mut self) -> String {
+        if self.slot.is_none() {
+            self.look_again();
+            self.pad();
+        }
         let (Some(slot), Some(f)) = (self.slot, self.battery) else { return String::new() };
         let mut b = [0u8; 2];
         if unsafe { f(slot, 0, &mut b) } != 0 {
@@ -201,9 +205,8 @@ pub fn focus(handle: i64, force: bool) -> (bool, bool) {
             return (true, false);
         }
         let mut ok = take(w, front);
-        // Windows needs a moment to switch: look every few milliseconds rather than always waiting the full time.
-        let arrived = |ms: u64| (0..ms / 10).any(|_| foreground() == w || { sleep(10); false });
-        arrived(150);
+        // Windows needs a moment to switch, and a fullscreen game a moment to take the front back.
+        sleep(150);
         let mut minimized = false;
         if force && foreground() != w {
             let still = foreground();
@@ -257,8 +260,8 @@ pub fn programs() -> Vec<(u32, String)> {
 }
 /// Is one of these program files running? (Names in any case, with their ".exe".)
 pub fn any_running(names: &[String]) -> bool {
-    let names: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
-    programs().iter().any(|(_, n)| names.contains(&n.to_lowercase()))
+    let names: HashSet<String> = names.iter().map(|n| lower(n)).collect();
+    programs().iter().any(|(_, n)| names.contains(&lower(n)))
 }
 
 pub struct Found {
@@ -313,14 +316,12 @@ impl Known {
     pub fn is(&mut self, pid: u32, test: impl FnOnce(&str) -> bool) -> bool {
         pid != 0 && *self.0.entry(pid).or_insert_with(|| path_of(pid).is_some_and(|p| test(&p)))
     }
+    /// The same by program name alone, which Windows also tells for programs it won't open.
+    fn named(&mut self, pid: u32, test: impl FnOnce(&str) -> bool) -> bool {
+        let name = || path_of(pid).or_else(|| programs().into_iter().find(|p| p.0 == pid).map(|p| p.1));
+        pid != 0 && *self.0.entry(pid).or_insert_with(|| name().is_some_and(|p| test(&stem(&p))))
+    }
 }
-/// The program's name without its folder and ".exe", lower case.
-pub fn stem(path: &str) -> String {
-    let low = low_path(path);
-    let file = low.rsplit('\\').next().unwrap_or("");
-    file.strip_suffix(".exe").unwrap_or(file).to_string()
-}
-
 // ---------- Steam's Install / Uninstall box ----------
 
 /// Finds the new Steam window that is the box. See `keys::box_score` for how it's told from Steam's other windows.
@@ -333,7 +334,7 @@ pub struct SteamBox {
 }
 impl SteamBox {
     fn is_steam(&mut self, pid: u32) -> bool {
-        self.known.is(pid, |p| matches!(stem(p).as_str(), "steam" | "steamwebhelper"))
+        self.known.named(pid, |n| matches!(n, "steam" | "steamwebhelper"))
     }
     /// Steam's visible windows that could be the box: (window, score, title).
     fn windows(&mut self) -> Vec<(i64, i32, String)> {
@@ -400,7 +401,7 @@ impl AppWindow {
     }
     fn is(&mut self, pid: u32) -> bool {
         let names = &self.names;
-        !names.is_empty() && self.known.is(pid, |p| names.contains(&stem(p)))
+        !names.is_empty() && self.known.named(pid, |n| names.iter().any(|x| x == n))
     }
     /// The app's main window: its biggest visible, titled, ordinary window (not the small "checking for updates"
     /// splash, not a pop-up). 0 when it has none (not running, or tucked away in the tray).

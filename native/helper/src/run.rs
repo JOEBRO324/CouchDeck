@@ -1,23 +1,31 @@
 //! The helper's loop: commands from Couch Deck, and the controller 11 times a second (30 while it's driving something).
 use crate::keys::{self, AppDriver, BoxDriver, Buttons, Ev, Pad, PadMap, Press, Targets};
 use crate::win::{self, AppWindow, Known, SteamBox, XInput};
-use crate::{audio, packages, registry};
+use crate::{audio, bluetooth, packages, registry};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
-fn say(msg: Value) {
+pub fn say(msg: Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{msg}").and_then(|_| out.flush());
 }
-fn log(text: String) {
+pub fn log(text: String) {
     say(json!({ "type": "log", "message": text }));
 }
 
-// Reading a command's fields, as forgiving as the PowerShell version: numbers may come as text and the other way round.
+// Reading a command's fields, as forgiving as PowerShell's casts: numbers may come as text and the other way round.
+fn text(c: &Value, k: &str) -> String {
+    match &c[k] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    }
+}
 fn list(c: &Value, k: &str) -> Vec<String> {
     let all = match &c[k] {
         Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
@@ -26,17 +34,61 @@ fn list(c: &Value, k: &str) -> Vec<String> {
     };
     all.into_iter().filter(|s: &String| !s.is_empty()).collect()
 }
-fn ints(c: &Value, k: &str) -> Vec<i64> {
-    c[k].as_array().map(|a| a.iter().filter_map(|v| v.as_i64()).collect()).unwrap_or_default()
-}
-fn text<'a>(c: &'a Value, k: &str) -> &'a str {
-    c[k].as_str().unwrap_or("")
-}
-fn yes(c: &Value, k: &str) -> bool {
-    c[k].as_bool().unwrap_or(false)
+fn whole(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 fn int(c: &Value, k: &str) -> i64 {
-    c[k].as_i64().or_else(|| c[k].as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)
+    whole(&c[k]).unwrap_or(0)
+}
+fn ints(c: &Value, k: &str) -> Vec<i64> {
+    c[k].as_array().map(|a| a.iter().filter_map(whole).collect()).unwrap_or_default()
+}
+fn yes(c: &Value, k: &str) -> bool {
+    match &c[k] {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => false,
+    }
+}
+/// How PowerShell writes a yes or no, for the log.
+fn word(b: bool) -> &'static str {
+    if b { "True" } else { "False" }
+}
+fn message(e: windows::core::Error) -> String {
+    e.message().to_string()
+}
+
+/// Commands that only look something up and can take a while (Windows' Store list, a Bluetooth adapter that doesn't
+/// answer). They run on a thread of their own, so the controller is never kept waiting.
+const LOOKUPS: [&str; 5] = ["reg", "storegames", "package", "bluetooth", "sleep"];
+
+fn look_up(c: &Value) -> Result<(), String> {
+    let id = &c["id"];
+    match text(c, "cmd").as_str() {
+        // Same text as `reg query`; null when the key or value isn't there. `list`: several at once.
+        "reg" => {
+            let ask = |a: &Value| registry::query(&a.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default());
+            match c["list"].as_array() {
+                Some(l) => say(json!({ "type": "reg", "id": id, "list": l.iter().map(ask).collect::<Vec<_>>() })),
+                None => say(json!({ "type": "reg", "id": id, "out": ask(&c["args"]) })),
+            }
+        }
+        "storegames" => {
+            // Nobody watches this one: it gives way to the screen.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+            say(json!({ "type": "storegames", "id": id, "list": packages::store_games().map_err(message)? }));
+        }
+        "package" => say(json!({ "type": "package", "id": id, "count": packages::installed(&text(c, "family"))? })),
+        "bluetooth" => say(json!({ "type": "bluetooth", "id": id, "state": bluetooth::state()?.0 })),
+        // A real sleep, not hibernation.
+        "sleep" => say(json!({ "type": "sleep", "id": id, "ok": unsafe { SetSuspendState(0, 0, 0) } != 0 })),
+        _ => {}
+    }
+    Ok(())
+}
+fn fail(e: String) {
+    say(json!({ "type": "error", "message": e }));
 }
 
 struct Helper {
@@ -88,31 +140,27 @@ impl Helper {
 
     fn command(&mut self, c: &Value) -> Result<(), String> {
         let id = &c["id"];
-        let e = |e: windows::core::Error| e.message().to_string();
-        match text(c, "cmd") {
+        match text(c, "cmd").as_str() {
             "audio" => say(audio::state(true)),
             "volume" => {
-                let set = audio::set_volume(c["value"].as_f64().unwrap_or(0.0) as f32);
+                audio::set_volume(c["value"].as_f64().unwrap_or(0.0) as f32);
                 say(audio::state(false));
-                set.map_err(e)?;
             }
             "mute" => {
-                let set = audio::set_mute(yes(c, "value"));
+                audio::set_mute(yes(c, "value"));
                 say(audio::state(false));
-                set.map_err(e)?;
             }
             "output" => {
-                let set = audio::set_output(text(c, "value"));
+                audio::set_output(&text(c, "value")).map_err(message)?;
                 say(audio::state(true));
-                set.map_err(e)?;
             }
             "battery" => (self.battery, self.battery_at) = (None, None),
             "stream" => self.stream = yes(c, "value"),
             "steambox" => {
                 let on = yes(c, "value");
-                self.steam = on.then(|| (SteamBox::start(text(c, "name")), BoxDriver::default(), Instant::now() + Duration::from_secs(300)));
+                self.steam = on.then(|| (SteamBox::start(&text(c, "name")), BoxDriver::default(), Instant::now() + Duration::from_secs(300)));
                 self.steam_gone_said = false;
-                log(format!("steam box {on}"));
+                log(format!("steam box {}", word(on)));
             }
             "procs" => {
                 let t = Targets::new(&list(c, "dirs"), &list(c, "paths"), &list(c, "names"));
@@ -121,14 +169,14 @@ impl Helper {
             }
             "running" => say(json!({ "type": "running", "id": id, "running": win::any_running(&list(c, "names")) })),
             "closewin" => {
-                let pids: Vec<u32> = ints(c, "pids").into_iter().filter(|p| *p > 4).map(|p| p as u32).collect();
+                let pids: Vec<u32> = ints(c, "pids").into_iter().filter(|p| *p > 0).map(|p| p as u32).collect();
                 say(json!({ "type": "closewin", "id": id, "count": win::close(&pids) }));
             }
             // The Discord app: its program names and whether the controller works it while it's in front.
             "app" => {
                 self.app = AppWindow::new(&list(c, "names"));
                 self.app_drive = yes(c, "drive");
-                log(format!("discord app: drive {}", self.app_drive));
+                log(format!("discord app: drive {}", word(self.app_drive)));
             }
             "apppause" => self.app_paused = yes(c, "value"),
             "appwin" => {
@@ -157,7 +205,7 @@ impl Helper {
                 if front {
                     win::sleep(120);
                 }
-                let sent = keys::combo(text(c, "keys"), &mut self.out);
+                let sent = keys::combo(&text(c, "keys"), &mut self.out);
                 win::send(&mut self.out);
                 if front && int(c, "back") != 0 {
                     win::sleep(80);
@@ -171,7 +219,7 @@ impl Helper {
                 let ok = h != 0 && win::focus(h, false).0;
                 if ok {
                     win::sleep(150);
-                    keys::type_text(text(c, "text"), &mut self.out);
+                    keys::type_text(&text(c, "text"), &mut self.out);
                     if yes(c, "enter") {
                         keys::combo("enter", &mut self.out);
                     }
@@ -194,26 +242,13 @@ impl Helper {
                         self.map = Some((t, Known::default(), m));
                     }
                 }
-                log(format!("controller mapping: {}", self.map.is_some()));
+                log(format!("controller mapping: {}", word(self.map.is_some())));
             }
             "focus" => {
                 let before = win::num(win::foreground());
                 let (ok, minimized) = win::focus(int(c, "value"), yes(c, "force"));
                 say(json!({ "type": "focused", "ok": ok, "previous": before.to_string(), "minimized": minimized }));
             }
-            // Same text as `reg query`; null when the key or value isn't there. `list`: several at once.
-            "reg" => {
-                let ask = |a: &Value| registry::query(&a.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default());
-                match c["list"].as_array() {
-                    Some(l) => say(json!({ "type": "reg", "id": id, "list": l.iter().map(ask).collect::<Vec<_>>() })),
-                    None => say(json!({ "type": "reg", "id": id, "out": ask(&c["args"]) })),
-                }
-            }
-            "storegames" => say(json!({ "type": "storegames", "id": id, "list": packages::store_games().map_err(e)? })),
-            "package" => say(json!({ "type": "package", "id": id, "count": packages::installed(text(c, "family"))? })),
-            "bluetooth" => say(json!({ "type": "bluetooth", "id": id, "state": packages::bluetooth().map_err(e)? })),
-            // A real sleep, not hibernation.
-            "sleep" => say(json!({ "type": "sleep", "id": id, "ok": unsafe { SetSuspendState(0, 0, 0) } != 0 })),
             other => return Err(format!("unknown command {other}")),
         }
         Ok(())
@@ -234,12 +269,15 @@ impl Helper {
         if let Some(p) = pad {
             let b = p.buttons();
             let now = self.started.elapsed().as_millis() as u64;
-            let changed = self.buttons.step(b, now, |p| {
-                say(json!({ "type": match p { Press::Guide => "guide", Press::GuideHold => "guidehold", Press::ShotCombo => "shotcombo", Press::Chord => "chord" } }))
+            self.buttons.step(b, now, self.stream, |p| {
+                say(match p {
+                    Press::Guide => json!({ "type": "guide" }),
+                    Press::GuideHold => json!({ "type": "guidehold" }),
+                    Press::Changed(b) => json!({ "type": "buttons", "value": b }),
+                    Press::ShotCombo => json!({ "type": "shotcombo" }),
+                    Press::Chord => json!({ "type": "chord" }),
+                })
             });
-            if self.stream && changed {
-                say(json!({ "type": "buttons", "value": b }));
-            }
         }
         self.steam_box(pad);
         let mut mapping = false;
@@ -299,35 +337,48 @@ impl Helper {
         }
     }
 
-    fn handle(&mut self, line: &str) {
+    fn handle(&mut self, line: &str, once: bool) {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             return;
         }
-        let res = serde_json::from_str::<Value>(line).map_err(|e| e.to_string()).and_then(|c| self.command(&c));
-        if let Err(message) = res {
+        let c = match serde_json::from_str::<Value>(line) {
+            Ok(c) => c,
+            Err(e) => return fail(e.to_string()),
+        };
+        let slow = LOOKUPS.contains(&text(&c, "cmd").as_str());
+        if slow && !once {
+            std::thread::spawn(move || look_up(&c).unwrap_or_else(fail));
+        } else if let Err(e) = if slow { look_up(&c) } else { self.command(&c) } {
             self.out.clear();
-            say(json!({ "type": "error", "message": message }));
+            fail(e);
         }
     }
+}
+
+/// The lines sent to this program, read on a thread of their own. The receiver hears when Couch Deck closes.
+pub fn lines<T: Send + 'static>(wrap: fn(Option<String>) -> T, tx: mpsc::Sender<T>) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(wrap(Some(line))).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(wrap(None));
+    });
 }
 
 pub fn main() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--once") {
-        let line = args.next().unwrap_or_default();
-        return Helper::new().handle(&line);
+    match args.next().as_deref() {
+        Some("--once") => return Helper::new().handle(&args.next().unwrap_or_default(), true),
+        Some("--bluetooth") => return bluetooth::run(),
+        _ => {}
     }
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    lines(|l| l, tx);
     let mut h = Helper::new();
     say(json!({ "type": "ready", "native": true }));
     h.pads.look_again();
@@ -337,10 +388,10 @@ pub fn main() {
         let next = Instant::now() + h.tick();
         loop {
             match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                Ok(line) => h.handle(&line),
+                Ok(Some(line)) => h.handle(&line, false),
                 Err(RecvTimeoutError::Timeout) => break,
                 // Couch Deck closed: let go of any held keys, and end.
-                Err(RecvTimeoutError::Disconnected) => return h.map_off(),
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => return h.map_off(),
             }
         }
     }

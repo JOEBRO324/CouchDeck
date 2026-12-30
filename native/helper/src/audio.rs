@@ -69,24 +69,26 @@ pub fn state(with_outputs: bool) -> Value {
     let v = volume();
     let level = v.as_ref().ok().and_then(|v| unsafe { v.GetMasterVolumeLevelScalar() }.ok()).unwrap_or(-1.0);
     let mute = v.as_ref().ok().and_then(|v| unsafe { v.GetMute() }.ok()).is_some_and(|b| b.as_bool());
+    let level: f64 = level.to_string().parse().unwrap_or(-1.0); // 0.4, not 0.4000000059604645
     let mut msg = json!({ "type": "audio", "volume": level, "mute": mute });
     if with_outputs {
         msg["outputs"] = outputs().unwrap_or_default().into();
     }
     msg
 }
-pub fn set_volume(level: f32) -> Res<()> {
-    unsafe { volume()?.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()) }
+/// Without a sound output these do nothing: the answer's volume of -1 says it.
+pub fn set_volume(level: f32) {
+    let _ = volume().and_then(|v| unsafe { v.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()) });
 }
-pub fn set_mute(mute: bool) -> Res<()> {
-    unsafe { volume()?.SetMute(mute, std::ptr::null()) }
+pub fn set_mute(mute: bool) {
+    let _ = volume().and_then(|v| unsafe { v.SetMute(mute, std::ptr::null()) });
 }
 pub fn set_output(id: &str) -> Res<()> {
     unsafe {
         let p: IPolicyConfig = CoCreateInstance(&POLICY_CONFIG, None, CLSCTX_ALL)?;
         let id = HSTRING::from(id);
         for role in 0..3 {
-            p.set_default_endpoint(PCWSTR(id.as_ptr()), role).ok()?;
+            let _ = p.set_default_endpoint(PCWSTR(id.as_ptr()), role);
         }
         Ok(())
     }

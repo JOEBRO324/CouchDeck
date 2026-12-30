@@ -1,8 +1,7 @@
-//! Store apps (Xbox app, Game Pass) and the Bluetooth radio, through Windows' newer APIs.
+//! Store apps (Xbox app, Game Pass), through Windows' newer APIs.
 use serde_json::{json, Value};
 use std::path::Path;
 use windows::core::HSTRING;
-use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Management::Deployment::PackageManager;
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
 use windows::Win32::Storage::Packaging::Appx::{FindPackagesByPackageFamily, PACKAGE_FILTER_HEAD};
@@ -26,6 +25,10 @@ pub fn attr(xml: &str, tag: &str, attr: &str) -> String {
     let mut rest = xml;
     while let Some(i) = rest.find('<') {
         rest = &rest[i + 1..];
+        if rest.starts_with("!--") {
+            rest = rest.find("-->").map_or("", |e| &rest[e..]);
+            continue;
+        }
         let end = rest.find('>').unwrap_or(rest.len());
         let head = &rest[..end];
         let name = head.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
@@ -79,14 +82,4 @@ pub fn store_games() -> windows::core::Result<Vec<Value>> {
         }));
     }
     Ok(out)
-}
-
-/// The Bluetooth radio: "on", "off" or "none".
-pub fn bluetooth() -> windows::core::Result<&'static str> {
-    for r in Radio::GetRadiosAsync()?.join()? {
-        if r.Kind()? == RadioKind::Bluetooth {
-            return Ok(if r.State()? == RadioState::On { "on" } else { "off" });
-        }
-    }
-    Ok("none")
 }

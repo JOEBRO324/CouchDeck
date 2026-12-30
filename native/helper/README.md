@@ -3,6 +3,15 @@
 The native version of the PowerShell helper in `src/main/winhelper.js`. One JSON object per line on stdin (commands)
 and stdout (messages). It ends by itself when stdin closes. `couchdeck-helper --once '<command>'` answers one command
 and ends.
+Commands that only look something up (`reg`, `storegames`, `package`, `bluetooth`, `sleep`) run beside the controller loop,
+so their answers can come in another order than they were asked.
+
+`couchdeck-helper --bluetooth` is the pairing screen's helper: the same messages as the PowerShell process in
+`src/main/bluetooth.js`, and it ends on `{"cmd":"quit"}` or when stdin closes.
+
+Build inside this folder (`cargo build --release`), so `.cargo/config.toml` counts: it builds the C runtime in, and the exe
+then needs nothing but Windows. `examples/` holds test programs only. `scripts/compare-*.js` compare it with the PowerShell
+helpers on a real Windows (the "Native helper" workflow).
 
 It starts with `{"type":"ready","native":true}`. A command that has an `id` gets it back in the answer. A command that
 goes wrong answers `{"type":"error","message":...}`.
