@@ -1,0 +1,71 @@
+# Builds the Windows helper written in Blood (native/helper-blood) and compares it on a real Windows with the PowerShell
+# helper and the Rust one: same answers, start time, memory and CPU (scripts/compare-helper.js).
+name: Blood helper
+on:
+  push:
+    branches: [native-blood]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # Blood builds for processors with AVX2 unless told otherwise; the TV PC may not have it.
+  BLOOD_CPU: x86-64
+jobs:
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Get Blood 0.0.28
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          curl.exe -fsSL --retry 3 -o $zip https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip
+          $sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') { throw "Wrong SHA-256: $sum" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1
+          Split-Path $exe.FullName | Out-File $env:GITHUB_PATH -Append
+          & $exe.FullName --version
+          clang --version
+      - name: Tests
+        working-directory: native/helper-blood
+        run: blood test
+      - name: Build
+        working-directory: native/helper-blood
+        run: |
+          blood build couchdeck_helper.main -o blood-helper.exe
+          Get-Item blood-helper.exe | Select-Object Name, Length
+      - name: No AVX in it
+        run: |
+          $objdump = (Get-Command llvm-objdump -ErrorAction SilentlyContinue).Source
+          if (-not $objdump) { $objdump = 'C:\Program Files\LLVM\bin\llvm-objdump.exe' }
+          $asm = & $objdump -d --no-show-raw-insn native/helper-blood/blood-helper.exe
+          $avx = @($asm | Select-String -Pattern '\bymm|\bzmm|\tv[a-z0-9]+\s')
+          "$($asm.Count) lines of code, $($avx.Count) with AVX"
+          $avx | Select-Object -First 5
+          & $objdump -p native/helper-blood/blood-helper.exe | Select-String 'DLL Name'
+      - name: Ask it something
+        run: |
+          $h = 'native/helper-blood/blood-helper.exe'
+          foreach ($c in '{"cmd":"running","names":["explorer.exe"],"id":1}', '{"cmd":"running","names":["nothing.exe"],"id":2}', '{"cmd":"nope"}', 'not json') {
+            node -e "const r=require('child_process').spawnSync(process.argv[1],['--once',process.argv[2]],{encoding:'utf8',timeout:20000});console.log(r.status,JSON.stringify(r.stdout),r.stderr)" $h $c
+          }
+          node -e "const p=require('child_process').spawn(process.argv[1]);p.stdout.on('data',d=>process.stdout.write(d));p.stderr.on('data',d=>process.stdout.write('ERR '+d));p.on('exit',(c,s)=>console.log('exit',c,s));setTimeout(()=>p.stdin.write('{\u0022cmd\u0022:\u0022app\u0022}\n'),1500);setTimeout(()=>p.stdin.end(),2500);setTimeout(()=>{console.log('killing');p.kill();},12000).unref()" $h
+      - name: Build the Rust helper
+        run: cargo build --release --manifest-path native/helper/Cargo.toml
+      - name: Compare all three
+        run: node scripts/compare-helper.js native/helper-blood/blood-helper.exe native/helper/target/release/couchdeck-helper.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blood-helper
+          path: |
+            helper-compare.json
+            native/helper-blood/blood-helper.exe
+          if-no-files-found: ignore

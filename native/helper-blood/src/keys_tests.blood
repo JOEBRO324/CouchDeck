@@ -1,0 +1,51 @@
+namespace couchdeck_helper
+
+test "stick as dpad" {
+    assert Pad { lx: 20000, ly: 100 }.buttons() == 0x8
+    assert Pad { lx: 0 - 100, ly: 0 - 32768 }.buttons() == 0x2
+}
+test "wide text" {
+    let w: Vec<u16> = to_wide("é🎮")
+    assert w.len() == 3
+    assert from_wide(w) == "é🎮"
+    assert from_wide([0xD83Du16, 0x41u16]) == "\u{FFFD}A"
+}
+test "targets" {
+    let t: Targets = Targets.new(["C:/Games/Foo/"], ["D:\\x\\Bar.EXE"], ["Notepad.exe"])
+    assert t.has("c:\\games\\FOO\\bin\\a.exe")
+    assert !t.has("c:\\games\\foobar\\a.exe")
+    assert t.has("d:\\X\\bar.exe")
+    assert t.has("c:\\windows\\notepad.EXE")
+    assert stem("C:\\a\\Steam.exe") == "steam"
+}
+test "steam box" {
+    assert box_score("Install - Portal 2", "Portal 2", false, 600, 400) == 2
+    assert box_score("Portal® 2", "Portal 2", false, 600, 400) == 2
+    assert box_score("Steam", "Portal 2", false, 600, 400) == 0
+    assert box_score("Etwas", "Portal 2", false, 600, 400) == 1
+}
+test "a held key goes up once" {
+    let m: PadMap = PadMap { binds: [Bind { bit: 1, code: 38 }, Bind { bit: 0x1000, code: 38 }] }
+    let out: Vec<Ev> = []
+    m.step(Pad { raw: 0x1001 }, true, mut out)
+    assert out == [Ev.Key(38, 0, 1)]
+    out.clear()
+    m.step(Pad { raw: 1 }, true, mut out)
+    assert out.is_empty()
+    m.step(Pad { raw: 0 }, true, mut out)
+    assert out == [Ev.Key(38, 0, 3)]
+}
+test "guide held" {
+    let s: Buttons = Buttons {}
+    let said: Vec<str> = []
+    assert s.step(0x400, 5000, mut said)
+    assert !s.step(0x400, 6100, mut said)
+    assert said == ["guide", "guidehold"]
+}
+test "json" {
+    let m: Msg = Msg.new("a\"b")
+    m.int("n", 0 - 5)
+    m.text("t", "x\ny\u{1}é")
+    m.end()
+    assert (m.b.to_str()?) == "{\"type\":\"a\\\"b\",\"n\":-5,\"t\":\"x\\ny\\u0001é\"}\n"
+}

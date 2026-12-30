@@ -1,0 +1,410 @@
+/// The helper's loop: commands from Couch Deck, and the controller 11 times a second (30 while it's driving something).
+namespace couchdeck_helper
+
+pub layer Reach = { Win, XInputCalls, std.sys.SystemStdio, std.sys.Clock.Live }
+
+/// What a command that went wrong answers.
+@derive(Show)
+pub struct Wrong { message: str }
+
+pub fn say(move m: Msg) needs { std.sys.Stdio } {
+    m.end()
+    // Nobody is listening any more: the loop ends when stdin closes.
+    let _ = try std.sys.Stdio.write_out(m.b)
+}
+pub fn log(text: str) needs { std.sys.Stdio } {
+    let m: Msg = Msg.new("log")
+    m.text("message", text)
+    say(move m)
+}
+
+// Reading a command's fields, as forgiving as the PowerShell version: numbers may come as text and the other way round.
+priv fn list(c: std.json.Value, k: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if c.get_view(k) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            if !s.is_empty() { out.push(s.clone()) }
+        } else {
+            for i in 0..v.len() {
+                if v.at_view(i) is .Some(x) {
+                    if x.as_str() is .Some(s) { if !s.is_empty() { out.push(s.clone()) } }
+                }
+            }
+        }
+    }
+    out
+}
+priv fn ints(c: std.json.Value, k: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if c.get_view(k) is .Some(v) {
+        for i in 0..v.len() {
+            if v.at_view(i) is .Some(x) { if x.as_i64() is .Some(n) { out.push(n) } }
+        }
+    }
+    out
+}
+priv fn text(c: std.json.Value, k: str) -> str {
+    if c.get_view(k) is .Some(v) { if v.as_str() is .Some(s) { return s.clone() } }
+    ""
+}
+priv fn yes(c: std.json.Value, k: str) -> bool {
+    if c.get_view(k) is .Some(v) { if v.as_bool() is .Some(b) { return b } }
+    false
+}
+priv fn int(c: std.json.Value, k: str) -> i64 {
+    if c.get_view(k) is .Some(v) {
+        if v.as_i64() is .Some(n) { return n }
+        if v.as_str() is .Some(s) { return std.num.parse_i64(s.trim()) ?? 0 }
+    }
+    0
+}
+
+pub struct Mapping {
+    targets: Targets
+    known: Known
+    pad: PadMap
+}
+pub struct Steam {
+    window: SteamBox
+    driver: BoxDriver
+    until: u64
+}
+
+pub struct Helper {
+    pads: XInput
+    buttons: Buttons
+    /// The quick menu is open over a game: it's fed the buttons, and nothing else gets them.
+    stream: bool = false
+    battery: str = "?"
+    battery_at: u64 = 0
+    steam: Option<Steam> = .None
+    steam_gone_said: bool = false
+    app: AppWindow
+    app_driver: AppDriver
+    app_drive: bool = false
+    app_paused: bool = false
+    map: Option<Mapping> = .None
+    ticks: u64 = 0
+    out: Vec<Ev>
+}
+
+/// Milliseconds since some fixed moment.
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+pub fn Helper.new() -> Helper needs { Win } {
+    Helper { pads: XInput.load(), buttons: Buttons {}, app: AppWindow.new([]), app_driver: AppDriver {}, out: [] }
+}
+pub fn Helper.map_off(mut h: Helper) needs { Win } {
+    let old: Option<Mapping> = std.mem.take(mut h.map)
+    match move old {
+        .Some(m) => {
+            let pad: PadMap = move m.pad
+            pad.release(mut h.out)
+            send(mut h.out)
+        }
+        .None => {}
+    }
+}
+priv fn Helper.app_window(mut h: Helper, c: std.json.Value) -> u64 needs { Win } {
+    let w: i64 = int(c, "window")
+    if w != 0 { return w.to_u64() }
+    h.app.forget()
+    h.app.window()
+}
+
+pub fn Helper.command(mut h: Helper, c: std.json.Value) needs { Reach } fails { Wrong } {
+    let cmd: str = text(c, "cmd")
+    if cmd == "battery" {
+        h.battery = "?"
+        h.battery_at = 0
+    } else if cmd == "stream" {
+        h.stream = yes(c, "value")
+    } else if cmd == "steambox" {
+        let on: bool = yes(c, "value")
+        h.steam = .None
+        if on { h.steam = .Some(Steam { window: SteamBox.start(text(c, "name")), driver: BoxDriver {}, until: now_ms() + 300_000 }) }
+        h.steam_gone_said = false
+        log("steam box $on")
+    } else if cmd == "procs" {
+        let t: Targets = Targets.new(list(c, "dirs"), list(c, "paths"), list(c, "names"))
+        let found: str = "["
+        for p in find(t, int(c, "hint").to_u64()) {
+            if found.len() > 1 { found.push(",") }
+            let path: std.bytes.Bytes = std.bytes.Bytes.new()
+            put_json_str(mut path, p.path)
+            found.push("{\"pid\":${p.pid},\"path\":${path.to_str() ?? ""},\"window\":${p.window},\"hint\":${p.hint}}")
+        }
+        found.push("]")
+        let m: Msg = Msg.new("procs")
+        m.id(c)
+        m.raw("list", found)
+        say(move m)
+    } else if cmd == "running" {
+        let m: Msg = Msg.new("running")
+        m.id(c)
+        m.yes("running", any_running(list(c, "names")))
+        say(move m)
+    } else if cmd == "closewin" {
+        let pids: Vec<u32> = []
+        for p in ints(c, "pids") { if p > 4 { pids.push(p.to_u32()) } }
+        let m: Msg = Msg.new("closewin")
+        m.id(c)
+        m.int("count", close_programs(pids))
+        say(move m)
+    } else if cmd == "app" {
+        // The Discord app: its program names and whether the controller works it while it's in front.
+        h.app = AppWindow.new(list(c, "names"))
+        h.app_drive = yes(c, "drive")
+        log("discord app: drive ${h.app_drive}")
+    } else if cmd == "apppause" {
+        h.app_paused = yes(c, "value")
+    } else if cmd == "appwin" {
+        h.app.forget()
+        let w: u64 = h.app.window()
+        let m: Msg = Msg.new("appwin")
+        m.id(c)
+        m.text("window", "$w")
+        m.yes("front", h.app.in_front())
+        m.yes("running", w != 0 || h.app.running())
+        say(move m)
+    } else if cmd == "appfront" {
+        let w: u64 = h.app_window(c)
+        let ok: bool = false
+        if w != 0 {
+            if yes(c, "max") { let _ = Win.show_window(w, 3) }
+            ok = focus(w, yes(c, "force")).0
+        }
+        let m: Msg = Msg.new("appfront")
+        m.id(c)
+        m.yes("ok", ok)
+        m.text("window", "$w")
+        say(move m)
+    } else if cmd == "appkeys" {
+        // Mute / Deafen: Discord's own keys, pressed with Discord's window in front (they work there with no setup),
+        // then the window that asked (the quick menu) gets the focus back. With no window (Discord in the tray) the
+        // keys are pressed where they are: that reaches Discord only through a keybind set in Discord.
+        h.app.forget()
+        let w: u64 = h.app.window()
+        let front: bool = w != 0 && focus(w, false).0
+        if front { sleep_ms(120) }
+        let sent: bool = combo(text(c, "keys"), mut h.out)
+        send(mut h.out)
+        let back: i64 = int(c, "back")
+        if front && back != 0 {
+            sleep_ms(80)
+            let _ = focus(back.to_u64(), false)
+        }
+        let m: Msg = Msg.new("appkeys")
+        m.id(c)
+        m.text("how", if front { "window" } else { "global" })
+        m.yes("sent", sent)
+        say(move m)
+    } else if cmd == "apptype" {
+        // Text from Couch Deck's on-screen keyboard, typed into Discord's window (Enter too when asked to send).
+        let w: u64 = h.app_window(c)
+        let ok: bool = w != 0 && focus(w, false).0
+        if ok {
+            sleep_ms(150)
+            type_text(text(c, "text"), mut h.out)
+            if yes(c, "enter") { let _ = combo("enter", mut h.out) }
+            send(mut h.out)
+        }
+        h.app_paused = false
+        let m: Msg = Msg.new("apptype")
+        m.id(c)
+        m.yes("ok", ok)
+        say(move m)
+    } else if cmd == "map" {
+        // Controller keys for a keyboard-only game: what to press, and how to tell the game's window (padmap.js).
+        h.map_off()
+        if yes(c, "on") {
+            let t: Targets = Targets.new(list(c, "dirs"), list(c, "paths"), list(c, "names"))
+            let bits: Vec<i64> = ints(c, "bits")
+            let codes: Vec<i64> = ints(c, "codes")
+            let binds: Vec<Bind> = []
+            for i in 0..std.num.min(bits.len(), codes.len()) {
+                let code: i32 = codes[i].to_i32()
+                let scan: u32 = if code > 0 && code < 0x10000 { scan_code(code.to_u32()) } else { 0 }
+                binds.push(Bind { bit: bits[i].to_i32(), code, scan })
+            }
+            let left: bool = yes(c, "mouseLeft")
+            let right: bool = yes(c, "mouseRight")
+            if !t.none() && (!binds.is_empty() || left || right) {
+                let pad: PadMap = PadMap {
+                    binds, mouse_l: left, mouse_r: right,
+                    diag_l: yes(c, "diagLeft"), diag_r: yes(c, "diagRight"), shot: yes(c, "shot"),
+                }
+                h.map = .Some(Mapping { targets: t, known: Known.new(), pad })
+            }
+        }
+        log("controller mapping: ${h.map.is_some()}")
+    } else if cmd == "focus" {
+        let before: u64 = Win.foreground()
+        let (ok, minimized) = focus(int(c, "value").to_u64(), yes(c, "force"))
+        let m: Msg = Msg.new("focused")
+        m.yes("ok", ok)
+        m.text("previous", "$before")
+        m.yes("minimized", minimized)
+        say(move m)
+    } else if cmd == "sleep" {
+        // A real sleep, not hibernation.
+        let m: Msg = Msg.new("sleep")
+        m.id(c)
+        m.yes("ok", Win.set_suspend(0, 0, 0) != 0)
+        say(move m)
+    } else {
+        fail Wrong { message: "unknown command $cmd" }
+    }
+}
+
+/// One look at the controller. Returns how many milliseconds to wait until the next.
+pub fn Helper.tick(mut h: Helper) -> u64 needs { Reach } {
+    let pad: Option<Pad> = h.pads.pad()
+    if pad is .Some(p) {
+        let b: i32 = p.buttons()
+        let said: Vec<str> = []
+        let changed: bool = h.buttons.step(b, now_ms(), mut said)
+        for kind in said { say(Msg.new(kind)) }
+        if h.stream && changed {
+            let m: Msg = Msg.new("buttons")
+            m.int("value", b.to_i64())
+            say(move m)
+        }
+    }
+    let boxed: bool = h.steam_box(pad)
+    let mapping: bool = false
+    let map: Option<Mapping> = std.mem.take(mut h.map)
+    if move map is .Some(m) {
+        mapping = !h.stream && pad.is_some() && game_in_front(m.targets, mut m.known)
+        m.pad.step(pad ?? Pad {}, mapping, mut h.out)
+        send(mut h.out)
+        h.map = .Some(move m)
+    }
+    let driving: bool = false
+    if h.app_drive {
+        driving = !h.app_paused && h.app.in_front()
+        if pad is .Some(p) {
+            if h.app_driver.step(p, driving, mut h.out) { say(Msg.new("appkeyboard")) }
+            send(mut h.out)
+        }
+    }
+    let now: u64 = now_ms()
+    if h.battery_at == 0 || now - h.battery_at > 40_000 {
+        h.battery_at = now
+        let b: str = h.pads.battery_text()
+        if h.battery != b {
+            let m: Msg = Msg.new("battery")
+            m.text("value", b)
+            say(move m)
+            h.battery = b
+        }
+    }
+    h.ticks += 1
+    if h.stream || boxed || driving || mapping { 33 } else { 90 }
+}
+
+/// True while Steam's box is being watched.
+priv fn Helper.steam_box(mut h: Helper, pad: Option<Pad>) -> bool needs { Reach } {
+    let steam: Option<Steam> = std.mem.take(mut h.steam)
+    let .Some(s) = move steam else { return false }
+    if now_ms() > s.until {
+        let m: Msg = Msg.new("boxgone")
+        m.text("why", "timeout")
+        say(move m)
+        return false
+    }
+    if h.ticks % 10 == 0 {
+        // A new Steam window: bring it forward. Else, if all of Steam's new windows closed: say so once, but keep
+        // watching (Steam may show the next one, e.g. Install after signing in). Couch Deck says when to stop.
+        if s.window.new_window() is .Some(w) {
+            let _ = focus(w.h, true)
+            center_pointer(w.h)
+            h.steam_gone_said = false
+            let m: Msg = Msg.new("boxwin")
+            m.text("title", w.title)
+            m.text("match", if w.score == 2 { "title matches" } else { "large Steam window" })
+            say(move m)
+        } else if !h.steam_gone_said && s.window.gone() {
+            h.steam_gone_said = true
+            say(Msg.new("boxgone"))
+        }
+    }
+    if pad is .Some(p) {
+        let did: str = s.driver.step(p, s.window.in_front(), mut h.out)
+        send(mut h.out)
+        if !did.is_empty() { log("steam box: $did") }
+    }
+    h.steam = .Some(move s)
+    true
+}
+
+pub fn Helper.handle(mut h: Helper, line: [u8]) needs { Reach } {
+    let from: u64 = if line.len >= 3 && line[0] == 0xEF && line[1] == 0xBB && line[2] == 0xBF { 3 } else { 0 }
+    let t: str = std.text.from_utf8_lossy(line[from..line.len]).trim()
+    if t.is_empty() { return }
+    let wrong: str = ""
+    try {
+        let c: std.json.Value = std.json.Value.parse(t)?
+        h.command(c)?
+    } catch {
+        std.json.Bad { .. } => { wrong = "that isn't JSON" }
+        Wrong { message } => { wrong = message.clone() }
+    }
+    if !wrong.is_empty() {
+        h.out.clear()
+        let m: Msg = Msg.new("error")
+        m.text("message", wrong)
+        say(move m)
+    }
+}
+
+/// Each line of stdin goes to `lines`; it closes when Couch Deck does.
+priv fn read_lines(lines: std.sync.Channel<Vec<u8>>) needs { std.sys.Stdio } {
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    while true {
+        let n: u64 = try { std.sys.Stdio.read_in(mut got)? } catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+        let from: u64 = 0
+        while true {
+            let end: u64 = std.bytes.find_byte(got, from, got.len(), '\n')
+            if end == got.len() { break }
+            let _ = lines.send(got.view_range(from, end).to_vec())
+            from = end + 1
+        }
+        got.consume(from)
+    }
+    std.sync.Channel.close(lines)
+}
+
+pub fn run() needs { Reach, std.tasks.Tasks } {
+    let h: Helper = Helper.new()
+    let lines: std.sync.Channel<Vec<u8>> = std.sync.Channel.unbounded()
+    scope {
+        let reader = fork { read_lines(lines) }
+        let hello: Msg = Msg.new("ready")
+        hello.yes("native", true)
+        say(move hello)
+        h.pads.look_again()
+        let first: i32 = if h.pads.pad() is .Some(p) { p.buttons() } else { 0 - 1 }
+        log("controller check: $first (-1 = no XInput pad)")
+        let open: bool = true
+        while open {
+            let next: u64 = std.sys.Clock.now() + h.tick() * 1_000_000
+            while true {
+                let now: u64 = std.sys.Clock.now()
+                let got = lines.recv_timeout(if next > now { next - now } else { 0 })
+                match move got {
+                    .Ok(line) => h.handle(line)
+                    .Err(why) => {
+                        if why is .Closed { open = false }
+                        break
+                    }
+                }
+            }
+        }
+        // Couch Deck closed: let go of any held keys, and end.
+        h.map_off()
+        let _ = std.tasks.Task.join(move reader)
+    }
+    std.sync.Channel.release(move lines)
+}

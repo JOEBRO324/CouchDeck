@@ -1,0 +1,15 @@
+/// Couch Deck's Windows helper in Blood: the same JSON lines over stdin and stdout as native/helper (Rust) and the
+/// PowerShell helper in src/main/winhelper.js.
+Package {
+    name: "couchdeck_helper"
+    version: "0.1.0"
+    src: "src"
+    entry: "couchdeck_helper.main"
+    ffi: Ffi {
+        symbols: ["*", "@indirect"]
+        windows: Link {
+            libs: ["user32", "advapi32", "ole32", "powrprof", "runtimeobject"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

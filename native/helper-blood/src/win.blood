@@ -1,0 +1,476 @@
+/// Windows, programs, the controller and key presses.
+namespace couchdeck_helper
+
+/// XINPUT_STATE.
+@derive(Copy)
+@repr(C)
+pub struct XState {
+    packet: u32 = 0
+    buttons: u16 = 0
+    lt: u8 = 0
+    rt: u8 = 0
+    lx: i16 = 0
+    ly: i16 = 0
+    rx: i16 = 0
+    ry: i16 = 0
+}
+@derive(Copy)
+@repr(C)
+pub struct Rect {
+    left: i32 = 0
+    top: i32 = 0
+    right: i32 = 0
+    bottom: i32 = 0
+}
+
+@target(os: "windows")
+pub extern service Win {
+    fn load_library(name: std.ffi.CStr) -> u64 = "LoadLibraryA"
+    /// `name`: the text's address, or a function number.
+    fn proc_address(lib: u64, name: u64) -> u64 = "GetProcAddress"
+    fn my_pid() -> u32 = "GetCurrentProcessId"
+    fn my_thread() -> u32 = "GetCurrentThreadId"
+    fn close(h: u64) -> i32 = "CloseHandle"
+
+    fn send_input(n: u32, @ptr list: [u64], bytes: i32) -> u32 = "SendInput"
+    fn map_key(code: u32, kind: u32) -> u32 = "MapVirtualKeyW"
+
+    /// EnumWindows hands `list` to the callback for each window.
+    fn enum_windows(each: std.ffi.CFn<fn(u64, u64) -> i32>, @ptr mut list: [u64]) -> i32 = "EnumWindows"
+    @c_symbol("couchdeck_each_window")
+    fn each_window() -> std.ffi.CFn<fn(u64, u64) -> i32>
+    fn window_pid(h: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn is_window(h: u64) -> i32 = "IsWindow"
+    fn is_visible(h: u64) -> i32 = "IsWindowVisible"
+    fn is_iconic(h: u64) -> i32 = "IsIconic"
+    fn get_window(h: u64, which: u32) -> u64 = "GetWindow"
+    fn window_long(h: u64, index: i32) -> i32 = "GetWindowLongW"
+    fn window_rect(h: u64, mut r: Rect) -> i32 = "GetWindowRect"
+    fn window_text(h: u64, @ptr mut buf: [u16], cap: i32) -> i32 = "GetWindowTextW"
+    fn window_text_len(h: u64) -> i32 = "GetWindowTextLengthW"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn set_foreground(h: u64) -> i32 = "SetForegroundWindow"
+    fn bring_to_top(h: u64) -> i32 = "BringWindowToTop"
+    fn attach_input(from: u32, to: u32, on: i32) -> i32 = "AttachThreadInput"
+    fn show_window(h: u64, how: i32) -> i32 = "ShowWindow"
+    fn set_cursor(x: i32, y: i32) -> i32 = "SetCursorPos"
+    fn post_message(h: u64, msg: u32, w: u64, l: i64) -> i32 = "PostMessageW"
+
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    fn process_image(h: u64, flags: u32, @ptr mut buf: [u16], mut n: u32) -> i32 = "QueryFullProcessImageNameW"
+    fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
+    fn process_first(snap: u64, @ptr mut entry: [u32]) -> i32 = "Process32FirstW"
+    fn process_next(snap: u64, @ptr mut entry: [u32]) -> i32 = "Process32NextW"
+    fn set_suspend(hibernate: u8, force: u8, no_wake: u8) -> u8 = "SetSuspendState"
+}
+/// Functions known only by their address.
+@target(os: "windows")
+pub extern service XInputCalls {
+    @indirect fn state(f: u64, slot: u32, mut s: XState) -> u32
+    @indirect fn battery(f: u64, slot: u32, kind: u8, @ptr mut out: [u8]) -> u32
+}
+
+pub fn sleep_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+// ---------- the controller ----------
+
+/// XInput. The Guide button is only in the unnamed function number 100.
+pub struct XInput {
+    state: u64
+    battery: u64
+    /// The slot the pad was in last time, and how many readings ago the slots before it were looked at.
+    slot: Option<u32> = .None
+    since: u32 = 0
+}
+
+pub fn XInput.load() -> XInput needs { Win } {
+    let lib: u64 = Win.load_library(c"xinput1_4.dll")
+    if lib == 0 { return XInput { state: 0, battery: 0 } }
+    XInput { state: Win.proc_address(lib, 100), battery: Win.proc_address(lib, c"XInputGetBatteryInformation".as_ptr()) }
+}
+priv fn read_pad(state: u64, slot: u32) -> Option<Pad> needs { XInputCalls } {
+    if state == 0 { return .None }
+    let s: XState = XState {}
+    if XInputCalls.state(state, slot, mut s) != 0 { return .None }
+    .Some(Pad {
+        raw: s.buttons.to_i32(), lx: s.lx.to_i32(), ly: s.ly.to_i32(), rx: s.rx.to_i32(), ry: s.ry.to_i32(),
+        lt: s.lt.to_i32(), rt: s.rt.to_i32(),
+    })
+}
+/// The first connected pad. Asking about an empty slot is slow (Windows looks through its devices each time), so
+/// the slot that answered last is asked first, and the others only now and then.
+pub fn XInput.pad(mut x: XInput) -> Option<Pad> needs { XInputCalls } {
+    x.since += 1
+    if x.slot is .Some(slot) {
+        if slot == 0 || x.since < 32 {
+            let p: Option<Pad> = read_pad(x.state, slot)
+            if p.is_some() { return p }
+        }
+    } else if x.since < 5 {
+        return .None
+    }
+    x.since = 0
+    x.slot = .None
+    for slot in 0..4u32 {
+        let p: Option<Pad> = read_pad(x.state, slot)
+        if p.is_some() {
+            x.slot = .Some(slot)
+            return p
+        }
+    }
+    .None
+}
+/// Look at every slot on the next reading.
+pub fn XInput.look_again(mut x: XInput) { x.since = 1000000 }
+pub fn XInput.battery_text(x: XInput) -> str needs { XInputCalls } {
+    let .Some(slot) = x.slot else { return "" }
+    if x.battery == 0 { return "" }
+    let b: [u8; 2] = [0u8, 0u8]
+    if XInputCalls.battery(x.battery, slot, 0, mut b) != 0 { return "" }
+    "${b[0]}:${b[1]}"
+}
+
+// ---------- key presses ----------
+
+/// Two 32-bit halves of one 64-bit field.
+priv fn halves(low: u32, high: u32) -> u64 { low.to_u64() | (high.to_u64() << 32) }
+
+/// Hands the events to Windows as INPUT records (40 bytes, five 64-bit fields each) and empties the list.
+pub fn send(mut list: Vec<Ev>) needs { Win } {
+    if list.is_empty() { return }
+    let raw: Vec<u64> = Vec.with_capacity(list.len() * 5)
+    for e in list {
+        match e {
+            .Key(vk, scan, flags) => {
+                raw.push(1)
+                raw.push(halves((vk & 0xFFFF) | (scan << 16), flags))
+                raw.push(0)
+                raw.push(0)
+                raw.push(0)
+            }
+            .Mouse(flags, dx, dy, data) => {
+                raw.push(0)
+                raw.push(halves(dx.to_u32(), dy.to_u32()))
+                raw.push(halves(data.to_u32(), flags))
+                raw.push(0)
+                raw.push(0)
+            }
+        }
+    }
+    let _ = Win.send_input(list.len().to_u32(), raw, 40)
+    list.clear()
+}
+pub fn scan_code(vk: u32) -> u32 needs { Win } { Win.map_key(vk, 0) & 0xFFFF }
+
+// ---------- windows ----------
+
+/// EnumWindows' callback: `list` starts with how many windows it holds.
+@target(os: "windows")
+@c_fn("couchdeck_each_window")
+priv fn each_window(h: u64, list: u64) -> i32 {
+    provide { std.Unsafe } {
+        let p: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw<u64>(list)
+        let n: u64 = p.read()
+        if n + 1 >= MAX_WINDOWS { return 0 }
+        p.write_at(n + 1, h)
+        p.write(n + 1)
+    }
+    1
+}
+priv const MAX_WINDOWS: u64 = 8192
+
+pub fn windows() -> Vec<u64> needs { Win } {
+    let list: Vec<u64> = Vec.filled(MAX_WINDOWS, 0u64)
+    let _ = Win.enum_windows(Win.each_window(), mut list)
+    let n: u64 = list[0]
+    list.slice(1, n + 1)
+}
+pub fn pid_of(h: u64) -> u32 needs { Win } {
+    let pid: u32 = 0
+    let _ = Win.window_pid(h, mut pid)
+    pid
+}
+pub fn visible(h: u64) -> bool needs { Win } { Win.is_visible(h) != 0 }
+/// Visible and not owned by another window.
+pub fn main_window(h: u64) -> bool needs { Win } { visible(h) && Win.get_window(h, 4) == 0 }
+/// Tool windows and windows that never take the focus: pop-ups.
+pub fn popup(h: u64) -> bool needs { Win } { (Win.window_long(h, 0 - 20).to_u32() & 0x0800_0080) != 0 }
+pub fn rect_of(h: u64) -> Option<Rect> needs { Win } {
+    let r: Rect = Rect {}
+    if Win.window_rect(h, mut r) == 0 { return .None }
+    .Some(r)
+}
+pub fn title_of(h: u64) -> str needs { Win } {
+    let buf: Vec<u16> = Vec.filled(256, 0u16)
+    let n: i32 = Win.window_text(h, mut buf, 256)
+    if n <= 0 { return "" }
+    from_wide(buf.view_of()[0..n.to_u64()])
+}
+
+/// Windows only lets the app in front hand over focus. A background app (Couch Deck while a game runs) gets it by
+/// tapping Alt and briefly joining the input of the window in front: the same trick other overlays use.
+priv fn take_front(w: u64, front: u64) -> bool needs { Win } {
+    let none: u32 = 0
+    let theirs: u32 = Win.window_pid(front, mut none)
+    let me: u32 = Win.my_thread()
+    let alt: Vec<Ev> = [Ev.Key(0x12, 0, 0), Ev.Key(0x12, 0, 2)]
+    send(mut alt)
+    let joined: bool = theirs != 0 && theirs != me && Win.attach_input(me, theirs, 1) != 0
+    let _ = Win.bring_to_top(w)
+    let ok: bool = Win.set_foreground(w) != 0
+    if joined { let _ = Win.attach_input(me, theirs, 0) }
+    ok
+}
+/// Brings a window to the front. `force`: if the window in front (a fullscreen game) still covers it, step that aside
+/// like Alt+Tab does. Returns (worked, the other window was minimized).
+pub fn focus(w: u64, force: bool) -> (bool, bool) needs { Win, std.sys.Clock } {
+    if w == 0 || Win.is_window(w) == 0 { return (false, false) }
+    if Win.is_iconic(w) != 0 { let _ = Win.show_window(w, 9) }
+    let front: u64 = Win.foreground()
+    if front == w { return (true, false) }
+    let ok: bool = take_front(w, front)
+    // Windows needs a moment to switch: look every few milliseconds rather than always waiting the full time.
+    for _i in 0..15 {
+        if Win.foreground() == w { break }
+        sleep_ms(10)
+    }
+    let minimized: bool = false
+    if force && Win.foreground() != w {
+        let still: u64 = Win.foreground()
+        if still != 0 && pid_of(still) != pid_of(w) {
+            let _ = Win.show_window(still, 6)
+            minimized = true
+            sleep_ms(200)
+            ok = take_front(w, Win.foreground())
+        }
+    }
+    (ok || Win.foreground() == w, minimized)
+}
+pub fn center_pointer(h: u64) needs { Win } {
+    if rect_of(h) is .Some(r) { let _ = Win.set_cursor((r.left + r.right) / 2, (r.top + r.bottom) / 2) }
+}
+
+// ---------- programs ----------
+
+pub fn path_of(pid: u32) -> Option<str> needs { Win } {
+    // Allowed for most programs, games included.
+    let h: u64 = Win.open_process(0x1000, 0, pid)
+    if h == 0 { return .None }
+    let buf: Vec<u16> = Vec.filled(1024, 0u16)
+    let n: u32 = 1024
+    let ok: bool = Win.process_image(h, 0, mut buf, mut n) != 0
+    let _ = Win.close(h)
+    if !ok { return .None }
+    .Some(from_wide(buf.view_of()[0..n.to_u64()]))
+}
+pub struct Program {
+    pid: u32
+    name: str
+}
+/// Every running program: its id and file name (PROCESSENTRY32W: 568 bytes, the id at 8, the name at 44).
+pub fn programs() -> Vec<Program> needs { Win } {
+    let list: Vec<Program> = []
+    let snap: u64 = Win.snapshot(2, 0)
+    if snap == std.u64.MAX { return list }
+    let e: Vec<u32> = Vec.filled(142, 0u32)
+    e[0] = 568
+    let more: bool = Win.process_first(snap, mut e) != 0
+    let name: Vec<u16> = Vec.with_capacity(260)
+    while more {
+        name.clear()
+        for i in 11..141 {
+            let two: u32 = e[i]
+            let a: u16 = (two & 0xFFFF).to_u16()
+            let b: u16 = (two >> 16).to_u16()
+            if a == 0 { break }
+            name.push(a)
+            if b == 0 { break }
+            name.push(b)
+        }
+        list.push(Program { pid: e[2], name: from_wide(name) })
+        more = Win.process_next(snap, mut e) != 0
+    }
+    let _ = Win.close(snap)
+    list
+}
+/// Is one of these program files running? (Names in any case, with their ".exe".)
+pub fn any_running(names: Vec<str>) -> bool needs { Win } {
+    let low: Vec<str> = []
+    for n in names { low.push(std.text.lower(n)) }
+    for p in programs() {
+        if holds(low, std.text.lower(p.name)) { return true }
+    }
+    false
+}
+
+pub struct Found {
+    pid: u32
+    path: str
+    window: bool
+    hint: bool
+}
+/// A game's running programs, plus the program behind `hint` (the window that was in front).
+pub fn find(t: Targets, hint: u64) -> Vec<Found> needs { Win } {
+    let windowed: Set<u32> = Set.new()
+    for h in windows() {
+        if main_window(h) { let _ = windowed.insert(pid_of(h)) }
+    }
+    let hint_pid: u32 = if hint != 0 { pid_of(hint) } else { 0 }
+    let me: u32 = Win.my_pid()
+    let list: Vec<Found> = []
+    for p in programs() {
+        let is_hint: bool = hint_pid != 0 && p.pid == hint_pid
+        if p.pid <= 4 || p.pid == me || (t.none() && !is_hint) { continue }
+        let .Some(path) = path_of(p.pid) else { continue }
+        if is_hint || t.has(path) {
+            list.push(Found { pid: p.pid, path: path.clone(), window: windowed.contains(p.pid), hint: is_hint })
+        }
+    }
+    list
+}
+/// Asks each visible main window of these programs to close, the same as Alt+F4. Returns how many were asked.
+pub fn close_programs(pids: Vec<u32>) -> i64 needs { Win } {
+    let n: i64 = 0
+    for h in windows() {
+        if main_window(h) && pids.contains(pid_of(h)) {
+            let _ = Win.post_message(h, 0x10, 0, 0)
+            n += 1
+        }
+    }
+    n
+}
+
+/// Remembers which program ids are "ours", so the window in front can be checked 30 times a second without opening
+/// its program each time.
+pub struct Known { seen: Map<u32, bool> }
+pub fn Known.new() -> Known { Known { seen: Map.new() } }
+/// Nothing for a program not looked at yet.
+priv fn Known.look(k: Known, pid: u32) -> Option<bool> { k.seen.lookup(pid) }
+
+// ---------- Steam's Install / Uninstall box ----------
+
+/// Finds the new Steam window that is the box. See `box_score` for how it's told from Steam's other windows.
+pub struct SteamBox {
+    want: str
+    known: Known
+    before: Vec<u64>
+    seen: Vec<u64>
+}
+pub struct BoxWindow {
+    h: u64
+    score: i32
+    title: str
+}
+priv fn SteamBox.is_steam(mut b: SteamBox, pid: u32) -> bool needs { Win } {
+    if pid == 0 { return false }
+    if b.known.look(pid) is .Some(v) { return v }
+    let yes: bool = false
+    if path_of(pid) is .Some(p) {
+        let s: str = stem(p)
+        yes = s == "steam" || s == "steamwebhelper"
+    }
+    b.known.seen.insert(pid, yes)
+    yes
+}
+/// Steam's visible windows that could be the box.
+priv fn SteamBox.candidates(mut b: SteamBox) -> Vec<BoxWindow> needs { Win } {
+    let list: Vec<BoxWindow> = []
+    for h in windows() {
+        if !visible(h) || !b.is_steam(pid_of(h)) { continue }
+        let title: str = title_of(h)
+        let .Some(r) = rect_of(h) else { continue }
+        let score: i32 = box_score(title, b.want, popup(h), r.right - r.left, r.bottom - r.top)
+        if score > 0 { list.push(BoxWindow { h, score, title: title.clone() }) }
+    }
+    list
+}
+pub fn SteamBox.start(name: str) -> SteamBox needs { Win } {
+    let b: SteamBox = SteamBox { want: name.clone(), known: Known.new(), before: [], seen: [] }
+    for w in b.candidates() { b.before.push(w.h) }
+    b
+}
+/// A Steam window that wasn't there when the box was asked for. One whose title says it's the box wins over one that
+/// only might be.
+pub fn SteamBox.new_window(mut b: SteamBox) -> Option<BoxWindow> needs { Win } {
+    let best: Option<BoxWindow> = .None
+    let top: i32 = 0
+    let all: Vec<BoxWindow> = b.candidates()
+    for w in all {
+        if !b.before.contains(w.h) && !b.seen.contains(w.h) && w.score > top {
+            top = w.score
+            best = .Some(BoxWindow { h: w.h, score: w.score, title: w.title.clone() })
+        }
+    }
+    if best is .Some(w) { b.seen.push(w.h) }
+    best
+}
+/// Windows were seen, and all of them have closed.
+pub fn SteamBox.gone(b: SteamBox) -> bool needs { Win } {
+    if b.seen.is_empty() { return false }
+    for h in b.seen { if Win.is_window(h) != 0 && visible(h) { return false } }
+    true
+}
+pub fn SteamBox.in_front(mut b: SteamBox) -> bool needs { Win } { b.is_steam(pid_of(Win.foreground())) }
+
+// ---------- the Discord app (or another program Couch Deck opens for you, by program name) ----------
+
+pub struct AppWindow {
+    names: Vec<str>
+    known: Known
+}
+pub fn AppWindow.new(names: Vec<str>) -> AppWindow {
+    let a: AppWindow = AppWindow { names: [], known: Known.new() }
+    for n in names {
+        let s: str = stem(n)
+        if !s.is_empty() { a.names.push(s) }
+    }
+    a
+}
+pub fn AppWindow.forget(mut a: AppWindow) { a.known = Known.new() }
+pub fn AppWindow.owns(mut a: AppWindow, pid: u32) -> bool needs { Win } {
+    if a.names.is_empty() || pid == 0 { return false }
+    if a.known.look(pid) is .Some(v) { return v }
+    let yes: bool = false
+    if path_of(pid) is .Some(p) { yes = holds(a.names, stem(p)) }
+    a.known.seen.insert(pid, yes)
+    yes
+}
+/// The app's main window: its biggest visible, titled, ordinary window (not the small "checking for updates"
+/// splash, not a pop-up). 0 when it has none (not running, or tucked away in the tray).
+pub fn AppWindow.window(mut a: AppWindow) -> u64 needs { Win } {
+    let best: u64 = 0
+    let most: i64 = 0
+    for h in windows() {
+        if !main_window(h) || !a.owns(pid_of(h)) || Win.window_text_len(h) == 0 || popup(h) { continue }
+        let area: i64 = 1
+        if Win.is_iconic(h) == 0 {
+            let .Some(r) = rect_of(h) else { continue }
+            let w: i32 = r.right - r.left
+            let ht: i32 = r.bottom - r.top
+            if w < 500 || ht < 400 { continue }
+            area = w.to_i64() * ht.to_i64()
+        }
+        if area > most {
+            best = h
+            most = area
+        }
+    }
+    best
+}
+pub fn AppWindow.in_front(mut a: AppWindow) -> bool needs { Win } { a.owns(pid_of(Win.foreground())) }
+pub fn AppWindow.running(a: AppWindow) -> bool needs { Win } {
+    let files: Vec<str> = []
+    for n in a.names { files.push("$n.exe") }
+    !files.is_empty() && any_running(files)
+}
+
+/// Is the window in front one of the game's?
+pub fn game_in_front(t: Targets, mut known: Known) -> bool needs { Win } {
+    let pid: u32 = pid_of(Win.foreground())
+    if pid == 0 { return false }
+    if known.look(pid) is .Some(v) { return v }
+    let yes: bool = false
+    if path_of(pid) is .Some(p) { yes = t.has(p) }
+    known.seen.insert(pid, yes)
+    yes
+}

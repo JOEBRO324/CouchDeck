@@ -1,0 +1,18 @@
+/// Couch Deck's Windows helper: things a web page engine can't do. The Xbox Guide button (also while a game is in
+/// front), controller battery, system volume and the default sound output, controller keys for keyboard-only games,
+/// the Steam install box and the Discord app, finding and closing a game's programs, registry reads, Store games.
+///
+/// It talks JSON lines over stdin and stdout with src/main/winhelper.js. `--once <command as JSON>` answers one
+/// command and ends. Everything fails soft: a command that goes wrong answers with an error, and the rest carries on.
+namespace couchdeck_helper
+
+pub fn main() {
+    provide { std.Unsafe, Reach, std.sys.SystemEnv, std.tasks.PoolTasks } {
+        if (std.sys.Env.arg(0) ?? "") == "--once" {
+            let h: Helper = Helper.new()
+            h.handle(std.sys.Env.arg(1) ?? "")
+        } else {
+            run()
+        }
+    }
+}

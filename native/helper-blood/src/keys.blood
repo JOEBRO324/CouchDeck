@@ -1,0 +1,494 @@
+/// What the controller turns into: key presses, mouse buttons, pointer moves. Plain logic with no Windows calls, so
+/// it can be tested anywhere. The caller hands the events to Windows (`send` in win.blood).
+namespace couchdeck_helper
+
+@derive(Copy, Eq, Show)
+pub enum Ev {
+    /// `vk`, `scan`, KEYEVENTF_* flags
+    Key(u32, u32, u32),
+    /// MOUSEEVENTF_* flags, dx, dy, wheel amount
+    Mouse(u32, i32, i32, i32),
+}
+
+/// One reading of the controller. `raw` has the XInput button bits, Guide included (0x0400).
+@derive(Copy, Eq, Show)
+pub struct Pad {
+    raw: i32 = 0
+    lx: i32 = 0
+    ly: i32 = 0
+    rx: i32 = 0
+    ry: i32 = 0
+    lt: i32 = 0
+    rt: i32 = 0
+}
+
+pub fn has(mask: i32, bits: i32) -> bool { (mask & bits) != 0 }
+priv fn size(v: i32) -> i32 { if v < 0 { 0 - v } else { v } }
+
+/// The buttons with the left stick folded in as D-pad bits, so the quick menu can be driven with it too.
+pub fn Pad.buttons(p: Pad) -> i32 {
+    let b: i32 = p.raw
+    if size(p.lx) > 16000 || size(p.ly) > 16000 {
+        if size(p.lx) > size(p.ly) {
+            b |= if p.lx > 0 { 0x8 } else { 0x4 }
+        } else {
+            b |= if p.ly > 0 { 0x1 } else { 0x2 }
+        }
+    }
+    b
+}
+
+/// A stick axis as -1..1, still inside `dead`, gentle near the middle for aiming.
+priv fn axis(v: i32, dead: f64) -> f64 {
+    let f: f64 = v.to_f64() / 32767.0
+    let far: f64 = if f < 0.0 { 0.0 - f } else { f }
+    if far < dead { return 0.0 }
+    let a: f64 = (far - dead) / (1.0 - dead)
+    if a > 1.0 { a = 1.0 }
+    if f < 0.0 { 0.0 - a * a } else { a * a }
+}
+
+/// Whole steps out of a running total; the rest stays for next time.
+priv fn whole(mut acc: f64) -> i32 {
+    let n: i32 = acc.to_i32()
+    acc -= n.to_f64()
+    n
+}
+
+priv const MOVE: u32 = 0x0001
+priv const LEFT_DOWN: u32 = 0x0002
+priv const LEFT_UP: u32 = 0x0004
+priv const RIGHT_DOWN: u32 = 0x0008
+priv const RIGHT_UP: u32 = 0x0010
+priv const MIDDLE_DOWN: u32 = 0x0020
+priv const MIDDLE_UP: u32 = 0x0040
+priv const WHEEL: u32 = 0x0800
+priv const HWHEEL: u32 = 0x1000
+priv const EXTENDED: u32 = 1
+priv const KEY_UP: u32 = 2
+priv const UNICODE: u32 = 4
+priv const SCANCODE: u32 = 8
+
+priv fn mouse(flags: u32) -> Ev { Ev.Mouse(flags, 0, 0, 0) }
+priv fn plain_key(vk: u32, up: bool) -> Ev { Ev.Key(vk, 0, if up { KEY_UP } else { 0 }) }
+priv fn is_arrow(vk: u32) -> bool { vk >= 0x21 && vk <= 0x28 }
+
+/// Keys with modifiers held around them (0: none). Arrow keys and the like are "extended"; without the flag some
+/// programs read them as the number pad.
+priv fn chord(mod1: u32, mod2: u32, vk: u32, mut out: Vec<Ev>) {
+    let ext: u32 = if is_arrow(vk) { EXTENDED } else { 0 }
+    if mod1 != 0 { out.push(plain_key(mod1, false)) }
+    if mod2 != 0 { out.push(plain_key(mod2, false)) }
+    out.push(Ev.Key(vk, 0, ext))
+    out.push(Ev.Key(vk, 0, ext | KEY_UP))
+    if mod2 != 0 { out.push(plain_key(mod2, true)) }
+    if mod1 != 0 { out.push(plain_key(mod1, true)) }
+}
+
+// ---------- Steam's Install / Uninstall box ----------
+
+/// While Steam's box is up: the left stick (or D-pad) moves the pointer, A clicks, B is Escape, Menu is Enter.
+pub struct BoxDriver {
+    seen: bool = false
+    prev: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+/// One controller step. Returns what was pressed, for the log.
+pub fn BoxDriver.step(mut d: BoxDriver, pad: Pad, steam_in_front: bool, mut out: Vec<Ev>) -> str {
+    let b: i32 = pad.raw
+    // Buttons already held when the box came up don't count.
+    let first: bool = !d.seen
+    let prev: i32 = d.prev
+    d.seen = true
+    d.prev = b
+    if !steam_in_front {
+        d.x = 0.0
+        d.y = 0.0
+        return ""
+    }
+    if first { return "" }
+    let down: i32 = b & ~prev
+    let did: str = ""
+    if has(down, 0x1000) {
+        out.push(mouse(LEFT_DOWN))
+        out.push(mouse(LEFT_UP))
+        did = "A: click"
+    }
+    if has(down, 0x2000) {
+        chord(0, 0, 0x1B, mut out)
+        did = "B: Escape"
+    }
+    if has(down, 0x0010) {
+        chord(0, 0, 0x0D, mut out)
+        did = "Menu: Enter"
+    }
+    let x: f64 = axis(pad.lx, 0.24)
+    let y: f64 = 0.0 - axis(pad.ly, 0.24)
+    if has(b, 0x4) { x = 0.0 - 0.35 }
+    if has(b, 0x8) { x = 0.35 }
+    if has(b, 0x1) { y = 0.0 - 0.35 }
+    if has(b, 0x2) { y = 0.35 }
+    d.x += x * 24.0
+    d.y += y * 24.0
+    let dx: i32 = whole(mut d.x)
+    let dy: i32 = whole(mut d.y)
+    if dx != 0 || dy != 0 { out.push(Ev.Mouse(MOVE, dx, dy, 0)) }
+    did
+}
+
+/// Letters and digits only, lower case: "Portal 2" and "Portal® 2" both become "portal2".
+priv fn squash(s: str) -> str {
+    let low: str = std.text.lower(s)
+    let out: str = ""
+    for i in 0..low.len() {
+        let c: u8 = low.byte(i)
+        if std.text.is_ascii_alnum(c) { out.push_byte(c) }
+    }
+    out
+}
+
+/// Steam windows that are never the box: the main window, friends and chat, store and news pop-ups, Big Picture,
+/// and the notification pop-ups ("a friend is now online").
+priv fn never_box(title: str) -> bool {
+    let l: str = std.text.lower(title)
+    title == "Steam" || l.starts_with("friends") || l.starts_with("steam big picture")
+        || l.starts_with("notificationtoasts") || l.starts_with("steam - news") || l.starts_with("steamwebhelper")
+        || l.contains("notification") || l.contains("toast") || l.contains("overlay")
+        || l == "special offers" || l == "what's new" || l == "steam settings"
+}
+
+/// 2: surely the box (its title says Install / Uninstall, names the game, or it's Steam's sign-in);
+/// 1: a large, ordinary Steam window that might be the box (another language, a title Steam changed); 0: not it.
+/// `popup`: a tool window or one that never takes focus.
+pub fn box_score(title: str, want: str, popup: bool, w: i32, h: i32) -> i32 {
+    if title.is_empty() || never_box(title) || popup || w < 150 || h < 80 { return 0 }
+    let l: str = std.text.lower(title)
+    if l.starts_with("install") || l.starts_with("uninstall") || l.contains("sign in") || l.contains("steam guard") || l.contains("login") {
+        return 2
+    }
+    let sq: str = squash(title)
+    let g: str = squash(want)
+    if g.len() >= 3 && (sq.contains(g) || (sq.len() >= 3 && g.contains(sq))) { return 2 }
+    if w >= 360 && h >= 200 { 1 } else { 0 }
+}
+
+// ---------- the Discord app ----------
+
+/// Named key presses only, so nothing else can be asked for: Discord's own Mute and Deafen keys, and Enter.
+pub fn combo(name: str, mut out: Vec<Ev>) -> bool {
+    if name == "mute" {
+        chord(0x11, 0x10, 0x4D, mut out)
+    } else if name == "deafen" {
+        chord(0x11, 0x10, 0x44, mut out)
+    } else if name == "enter" {
+        chord(0, 0, 0x0D, mut out)
+    } else {
+        return false
+    }
+    true
+}
+
+/// Text from the on-screen keyboard, as Unicode characters. A new line is Shift+Enter, so nothing is sent.
+pub fn type_text(text: str, mut out: Vec<Ev>) {
+    for c in to_wide(text) {
+        if c == 0x0A {
+            chord(0x10, 0, 0x0D, mut out)
+        } else if c != 0x0D {
+            out.push(Ev.Key(0, c.to_u32(), UNICODE))
+            out.push(Ev.Key(0, c.to_u32(), UNICODE | KEY_UP))
+        }
+    }
+}
+
+pub struct AppDriver {
+    seen: bool = false
+    prev: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    wheel: f64 = 0.0
+    hwheel: f64 = 0.0
+    dir: u32 = 0
+    ticks: i32 = 0
+}
+
+/// One controller step while the app is in front. True when Y was pressed (Couch Deck opens its keyboard).
+pub fn AppDriver.step(mut d: AppDriver, pad: Pad, active: bool, mut out: Vec<Ev>) -> bool {
+    let b: i32 = pad.raw
+    if pad.lt > 128 { b |= 0x10000 }
+    if pad.rt > 128 { b |= 0x20000 }
+    if !active {
+        d = AppDriver { seen: true, prev: b }
+        return false
+    }
+    // Buttons already held when the app came to the front don't count.
+    let first: bool = !d.seen
+    let prev: i32 = d.prev
+    d.seen = true
+    d.prev = b
+    if first { return false }
+    let down: i32 = b & ~prev
+    let up: i32 = prev & ~b
+    if has(down, 0x1000) { out.push(mouse(LEFT_DOWN)) }
+    if has(up, 0x1000) { out.push(mouse(LEFT_UP)) } // holding A drags
+    if has(down, 0x4000) { out.push(mouse(RIGHT_DOWN)) }
+    if has(up, 0x4000) { out.push(mouse(RIGHT_UP)) }
+    if has(down, 0x2000) { chord(0, 0, 0x1B, mut out) } // B: Escape
+    if has(down, 0x0010) { chord(0, 0, 0x0D, mut out) } // Menu: Enter
+    if has(down, 0x0020) { chord(0x11, 0, 0x4B, mut out) } // View: Ctrl+K
+    if has(down, 0x0100) { chord(0x12, 0, 0x26, mut out) } // LB: Alt+Up
+    if has(down, 0x0200) { chord(0x12, 0, 0x28, mut out) } // RB: Alt+Down
+    if has(down, 0x10000) { chord(0x11, 0x12, 0x26, mut out) } // LT: Ctrl+Alt+Up
+    if has(down, 0x20000) { chord(0x11, 0x12, 0x28, mut out) } // RT: Ctrl+Alt+Down
+    // D-pad: arrow keys, repeating while held (after about 0.4 s, then about 10 a second).
+    let vk: u32 = if has(b, 0x1) { 0x26 } else if has(b, 0x2) { 0x28 } else if has(b, 0x4) { 0x25 } else if has(b, 0x8) { 0x27 } else { 0 }
+    if vk == 0 {
+        d.dir = 0
+    } else if vk != d.dir {
+        d.dir = vk
+        d.ticks = 0
+        chord(0, 0, vk, mut out)
+    } else {
+        d.ticks += 1
+        if d.ticks >= 13 && (d.ticks - 13) % 3 == 0 { chord(0, 0, vk, mut out) }
+    }
+    d.x += axis(pad.lx, 0.2) * 30.0
+    d.y -= axis(pad.ly, 0.2) * 30.0
+    let dx: i32 = whole(mut d.x)
+    let dy: i32 = whole(mut d.y)
+    if dx != 0 || dy != 0 { out.push(Ev.Mouse(MOVE, dx, dy, 0)) }
+    d.wheel += axis(pad.ry, 0.25) * 60.0
+    d.hwheel += axis(pad.rx, 0.25) * 60.0
+    let w: i32 = whole(mut d.wheel)
+    let h: i32 = whole(mut d.hwheel)
+    if w != 0 { out.push(Ev.Mouse(WHEEL, 0, 0, w)) }
+    if h != 0 { out.push(Ev.Mouse(HWHEEL, 0, 0, h)) }
+    has(down, 0x8000)
+}
+
+// ---------- controller keys for keyboard-only games (padmap.js) ----------
+
+/// Controller bit -> what to press. Below 0x10000 a virtual key, above that a mouse button or the wheel. `scan`: the
+/// key's scan code (DirectInput games read only that).
+@derive(Copy)
+pub struct Bind {
+    bit: i32
+    code: i32
+    scan: u32 = 0
+}
+
+pub struct PadMap {
+    binds: Vec<Bind>
+    mouse_l: bool = false
+    mouse_r: bool = false
+    diag_l: bool = false
+    diag_r: bool = false
+    /// View + RB takes a screenshot: RB's own key isn't pressed while View is held.
+    shot: bool = false
+    held: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    wheel_ticks: i32 = 0
+}
+
+priv fn has_code(list: Vec<Bind>, code: i32) -> bool {
+    for b in list { if b.code == code { return true } }
+    false
+}
+
+/// The keys held for these button bits. Two buttons can press the same key: it goes down with the first and up only
+/// with the last.
+priv fn codes(binds: Vec<Bind>, mask: i32) -> Vec<Bind> {
+    let list: Vec<Bind> = []
+    for b in binds {
+        if has(mask, b.bit) && !has_code(list, b.code) { list.push(b) }
+    }
+    list
+}
+
+priv fn press(b: Bind, up: bool, mut out: Vec<Ev>) {
+    if b.code == 0x10001 {
+        out.push(mouse(if up { LEFT_UP } else { LEFT_DOWN }))
+    } else if b.code == 0x10002 {
+        out.push(mouse(if up { RIGHT_UP } else { RIGHT_DOWN }))
+    } else if b.code == 0x10003 {
+        out.push(mouse(if up { MIDDLE_UP } else { MIDDLE_DOWN }))
+    } else if b.code == 0x10004 {
+        if !up { out.push(Ev.Mouse(WHEEL, 0, 0, 120)) }
+    } else if b.code == 0x10005 {
+        if !up { out.push(Ev.Mouse(WHEEL, 0, 0, 0 - 120)) }
+    } else if b.code < 0x10000 {
+        let vk: u32 = (b.code & 0xFFFF).to_u32()
+        let flags: u32 = if up { KEY_UP } else { 0 }
+        if b.scan != 0 { flags |= SCANCODE }
+        if is_arrow(vk) || vk == 0x2D || vk == 0x2E { flags |= EXTENDED }
+        out.push(Ev.Key(vk, b.scan, flags))
+    }
+}
+
+/// Let go of everything held (the game lost the front, the mapping changed or ended, the pad went away).
+pub fn PadMap.release(mut m: PadMap, mut out: Vec<Ev>) {
+    for b in codes(m.binds, m.held) { press(b, true, mut out) }
+    m.held = 0
+    m.x = 0.0
+    m.y = 0.0
+    m.wheel_ticks = 0
+}
+
+/// A stick's direction bits. Pressed past half way, let go below a third: no flicker right at the edge.
+priv fn stick(held: i32, x: i32, y: i32, base: i32, diag: bool) -> i32 {
+    let fx: f64 = x.to_f64() / 32767.0
+    let fy: f64 = y.to_f64() / 32767.0
+    let ax: f64 = if fx < 0.0 { 0.0 - fx } else { fx }
+    let ay: f64 = if fy < 0.0 { 0.0 - fy } else { fy }
+    let x_on: bool = ax > (if has(held, (base << 2) | (base << 3)) { 0.33 } else { 0.5 })
+    let y_on: bool = ay > (if has(held, base | (base << 1)) { 0.33 } else { 0.5 })
+    if !diag && x_on && y_on {
+        if ax > ay { y_on = false } else { x_on = false }
+    }
+    let b: i32 = 0
+    if y_on { b |= if fy > 0.0 { base } else { base << 1 } }
+    if x_on { b |= if fx < 0.0 { base << 2 } else { base << 3 } }
+    b
+}
+
+/// One controller step. `working`: the game is in front, a pad is there and nothing paused it.
+pub fn PadMap.step(mut m: PadMap, pad: Pad, working: bool, mut out: Vec<Ev>) {
+    if !working {
+        if m.held != 0 || m.x != 0.0 || m.y != 0.0 { m.release(mut out) }
+        return
+    }
+    let now: i32 = pad.raw & 0xFBFF // never the Guide button
+    if pad.lt > 100 { now |= 0x10000 }
+    if pad.rt > 100 { now |= 0x20000 }
+    now |= stick(m.held, pad.lx, pad.ly, 0x40000, m.diag_l)
+    now |= stick(m.held, pad.rx, pad.ry, 0x400000, m.diag_r)
+    if m.shot && has(now, 0x20) { now &= ~0x200 }
+    let to_hold: Vec<Bind> = codes(m.binds, now)
+    let was: Vec<Bind> = codes(m.binds, m.held)
+    for b in was { if !has_code(to_hold, b.code) { press(b, true, mut out) } }
+    for b in to_hold { if !has_code(was, b.code) { press(b, false, mut out) } }
+    // The wheel turns again while its button is held, about 6 times a second.
+    m.wheel_ticks += 1
+    if m.wheel_ticks == 5 {
+        m.wheel_ticks = 0
+        for b in to_hold {
+            if (b.code == 0x10004 || b.code == 0x10005) && has_code(was, b.code) { press(b, false, mut out) }
+        }
+    }
+    m.held = now
+    if m.mouse_l {
+        m.x += axis(pad.lx, 0.18) * 34.0
+        m.y -= axis(pad.ly, 0.18) * 34.0
+    }
+    if m.mouse_r {
+        m.x += axis(pad.rx, 0.18) * 34.0
+        m.y -= axis(pad.ry, 0.18) * 34.0
+    }
+    let dx: i32 = whole(mut m.x)
+    let dy: i32 = whole(mut m.y)
+    if dx != 0 || dy != 0 { out.push(Ev.Mouse(MOVE, dx, dy, 0)) }
+}
+
+// ---------- the Xbox button, held buttons ----------
+
+/// What the buttons mean to Couch Deck itself. Times in milliseconds.
+pub struct Buttons {
+    prev: i32 = 0
+    guide_at: u64 = 0
+    guide_held: bool = false
+    chord_at: Option<u64> = .None
+    chord_said: bool = false
+}
+
+/// True when a button changed. `said` gets the names of the messages to send.
+pub fn Buttons.step(mut s: Buttons, b: i32, now: u64, mut said: Vec<str>) -> bool {
+    let prev: i32 = s.prev
+    let fresh: i32 = b & ~prev
+    s.prev = b
+    if has(fresh, 0x0400) {
+        said.push("guide")
+        s.guide_at = now
+        s.guide_held = false
+    }
+    // Guide held for a second: Power options, like a console's power menu.
+    if has(b, 0x0400) && !s.guide_held && now - s.guide_at >= 1000 {
+        s.guide_held = true
+        said.push("guidehold")
+    }
+    // Screenshot: hold View and press RB.
+    if has(b, 0x0020) && has(fresh, 0x0200) { said.push("shotcombo") }
+    // Backup for when Steam or Game Bar keeps the Guide button: hold View + Menu for a second.
+    if (b & 0x0030) == 0x0030 {
+        let at: u64 = s.chord_at ?? now
+        s.chord_at = .Some(at)
+        if !s.chord_said && now - at >= 1000 {
+            s.chord_said = true
+            said.push("chord")
+        }
+    } else {
+        s.chord_at = .None
+        s.chord_said = false
+    }
+    b != prev
+}
+
+// ---------- telling a game's programs apart ----------
+
+pub fn low_path(s: str) -> str {
+    let p: str = s.trim().replace("/", "\\")
+    while p.ends_with("\\") { p = p[0..p.len() - 1].clone() }
+    std.text.lower(p)
+}
+
+/// The part after the last backslash.
+pub fn file_part(p: str) -> view str {
+    let at: u64 = p.len()
+    while at > 0 && p.byte(at - 1) != '\\' { at -= 1 }
+    p[at..p.len()]
+}
+
+/// The program's name without its folder and ".exe", lower case.
+pub fn stem(path: str) -> str {
+    let low: str = low_path(path)
+    let file: str = file_part(low).to_owned()
+    if file.ends_with(".exe") { file[0..file.len() - 4].clone() } else { file }
+}
+
+pub fn holds(list: Vec<str>, s: str) -> bool {
+    for x in list { if x == s { return true } }
+    false
+}
+
+/// A game's programs: inside one of its folders, one of its exact programs, or one of its program names.
+pub struct Targets {
+    dirs: Vec<str>
+    paths: Vec<str>
+    names: Vec<str>
+}
+
+priv fn lows(list: Vec<str>, min: u64, end: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in list {
+        let low: str = low_path(s)
+        if low.len() > min {
+            low.push(end)
+            out.push(move low)
+        }
+    }
+    out
+}
+
+pub fn Targets.new(dirs: Vec<str>, paths: Vec<str>, names: Vec<str>) -> Targets {
+    Targets { dirs: lows(dirs, 3, "\\"), paths: lows(paths, 3, ""), names: lows(names, 0, "") }
+}
+pub fn Targets.none(t: Targets) -> bool { t.dirs.is_empty() && t.paths.is_empty() && t.names.is_empty() }
+pub fn Targets.has(t: Targets, full: str) -> bool {
+    let low: str = std.text.lower(full)
+    let file: view str = file_part(low)
+    if holds(t.paths, low) { return true }
+    for n in t.names { if n == file { return true } }
+    for d in t.dirs { if low.starts_with(d) { return true } }
+    false
+}

@@ -3,7 +3,7 @@
 name: Native helper
 on:
   push:
-    branches: [native-*]
+    branches: [native-helper]
   workflow_dispatch:
 permissions:
   contents: read
