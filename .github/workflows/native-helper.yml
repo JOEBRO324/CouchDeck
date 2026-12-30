@@ -10,7 +10,12 @@ permissions:
   contents: read
 jobs:
   helper:
-    runs-on: windows-latest
+    # Two generations of Windows: close to Windows 10 and to Windows 11.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       EXE: native/helper/target/release/couchdeck-helper.exe
@@ -49,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-helper
+          name: native-helper-${{ matrix.os }}
           path: |
             helper-compare.json
             native/helper/target/release/couchdeck-helper.exe
