@@ -132,3 +132,57 @@ test('YouTube addresses', () => {
   for (const u of ['https://www.youtube.com/watch?v=x', 'https://m.youtube.com/', 'https://music.youtube.com/', 'https://www.youtube-nocookie.com/embed/x', 'https://www.youtubekids.com/']) assert.ok(adblock.youtubeSite(u), u);
   for (const u of ['https://example.com/', 'file:///youtube.com', 'https://notyoutube.com/', 'not a url']) assert.ok(!adblock.youtubeSite(u), u);
 });
+
+test('the saved list: sealed and checked, damage is found, a list from before still opens', async () => {
+  const real = load.call(Module, '@ghostery/adblocker', module, false);
+  const engine = real.FiltersEngine.parse(['||ads.example^', 'example.com##.ad', '@@||quiet.example^$generichide'].join('\n'), { integrityCheck: false });
+  const { adblock, dir } = freshAdblock(1);
+  const { seal, unseal } = adblock.forTests;
+  const plain = Buffer.from(engine.serialize());
+  const sealed = seal(plain);
+  assert.ok(plain.equals(unseal(sealed)), 'the same bytes come back');
+  const back = real.FiltersEngine.deserialize(new Uint8Array(unseal(sealed)));
+  assert.ok(back.match(real.Request.fromRawDetails({ url: 'https://ads.example/x.js', type: 'script', sourceUrl: 'https://example.com/' })).match);
+  assert.ok(real.FiltersEngine.deserialize(new Uint8Array(sealed)), 'an older Couch Deck, which knows no seal, can still read it');
+  const hurt = Buffer.from(sealed); hurt[40] ^= 1;
+  assert.throws(() => unseal(hurt), /damaged/);
+  const before = Buffer.from(real.FiltersEngine.parse('||ads.example^').serialize()); // the engine's own check at the end
+  assert.ok(unseal(before).equals(before), 'no seal: handed over whole, the engine checks it');
+  // A damaged saved list isn't used: a new one is fetched, as for one that can't be read.
+  const file = path.join(dir, 'adblock-engine.bin');
+  fs.writeFileSync(file, hurt);
+  await adblock.start({}, dir, { enabled: true });
+  adblock.ensure();
+  assert.ok(!calls.includes('read list'));
+});
+
+test('only a page\'s own answer is looked at, with the engine that is in use', async () => {
+  const { adblock, dir } = freshAdblock(1);
+  let asked = null; const seen = [];
+  const session = { webRequest: { onHeadersReceived: (filter, fn) => { asked = { filter, fn }; } } };
+  await adblock.start(session, dir, { enabled: true });
+  adblock.ensure();
+  lastEngine.onHeadersReceived = () => {};
+  adblock.setEnabled(false);
+  adblock.setEnabled(true);
+  assert.deepStrictEqual(asked.filter, { urls: ['<all_urls>'], types: ['mainFrame'] });
+  lastEngine.onHeadersReceived = (d, cb) => { seen.push(d); cb({ from: 'engine' }); };
+  let answer; asked.fn('details', (a) => { answer = a; });
+  assert.deepStrictEqual([seen, answer], [['details'], { from: 'engine' }]);
+});
+
+test('a page is only watched for names to hide where the list hides by name', async () => {
+  const real = load.call(Module, '@ghostery/adblocker', module, false);
+  const { adblock } = freshAdblock(1);
+  const watched = async (rules, url) => {
+    const engine = real.FiltersEngine.parse(rules.join('\n'));
+    engine.onIsMutationObserverEnabled = async () => engine.config.enableMutationObserver;
+    const old = fakeLib.Request; fakeLib.Request = real.Request;
+    try { adblock.forTests.watchOnlyWhereUseful(engine); return await engine.onIsMutationObserverEnabled({ senderFrame: url && { url } }); } finally { fakeLib.Request = old; }
+  };
+  const rules = ['##.ad-box', '@@||www.youtube.com^$generichide', '@@||shop.example/cart$generichide', '@@||news.example^$elemhide', '@@||plain.example^$specifichide'];
+  assert.strictEqual(await watched(rules, 'https://www.youtube.com/watch?v=x'), false);
+  assert.strictEqual(await watched(rules, 'https://news.example/a'), false, 'elemhide switches both kinds off');
+  for (const u of ['https://m.youtube.com/', 'https://example.com/', 'https://shop.example/cart', 'https://plain.example/', 'about:blank', 'not a url', null]) assert.strictEqual(await watched(rules, u), true, String(u));
+  assert.strictEqual(await watched([...rules, '||www.youtube.com/shorts$generichide,important'], 'https://www.youtube.com/'), true, 'a rule that switches it back on for some addresses: watch');
+});
