@@ -159,10 +159,13 @@ if (require.main === module) (async () => {
     t = performance.now(); const theirsNow = JSON.parse(ps(require(path.join(src, 'library')).XBOX_PS) || '[]'); const listMs = performance.now() - t;
     const sg = once({ cmd: 'storegames' });
     const key = (l) => JSON.stringify([].concat(l).map((g) => [g.name, g.pkg, g.pfn, g.app, g.dir, g.exe]).sort());
-    const sameGames = [].concat(theirsNow).length > 0 && key(theirsNow) === key(sg.list);
+    // PowerShell reads a UTF-8 file without a mark in the old character set, so 0.4.30 showed é as Ã©: the name put right.
+    const right = [].concat(theirsNow).map((g) => ({ ...g, name: g.name.replace(/[\u00c2-\u00df][\u0080-\u00bf]/g, (m) => Buffer.from(m, 'latin1').toString('utf8')) }));
+    const sameGames = right.length > 0 && (key(theirsNow) === key(sg.list) || key(right) === key(sg.list));
     console.log(`${sameGames ? 'ok  ' : 'DIFF'} Store games: PowerShell ${listMs.toFixed(0)} ms, native ${sg.ms.toFixed(0)} ms: ${key(sg.list)}${sameGames ? '' : `\n   PowerShell ${key(theirsNow)}`}`); if (!sameGames) failed++;
-    // Every package family on this PC, and one that isn't there: is it installed?
-    const families = JSON.parse(ps('ConvertTo-Json -Compress @(Get-AppxPackage | Group-Object PackageFamilyName | ForEach-Object { @{ f = $_.Name; n = $_.Count } })'));
+    // Every app's package family on this PC, and one that isn't there: is it installed? (Not the shared parts that apps
+    // bring along, which Windows doesn't list per family.)
+    const families = JSON.parse(ps('ConvertTo-Json -Compress @(Get-AppxPackage | Where-Object { -not $_.IsFramework } | Group-Object PackageFamilyName | ForEach-Object { @{ f = $_.Name; n = $_.Count } })'));
     let wrong = 0; for (const f of [...families, { f: 'Nobody.Nothing_8wekyb3d8bbwe', n: 0 }]) { const r = once({ cmd: 'package', family: f.f }); if (r.count === undefined || (r.count > 0) !== (f.n > 0)) { wrong++; console.log('   ', f.f, f.n, JSON.stringify(r)); } }
     console.log(`${wrong ? 'DIFF' : 'ok  '} package installed or not: ${families.length + 1} families, ${wrong} wrong`); if (wrong || !families.length) failed++;
     ps('Get-AppxPackage CouchDeck.TestGame | Remove-AppxPackage');
