@@ -32,7 +32,8 @@ vec4 shade(vec2 pos, vec2 l, vec2 b, vec4 col0, vec4 col1, vec4 grad, vec4 rad, 
     vec4 a1 = vec4(col1.rgb * col1.a, col1.a);
     c = mix(a0, a1, t);
   } else if (kind < 1.5) {
-    if (q.x > 3.5) c = tex * col0.a; // already multiplied by its own see-through part
+    if (q.x > 4.5) c = vec4(tex.rgb, 1.0) * col0.a; // a video: no see-through parts
+    else if (q.x > 3.5) c = tex * col0.a; // already multiplied by its own see-through part
     else c = vec4(look(tex.rgb, q.x) * col0.rgb, 1.0) * (tex.a * col0.a);
   } else if (kind < 3.5) {
     // a soft light: col0 in the middle, col1 at the edge

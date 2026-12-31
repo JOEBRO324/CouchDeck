@@ -102,7 +102,7 @@ pub struct Line {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
-    Glyph(u16, u16, u32, u16, bool, u8),
+    Glyph(u16, u16, u32, u16, bool, u8, u8),
     Icon(Icon, u32, u32),
 }
 #[derive(Clone, Copy)]
@@ -344,8 +344,8 @@ impl Text {
         self.spots.insert(key, Some(s));
         Some(s)
     }
-    fn glyph(&mut self, b: &mut dyn Backend, g: &Glyph, f: &Font, sub: u8) -> Option<Spot> {
-        let key = Key::Glyph(g.face, g.id, (f.size * 8.0).round() as u32, f.weight, f.italic, sub);
+    fn glyph(&mut self, b: &mut dyn Backend, g: &Glyph, f: &Font, sub: u8, soft: u8) -> Option<Spot> {
+        let key = Key::Glyph(g.face, g.id, (f.size * 8.0).round() as u32, f.weight, f.italic, sub, soft);
         if let Some(s) = self.spots.get(&key) {
             return *s;
         }
@@ -366,6 +366,10 @@ impl Text {
         }
         let img = render.render(&mut sc, g.id);
         match img {
+            Some(i) if soft > 0 => {
+                let (data, w, h, pad) = blur(&i.data, i.placement.width as usize, i.placement.height as usize, soft as usize);
+                self.put(b, key, w as u32, h as u32, i.placement.left - pad as i32, i.placement.top + pad as i32, &data)
+            }
             Some(i) => self.put(b, key, i.placement.width, i.placement.height, i.placement.left, i.placement.top, &i.data),
             None => {
                 self.spots.insert(key, None);
@@ -378,7 +382,7 @@ impl Text {
         self.draw_grad(b, s, l, x, base, c, c, 0.0)
     }
     /// The same with a soft edge around the letters (a glow or shadow) when `soft` isn't 0.
-    pub fn draw_grad(&mut self, b: &mut dyn Backend, s: &mut Scene, l: &Line, x: f32, base: f32, c: Color, c2: Color, _soft: f32) {
+    pub fn draw_grad(&mut self, b: &mut dyn Backend, s: &mut Scene, l: &Line, x: f32, base: f32, c: Color, c2: Color, soft: f32) {
         let a = s.alpha();
         if a * c.3.max(c2.3) <= 0.003 || l.glyphs.is_empty() {
             return;
@@ -389,7 +393,7 @@ impl Text {
         if o.y - l.up * k * 1.3 > clip.b() || o.y + l.down * k * 1.3 < clip.y {
             return;
         }
-        let still = (k - 1.0).abs() < 0.001;
+        let still = (k - 1.0).abs() < 0.001 && soft <= 0.0;
         let oy = if still { o.y.round() } else { o.y };
         let (cc, fade) = (clip, s.clip.last().unwrap().1);
         let (c, c2) = (c.fade(a), c2.fade(a));
@@ -399,7 +403,7 @@ impl Text {
                 continue;
             }
             let (px, sub) = if still { let q = (gx * 4.0).round(); ((q / 4.0).floor(), (q as i64).rem_euclid(4) as u8) } else { (gx, 0) };
-            let Some(p) = self.glyph(b, g, &l.font, sub) else { continue };
+            let Some(p) = self.glyph(b, g, &l.font, sub, soft.round().clamp(0.0, 60.0) as u8) else { continue };
             s.push(
                 GLYPHS,
                 Quad {
@@ -482,4 +486,50 @@ impl Text {
         }
         std::mem::take(&mut self.restarted)
     }
+}
+
+/// The letter's shape made soft, three times over a box: close to what a browser's shadow looks like.
+fn blur(src: &[u8], w: usize, h: usize, soft: usize) -> (Vec<u8>, usize, usize, usize) {
+    let r = (soft / 2).max(1);
+    let pad = r * 3;
+    let (nw, nh) = (w + pad * 2, h + pad * 2);
+    let mut a = vec![0f32; nw * nh];
+    for y in 0..h {
+        for x in 0..w {
+            a[(y + pad) * nw + x + pad] = src[y * w + x] as f32;
+        }
+    }
+    let mut b = a.clone();
+    let n = (2 * r + 1) as f32;
+    for _ in 0..3 {
+        for y in 0..nh {
+            let mut sum = 0.0;
+            for x in 0..nw + r {
+                if x < nw {
+                    sum += a[y * nw + x];
+                }
+                if x > 2 * r {
+                    sum -= a[y * nw + x - 2 * r - 1];
+                }
+                if x >= r {
+                    b[y * nw + x - r] = sum / n;
+                }
+            }
+        }
+        for x in 0..nw {
+            let mut sum = 0.0;
+            for y in 0..nh + r {
+                if y < nh {
+                    sum += b[y * nw + x];
+                }
+                if y > 2 * r {
+                    sum -= b[(y - 2 * r - 1) * nw + x];
+                }
+                if y >= r {
+                    a[(y - r) * nw + x] = sum / n;
+                }
+            }
+        }
+    }
+    (a.iter().map(|v| v.clamp(0.0, 255.0) as u8).collect(), nw, nh, pad)
 }

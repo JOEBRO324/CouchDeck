@@ -5,6 +5,7 @@ struct VO { float4 pos : SV_Position; float2 l : T0; float2 uv : T1; nointerpola
 float4 main(VO i) : SV_Target {
   float2 pos = i.pos.xy;
   float2 uv = i.p.z > 3.5 ? pos / u_res.xy : i.uv;
+  if (i.q.z > 0.0) uv = (floor(uv * i.q.zw) + 0.5) / i.q.zw; // pixel art stays pixels
   float4 tex = u_tex.SampleLevel(u_smp, uv, 0);
   return shade(pos, i.l, i.b, i.c0, i.c1, i.grad, i.rad, i.bord, i.p, i.q, i.clip, i.fade, tex);
 }

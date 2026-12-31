@@ -175,6 +175,8 @@ pub struct Shape {
     pub spread: f32,
     pub hollow: bool,
     pub turn: f32,
+    /// the picture's size, to show it as clear pixels
+    pub pixels: [f32; 2],
 }
 pub fn shape(r: Rect) -> Shape {
     Shape {
@@ -193,9 +195,14 @@ pub fn shape(r: Rect) -> Shape {
         spread: 0.0,
         hollow: false,
         turn: 0.0,
+        pixels: [0.0; 2],
     }
 }
 impl Shape {
+    pub fn pixels(mut self, w: f32, h: f32) -> Self {
+        self.pixels = [w, h];
+        self
+    }
     pub fn fill(mut self, c: Color) -> Self {
         self.fill = c;
         self
@@ -375,7 +382,7 @@ impl Scene {
                 radius: rad,
                 border: s.border_color.fade(a).v(),
                 p: [s.border * k, s.soft * k, s.kind, s.hollow as u8 as f32],
-                q: [s.look, s.spread * k, 0.0, 0.0],
+                q: [s.look, s.spread * k, s.pixels[0], s.pixels[1]],
                 clip: [clip.x, clip.y, clip.r(), clip.b()],
                 fade,
                 turn: [cos, sin, pad, 0.0],
