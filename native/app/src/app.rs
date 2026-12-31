@@ -207,6 +207,7 @@ pub enum Perf {
 /// The pointer over the browser's bar, moved with the left stick, in the menus' own measure.
 #[derive(Clone, Copy, Default)]
 pub struct Cursor {
+    pub since: f64,
     pub x: f32,
     pub y: f32,
     pub last: f64,
@@ -270,6 +271,8 @@ pub struct App {
     pub details: String,
     pub art_seen: HashMap<String, (String, String, String)>,
     pub tile_move: Option<usize>,
+    /// a web tile the mouse button went down on, and where
+    grab: Option<(usize, f32, f32)>,
     pub search: String,
     pub hits: Vec<usize>,
     pub hero: String,
@@ -371,6 +374,7 @@ impl App {
             details: String::new(),
             art_seen: HashMap::new(),
             tile_move: None,
+            grab: None,
             search: String::new(),
             hits: vec![],
             hero: String::new(),
@@ -1339,6 +1343,26 @@ impl App {
         self.idle.last = self.now;
         self.mouse = Some((x, y));
         self.dirty = true;
+        // a web tile held with the mouse goes where it's taken
+        if let Some((i, x0, y0)) = self.grab {
+            if self.tile_move.is_none() && (x - x0).abs().max((y - y0).abs()) > 0.8 {
+                self.tile_move = Some(i);
+            }
+            if let (Some(i), Some(Spot { kind: Kind::Tile(j), .. })) = (self.tile_move, self.under(x, y)) {
+                if i != j {
+                    self.move_tile(i, j as i32);
+                    self.grab = Some((j, x, y));
+                }
+            }
+        }
+    }
+    pub fn release(&mut self, x: f32, y: f32) {
+        if self.grab.take().is_some() && self.tile_move.take().is_none() {
+            if let Some(s) = self.under(x, y) {
+                self.press(s); // not moved: an ordinary click
+            }
+        }
+        self.dirty = true;
     }
     fn under(&self, x: f32, y: f32) -> Option<Spot> {
         let list = if self.quick.float { &self.float_spots } else { &self.spots };
@@ -1364,7 +1388,10 @@ impl App {
                     self.br_focus = BrFocus::Toolbar;
                 }
                 self.set_focus(l, s.p.id);
-                self.press(s);
+                match s.kind {
+                    Kind::Tile(i) if self.tile_move.is_none() => self.grab = Some((i, x, y)),
+                    _ => self.press(s),
+                }
             }
             None if self.quick.float => self.close_quick_float(),
             None => {}
@@ -1566,7 +1593,7 @@ impl App {
         if self.view != View::Browser || self.over.is_some() || self.osk.is_some() || self.br.on_start() {
             return;
         }
-        self.cursor = Cursor { x, y: crate::draw::page_rect(self).y - 1.4, last: self.now, press: 0.0, hover: 0 };
+        self.cursor = Cursor { since: self.now, x, y: crate::draw::page_rect(self).y - 1.4, last: self.now, press: 0.0, hover: 0 };
         self.br_focus = BrFocus::Cursor;
         self.br.focus_ui();
         self.dirty = true;

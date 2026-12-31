@@ -11,6 +11,9 @@ use std::collections::VecDeque;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Not the whole screen: F11, or asked for at the start.
+static IN_WINDOW: AtomicBool = AtomicBool::new(false);
+
 enum E {
     Focus(bool),
     FloatFocus(bool),
@@ -18,6 +21,7 @@ enum E {
     Display,
     Move(i32, i32),
     Click(i32, i32),
+    Release(i32, i32),
     RightClick(i32, i32),
     Wheel(i32, i32, i32),
     Key(u32, bool),
@@ -90,7 +94,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         WM_LBUTTONDOWN => {
             let _ = SetFocus(Some(h));
+            let _ = SetCapture(h);
             push(E::Click(xy(l).0, xy(l).1));
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
+            push(E::Release(xy(l).0, xy(l).1));
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
@@ -196,6 +206,9 @@ struct Main {
     size: (u32, u32),
     presses: Presses,
     queue: VecDeque<(Btn, bool)>,
+    /// what's pressed while the page has the controller, and since when: the page may have stopped listening
+    page_presses: Presses,
+    unheard: Vec<(Btn, f64)>,
     drawn: f64,
     blink_at: f64,
     minute: i64,
@@ -250,6 +263,7 @@ pub fn run() {
         };
         RegisterClassW(&class);
         let windowed = std::env::var("COUCHDECK_WINDOWED").ok();
+        IN_WINDOW.store(windowed.is_some(), Relaxed);
         let r = monitor();
         let win = match &windowed {
             Some(s) => {
@@ -291,7 +305,7 @@ pub fn run() {
         a.boot();
         let img = Images::new(&dir);
         let mut m = Main {
-            a, win, g, s, u: ui::Screen::new(), img, float: None, size, presses: Presses::default(), queue: VecDeque::new(), drawn: 0.0, blink_at: 0.0, minute: 0, idle_at: 0.0, unseen: None,
+            a, win, g, s, u: ui::Screen::new(), img, float: None, size, presses: Presses::default(), queue: VecDeque::new(), page_presses: Presses::default(), unheard: vec![], drawn: 0.0, blink_at: 0.0, minute: 0, idle_at: 0.0, unseen: None,
             script: Script::from_env(), frames: 0,
         };
         m.draw();
@@ -383,7 +397,7 @@ impl Main {
                 a.dirty = true;
             }
             E::Display => {
-                if std::env::var_os("COUCHDECK_WINDOWED").is_none() && !IsIconic(self.win).as_bool() {
+                if !IN_WINDOW.load(Relaxed) && !IsIconic(self.win).as_bool() {
                     let r = monitor();
                     let _ = SetWindowPos(self.win, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
@@ -397,6 +411,10 @@ impl Main {
             E::Click(x, y) => {
                 let u = self.u();
                 self.a.click(x as f32 / u, y as f32 / u);
+            }
+            E::Release(x, y) => {
+                let u = self.u();
+                self.a.release(x as f32 / u, y as f32 / u);
             }
             E::RightClick(x, y) => {
                 let u = self.u();
@@ -432,6 +450,16 @@ impl Main {
             E::Close => a.quit = true,
         }
     }
+    /// F11: the whole screen, or a window on the desktop.
+    unsafe fn full_screen(&mut self, on: bool) {
+        let r = monitor();
+        IN_WINDOW.store(!on, Relaxed);
+        let style = if on { WS_POPUP } else { WS_OVERLAPPEDWINDOW } | WS_CLIPCHILDREN | WS_VISIBLE;
+        SetWindowLongPtrW(self.win, GWL_STYLE, style.0 as isize);
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let r = if on { r } else { RECT { left: r.left + w / 8, top: r.top + h / 8, right: r.right - w / 8, bottom: r.bottom - h / 8 } };
+        let _ = SetWindowPos(self.win, Some(if on { HWND_TOP } else { HWND_NOTOPMOST }), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    }
     unsafe fn key(&mut self, k: u32, again: bool) {
         let a = &mut self.a;
         let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
@@ -439,6 +467,12 @@ impl Main {
         if ctrl && k == 'V' as u32 {
             if let Some(t) = paste_text() {
                 a.typed(&Key::Paste(t));
+            }
+            return;
+        }
+        if vk == VK_F11 {
+            if !again {
+                self.full_screen(IN_WINDOW.load(Relaxed));
             }
             return;
         }
@@ -501,13 +535,37 @@ impl Main {
             a.keyboard_hints = false;
             if mine {
                 self.presses.read(&p, a.now, &mut got);
+            } else if a.page_has_pad() {
+                let mut l = vec![];
+                self.page_presses.read(&p, a.now, &mut l);
+                for (b, again) in l {
+                    if !again {
+                        self.unheard.push((b, a.now));
+                        a.after(460.0, |_| {});
+                    }
+                }
             }
         }
         if !mine {
             self.presses.restart();
             self.queue.clear();
+            if !a.page_has_pad() {
+                self.page_presses.restart();
+                self.unheard.clear();
+            }
+            // A page that has the controller says so twice a second. One that has stopped answering doesn't: its presses
+            // work the browser from here, so you're never stuck in it
+            let (now, heard) = (a.now, a.br.pad_heard);
+            let late: Vec<(Btn, f64)> = self.unheard.extract_if(.., |u| now - u.1 >= 450.0).collect();
+            for (b, t) in late {
+                if now - heard > 1200.0 && heard < t - 400.0 {
+                    self.queue.push_back((b, false));
+                }
+            }
             return;
         }
+        self.page_presses.restart();
+        self.unheard.clear();
         if !any {
             let p = a.pad;
             self.presses.read(&p, a.now, &mut got);
@@ -834,6 +892,9 @@ impl Main {
                     }
                 });
             }
+            "xbox" => self.a.guide(),
+            "xboxhold" => self.a.guide_held(),
+            "info" => say(format!("{v}: focused {} view {:?} over {:?} running {:?} float {} front {:?}", self.a.focused, self.a.view, self.a.over, self.a.running, self.a.quick.float, programs::title_of(programs::foreground()))),
             "state" => say(format!("{v}: {}", self.a.br.describe())),
             "type" => {
                 for c in v.replace("%20", " ").chars() {

@@ -14,6 +14,10 @@ function Show-Picture($f, $name) {
   $g.Dispose(); $b.Dispose(); $i.Dispose()
 }
 $web = Start-Process python -ArgumentList (Join-Path $PSScriptRoot 'serve.py'), 8801 -PassThru -WindowStyle Hidden
+# a second site with a name of its own, and a small program that stands in for a game
+Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 news.couchdeck.example"
+$game = Join-Path $Out 'Games\Test Game'; New-Item -ItemType Directory -Force $game | Out-Null
+Copy-Item "$env:SystemRoot\System32\charmap.exe" (Join-Path $game 'testgame.exe')
 $runs = Get-Content (Join-Path $PSScriptRoot 'look.txt') | Where-Object { $_ -and $_ -notmatch '^#' }
 foreach ($r in $runs) {
   $name, $set, $script = $r -split '\s*\|\s*', 3
@@ -23,11 +27,12 @@ foreach ($r in $runs) {
   $s['introAnimation'] = $false; $s['idleMinutes'] = 0
   foreach ($kv in ($set -split '\s+' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $s[$k] = ($v | ConvertFrom-Json) }
   $s | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $data 'settings.json')
+  @{ games = @(@{ name = 'Test Game'; path = (Join-Path $game 'testgame.exe') }) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $data 'games.json')
   $env:COUCHDECK_DATA = $data; $env:COUCHDECK_SCRIPT = "$script log quit"; $env:COUCHDECK_SHOTS = Join-Path $Out $name; $env:COUCHDECK_FAKE_GAMES = Join-Path $Art 'games.json'
   New-Item -ItemType Directory -Force $env:COUCHDECK_SHOTS | Out-Null
   "##### $name"
   $p = Start-Process $Exe -PassThru
-  if (-not $p.WaitForExit(90000)) { "still running after 90 s: ended"; & taskkill /F /T /PID $p.Id | Out-Null } else { "ended with $($p.ExitCode)" }
+  if (-not $p.WaitForExit(120000)) { "still running after 120 s: ended"; & taskkill /F /T /PID $p.Id | Out-Null } else { "ended with $($p.ExitCode)" }
   foreach ($f in 'script.txt') { $x = Join-Path $env:COUCHDECK_SHOTS $f; if (Test-Path $x) { Get-Content $x } }
   $x = Join-Path $data 'crash.txt'; if (Test-Path $x) { "CRASH"; Get-Content $x }
   Get-ChildItem $env:COUCHDECK_SHOTS -Filter *.jpg | Sort-Object LastWriteTime | ForEach-Object { Show-Picture $_.FullName "$name-$($_.BaseName)" }

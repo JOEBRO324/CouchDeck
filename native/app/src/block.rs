@@ -304,9 +304,10 @@ mod tests {
         println!("{} us for each request", t.elapsed().as_micros() / 1000);
         assert!(ask("https://securepubads.g.doubleclick.net/tag/js/gpt.js", "https://www.cnn.com/", "script"));
         assert!(!ask("https://www.youtube.com/s/player/base.js", "https://www.youtube.com/", "script"));
-        for u in ["https://www.reddit.com/", "https://www.twitch.tv/", "https://www.cnn.com/", "https://en.wikipedia.org/"] {
+        for u in ["https://www.reddit.com/", "https://www.twitch.tv/", "https://www.cnn.com/", "https://en.wikipedia.org/", "http://127.0.0.1:8801/ads"] {
             let c = e.url_cosmetic_resources(u);
             println!("{u}: hides {}, harder {}, script {} letters, no names {}", c.hide_selectors.len(), c.procedural_actions.len(), c.injected_script.len(), c.generichide);
+            println!("   the usual ad boxes: {}", c.hide_selectors.contains(r#"[id^="google_ads_iframe_"]"#));
             for p in c.procedural_actions.iter().take(3) {
                 println!("   {p}");
             }

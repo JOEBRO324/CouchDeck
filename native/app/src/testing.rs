@@ -39,6 +39,19 @@ pub fn run() {
                 }
                 t.run(50.0)
             }
+            // "drag:100,200,400,200": with the mouse
+            "drag" => {
+                let u = crate::ui::unit(t.w as f32, t.h as f32);
+                let p: Vec<f32> = v.split(',').filter_map(|n| n.parse::<f32>().ok()).map(|n| n / u).collect();
+                t.a.click(p[0], p[1]);
+                for i in 1..=10 {
+                    let k = i as f32 / 10.0;
+                    t.a.mouse_move(p[0] + (p[2] - p[0]) * k, p[1] + (p[3] - p[1]) * k);
+                    t.run(30.0);
+                }
+                t.a.release(p[2], p[3]);
+                t.run(400.0)
+            }
             "idle" => {
                 t.a.show_idle(true);
                 t.run(700.0)
@@ -48,7 +61,9 @@ pub fn run() {
             "click" => {
                 let (x, y) = v.split_once(',').unwrap_or(("0", "0"));
                 let u = crate::ui::unit(t.w as f32, t.h as f32);
-                t.a.click(x.parse::<f32>().unwrap_or(0.0) / u, y.parse::<f32>().unwrap_or(0.0) / u);
+                let (x, y) = (x.parse::<f32>().unwrap_or(0.0) / u, y.parse::<f32>().unwrap_or(0.0) / u);
+                t.a.click(x, y);
+                t.a.release(x, y);
                 t.run(400.0)
             }
             b => match Btn::from_name(b) {

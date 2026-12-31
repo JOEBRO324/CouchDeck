@@ -97,6 +97,8 @@ pub struct Browser {
     still_tex: Option<Tex>,
     /// a text box inside a frame from another site
     frame_field: bool,
+    /// when the page in front last said it reads the controller
+    pub pad_heard: f64,
     now: f64,
 }
 impl Browser {
@@ -104,7 +106,7 @@ impl Browser {
         Browser {
             tabs: vec![], active: None, fullscreen: false, zoom: 1.0, dir: dir.into(), test, next: 1, discord: None, before_discord: None, more: HashMap::new(), visible: false, over: false,
             lite: false, extreme: false, game: false, mini: None, seq: 0, asks: HashMap::new(), allowed: Value::Null, icons: crate::settings::read_json(&dir.join("site-icons.json")).unwrap_or(json!({})),
-            still: None, still_tex: None, frame_field: false, now: 0.0,
+            still: None, still_tex: None, frame_field: false, pad_heard: -1e9, now: 0.0,
         }
     }
     /// Couch Deck is closing.
@@ -940,6 +942,16 @@ fn message(a: &mut App, id: u64, mine: bool, m: &Value) {
             "key" => page.key(p["key"].as_str().unwrap_or("")),
             _ => {}
         },
+        "pad:alive" if front => {
+            a.br.pad_heard = a.now;
+            // it has the controller again some other way: the bar's pointer would only sit there frozen
+            if a.br_focus == BrFocus::Cursor && a.over.is_none() && a.osk.is_none() && a.now - a.cursor.since > 800.0 {
+                let r = crate::draw::page_rect(a);
+                let x = ((a.cursor.x - r.x) / r.w).clamp(0.0, 1.0);
+                a.br_focus = BrFocus::Page;
+                a.br.cursor_at(x, 0.01);
+            }
+        }
         "page:hide-pointer" => page.frames_pointer(p == true),
         // buttons the page has no use for. While the menus have the controller they read it themselves
         "pad:forward" if front && a.page_has_pad() => {

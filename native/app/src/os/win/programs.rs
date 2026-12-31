@@ -164,7 +164,7 @@ fn size_of(h: HWND) -> Option<(RECT, i32, i32)> {
     unsafe { GetWindowRect(h, &mut r) }.ok()?;
     Some((r, r.right - r.left, r.bottom - r.top))
 }
-fn title_of(h: HWND) -> String {
+pub fn title_of(h: HWND) -> String {
     let mut buf = [0u16; 256];
     let n = unsafe { GetWindowTextW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
