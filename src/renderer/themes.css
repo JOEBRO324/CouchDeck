@@ -242,9 +242,11 @@ body:not(.perf) .hero-info.enter > :nth-child(2) { animation-delay: .05s; }
 body:not(.perf) .hero-info.enter > :nth-child(3) { animation-delay: .1s; }
 @keyframes hero-in { from { opacity: 0; transform: translateX(-1.4rem); } }
 /* the section underline's colours flow, the couch logo gently bobs, a selected Home tile's letter pops */
-/* (the underline's colours are a longer strip sliding under it: moving the background itself redrew the page every frame) */
-body:not(.perf) .nav-indicator { background: none; overflow: hidden; }
-body:not(.perf) .nav-indicator::before { content: ""; position: absolute; top: 0; bottom: 0; left: -200%; width: 400%;
+/* (the underline's colours are a longer strip sliding under a mask of its shape: moving the background itself redrew the
+   page every frame. A mask and not "overflow: hidden", whose rounded ends come out a little rougher.) */
+body:not(.perf) .nav-indicator { background: none; }
+body:not(.perf) .nav-indicator i { position: absolute; inset: 0; border-radius: 1rem; -webkit-mask: linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0); }
+body:not(.perf) .nav-indicator i::before { content: ""; position: absolute; top: 0; bottom: 0; left: -200%; width: 400%;
   background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent)) 0 0 / 50% 100%; animation: nav-flow 3s linear infinite; }
 @keyframes nav-flow { to { transform: translateX(50%); } }
 body:not(.perf) .brand-mark { animation: mark-breathe 4.5s ease-in-out infinite; }

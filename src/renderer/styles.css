@@ -519,6 +519,8 @@ body.perf #setup { background: rgba(var(--bg-rgb), .97); }
 #idle.open { opacity: 1; }
 body.idle-up > :not(#idle) { visibility: hidden; }
 body.idle-up > :not(#idle), body.idle-up > :not(#idle) *, body.idle-up > :not(#idle) *::before, body.idle-up > :not(#idle) *::after { animation-play-state: paused !important; }
+/* the layers that hang on these parts themselves too (not body::after: CRT's scan lines also show over the idle screen) */
+body.idle-up > :not(#idle)::before, body.idle-up > :not(#idle)::after { animation-play-state: paused !important; }
 /* Black clock */
 .idle-clock { position: absolute; color: rgba(255,255,255,.42); transition: left 2s ease, top 2s ease; }
 .idle-time { font-size: 6rem; font-weight: 600; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
