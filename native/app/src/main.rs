@@ -4,6 +4,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 mod anim;
 mod app;
+mod block;
 mod browser;
 mod bt;
 mod btflow;

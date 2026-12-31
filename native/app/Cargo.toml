@@ -13,7 +13,7 @@ path = "src/main.rs"
 serde_json = { version = "1", features = ["preserve_order"] }
 swash = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "gif", "bmp"] }
-adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
@@ -90,6 +90,13 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# the same, built sooner: for the test machines
+[profile.ci]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+opt-level = 2
 
 [profile.dev]
 opt-level = 1

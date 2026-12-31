@@ -22,9 +22,9 @@ jobs:
             native/app/target
           key: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-${{ github.sha }}
           restore-keys: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-
-      - run: cargo build --release
+      - run: cargo build --profile ci
         working-directory: native/app
-      - run: cargo test --release
+      - run: cargo test --profile ci
         working-directory: native/app
         continue-on-error: true
       - shell: pwsh
@@ -32,6 +32,6 @@ jobs:
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
           python -m pip install -q pillow
           python native/app/test/make_art.py "$env:RUNNER_TEMP\art"
-          "Program: $([math]::Round((Get-Item native/app/target/release/couchdeck.exe).Length / 1MB, 1)) MB"
+          "Program: $([math]::Round((Get-Item native/app/target/ci/couchdeck.exe).Length / 1MB, 1)) MB"
       - shell: pwsh
-        run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/release/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
+        run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/ci/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
