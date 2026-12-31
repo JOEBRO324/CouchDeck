@@ -490,6 +490,7 @@
     }).catch(() => {});
   }
   function useThumbs(found) {
+    searched = null; // the search results may show one of these
     $$('img.art').forEach((img) => { const t = found[img.dataset.full]; if (t && img.getAttribute('src') !== t) img.src = t; });
   }
   deck.onThumb(({ src, url }) => { if (!thumbWidth) return; thumbAt[src] = ++thumbSeq; thumbOf[src] = url; useThumbs({ [src]: url }); });
@@ -524,6 +525,7 @@
   const artFound = {}; // may arrive before the cards are drawn
   deck.onArt((found) => {
     artFound[found.id] = found;
+    searched = null;
     const g = gameById(found.id);
     if (!g) return;
     Object.assign(g, { cover: found.cover || g.cover, hero: found.hero || g.hero, icon: found.icon || g.icon });
@@ -1468,7 +1470,7 @@
       mode: 'search',
       doneLabel: 'Search',
       compact: true,
-      onChange: (t) => { if (t !== searched) renderSearch(t); }, // not when only the cursor moved
+      onChange: (t) => { if (t !== searched || state.games !== searchedIn) renderSearch(t); }, // not when only the cursor moved
       onDone: (t) => {
         state.oskTarget = null;
         const q = t.trim();
@@ -1482,9 +1484,11 @@
     });
     updateHints();
   }
-  let searched = null; // what the results on screen are for
+  // What the results on screen are for, and the game list they came from. Forgotten when covers arrive.
+  let searched = null, searchedIn = null;
   function renderSearch(q) {
     searched = q;
+    searchedIn = state.games;
     $('#search-query').textContent = q ? `Results for “${q}”` : 'Start typing…';
     const box = $('#search-results');
     box.innerHTML = '';
@@ -1864,17 +1868,21 @@
   // The rows are drawn when Settings shows, not at start or behind another section: whatever changes in between only
   // marks them as out of date (showView draws them).
   let settingsStale = true;
+  let settingsLook = '';
   function renderSettings() {
     const list = $('#settings-list');
     if (state.view !== 'settings') { settingsStale = true; if (state.focus.settings) state.focus.settings.classList.remove('focused'); state.focus.settings = null; return; }
-    const fresh = settingsStale;
+    // Drawn anew when Settings was away, so the selection is simply there when it opens instead of sliding over from
+    // the old row, and when the style or the performance mode changed, so the rows don't fade over from the old one.
+    const look = document.documentElement.dataset.theme + ' ' + state.settings.performanceMode + state.settings.extremePerformance;
+    const fresh = settingsStale || look !== settingsLook;
     settingsStale = false;
+    settingsLook = look;
     settingsAt = null;
     const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
     list.dataset.row = 'settings';
     const items = settingsItems();
-    // Same rows as before: only the texts that changed are touched. (Drawn anew when Settings was away, so the
-    // selection is simply there when it opens instead of sliding over from the old row.)
+    // Same rows as before: only the texts that changed are touched.
     const same = !fresh && list.children.length === items.length && items.every((it, i) => (list.children[i].dataset.key || '') === (it.key || '') && list.children[i].classList.contains('danger') === !!it.danger);
     if (!same) list.innerHTML = '';
     items.forEach((it, i) => {

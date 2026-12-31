@@ -79,3 +79,27 @@ test('a handler that throws does not stop the controller', () => {
   try { w.run(100); p.press('a'); w.run(200); p.press('a', false); w.run(50); p.press('a'); w.run(200); } finally { console.error = quiet; }
   assert.strictEqual(n, 2);
 });
+
+test('a controller swapped or unplugged in the middle of a press', () => {
+  const a = pad(XBOX), b = pad('DualSense Wireless Controller (Vendor: 054c)'); const w = page([a]); const kinds = []; w.input.onPadType((t) => kinds.push(t));
+  w.run(100); a.press('down'); w.run(50); assert.deepStrictEqual(w.take(), ['down']);
+  w.pads = [null, b]; w.run(600); assert.deepStrictEqual(w.take(), []); // the hold ended with the first one
+  b.press('a'); w.run(50); assert.deepStrictEqual(w.take(), ['a']);
+  w.pads = [null, null]; w.run(500); w.pads = [null, b]; w.run(500); assert.deepStrictEqual(w.take(), []); // A was still down when it came back
+  b.press('a', false); w.run(50); b.press('a'); w.run(50); assert.deepStrictEqual(w.take(), ['a']);
+  assert.deepStrictEqual(kinds, [null, 'xbox', 'playstation', null, 'playstation']);
+});
+
+test('a second controller: the first in the list with the standard layout stays in charge, and one with fewer buttons works', () => {
+  const a = pad(), b = pad(); const w = page([a]);
+  w.run(100); a.press('x'); w.run(50); w.pads = [a, b]; w.run(200); b.press('a'); w.run(200); assert.deepStrictEqual(w.take(), ['x']);
+  const small = pad('Pad', { mapping: '' }); small.buttons = small.buttons.slice(0, 4); w.pads = [small]; w.run(100); small.press('b'); w.run(50); assert.deepStrictEqual(w.take(), ['b']);
+  w.pads = [a]; w.run(100); assert.deepStrictEqual(w.take(), ['x']); // X still down on the first one: a press nobody had seen on the small one
+});
+
+test('a stick that drifts at rest does nothing, and one held over repeats', () => {
+  const p = pad(); const w = page([p]); w.run(100);
+  for (let i = 0; i < 40; i++) { p.axes = [0.1 + (i % 5) * 0.08, -0.3, 0.05, -0.2]; w.run(50); }
+  assert.deepStrictEqual(w.take(), []);
+  p.axes = [0, 0.8, 0, 0]; w.run(700); const got = w.take(); assert.strictEqual(got[0], 'down'); assert.ok(got.length > 2 && got.slice(1).every((n) => n === 'down*'));
+});
