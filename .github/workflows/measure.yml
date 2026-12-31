@@ -1,0 +1,56 @@
+# Couch Deck 0.4.30 against this branch on the same Windows machine, taking turns.
+name: Measure
+on:
+  push:
+    branches: [native-measure]
+permissions:
+  contents: read
+jobs:
+  library:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ['on', 'off', extreme]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: 8ea0d68c73a02dbc41e518b10fa476d86f36a5e3, path: old }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: cargo build --release --manifest-path native/shell/Cargo.toml
+      - run: npm run helper
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Junction -Path old\node_modules -Target (Resolve-Path node_modules) | Out-Null
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+      - run: node native/shell/bench/bench.js . native/shell/target/release out 6
+        env: { CD_OLD: old, CD_MODE: '${{ matrix.mode }}' }
+  packed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: 8ea0d68c73a02dbc41e518b10fa476d86f36a5e3, path: old }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run helper
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v0.4.30 -p 'CouchDeck-0.4.30-win.zip' -p 'CouchDeck-0.4.30-setup.exe'
+          Expand-Archive CouchDeck-0.4.30-win.zip C:\old
+          Copy-Item dist\win-unpacked C:\new -Recurse
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\Packages\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe" -Force | Out-Null
+          foreach ($n in 'warmup', 'r', 'r', 'r', 'r') {
+            foreach ($v in 'old', 'new') { pwsh -NoProfile -File scripts/tmp/measure-start.ps1 -Exe "C:\$v\CouchDeck.exe" -Label "$v-$n" -Seconds 60 -Out measure.jsonl; Start-Sleep 5 }
+          }
+      - if: always()
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/tmp/upgrade.ps1
