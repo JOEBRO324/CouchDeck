@@ -24,9 +24,6 @@ jobs:
           restore-keys: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-
       - run: cargo build --profile ci
         working-directory: native/app
-      - run: cargo test --profile ci
-        working-directory: native/app
-        continue-on-error: true
       - shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
@@ -35,3 +32,5 @@ jobs:
           "Program: $([math]::Round((Get-Item native/app/target/ci/couchdeck.exe).Length / 1MB, 1)) MB"
       - shell: pwsh
         run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/ci/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
+      - run: cargo test --profile ci
+        working-directory: native/app

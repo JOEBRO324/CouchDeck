@@ -4,7 +4,6 @@ use super::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 use swash::scale::{Render, ScaleContext, Source};
-use swash::shape::ShapeContext;
 use swash::zeno::{Cap, Join, Mask, Stroke, Transform, Vector};
 use swash::{FontRef, Setting};
 
@@ -118,7 +117,6 @@ pub struct Text {
     faces: Vec<Face>,
     /// where each family's faces are in `faces`
     ranges: [(usize, usize); 4],
-    shaper: ShapeContext,
     scaler: ScaleContext,
     lines: HashMap<(u64, String), (Rc<Line>, u32)>,
     spots: HashMap<Key, Option<Spot>>,
@@ -133,6 +131,10 @@ pub struct Text {
 const SHEET: u32 = 1024;
 const MAX_SHEET: u32 = 4096;
 
+/// Big text gets the display cut of the letters, small text the reading one.
+fn axes(f: &Font) -> [(&'static [u8; 4], f32); 2] {
+    [(b"wght", f.weight as f32), (b"opsz", (f.size * 0.75).clamp(5.0, 36.0))]
+}
 impl Text {
     pub fn new(b: &mut dyn Backend) -> Text {
         let mut faces = Vec::new();
@@ -146,7 +148,6 @@ impl Text {
         Text {
             faces,
             ranges,
-            shaper: ShapeContext::new(),
             scaler: ScaleContext::new(),
             lines: HashMap::new(),
             spots: HashMap::new(),
@@ -212,8 +213,7 @@ impl Text {
     }
     fn settings(&self, face: u16, f: &Font) -> Vec<Setting<f32>> {
         if self.faces[face as usize].variable {
-            // big text gets the display cut of the letters, small text the reading one
-            vec![("wght", f.weight as f32).into(), ("opsz", (f.size * 0.75).clamp(5.0, 36.0)).into()]
+            axes(f).iter().map(|(t, v)| (std::str::from_utf8(*t).unwrap(), *v).into()).collect()
         } else {
             vec![]
         }
@@ -256,18 +256,29 @@ impl Text {
         let mut x = 0.0;
         for (face, s) in runs {
             let Some(d) = self.data(face) else { continue };
-            let r = FontRef::from_index(&d, self.faces[face as usize].index).unwrap();
-            let set = self.settings(face, &f);
-            let feats: Vec<Setting<u16>> = if f.tabular { vec![("tnum", 1).into()] } else { vec![] };
-            let mut sh = self.shaper.builder(r).size(f.size).variations(set.iter().copied()).features(feats.iter().copied()).build();
-            sh.add_str(&s);
-            sh.shape_with(|c| {
-                for g in c.glyphs {
-                    out.glyphs.push(Glyph { face, id: g.id, x: x + g.x });
-                    x += g.advance;
+            // (swash's own shaping puts wide gaps after an r in Windows 11's variable Segoe UI, so that part is HarfBuzz's)
+            let Some(mut r) = rustybuzz::Face::from_slice(&d, self.faces[face as usize].index as u32) else { continue };
+            if self.faces[face as usize].variable {
+                for (tag, v) in axes(&f) {
+                    r.set_variation(rustybuzz::ttf_parser::Tag::from_bytes(tag), v);
                 }
-                x += f.gap * f.size;
-            });
+            }
+            let tnum = [rustybuzz::Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"tnum"), 1, ..)];
+            let mut buf = rustybuzz::UnicodeBuffer::new();
+            buf.push_str(&s);
+            buf.guess_segment_properties();
+            let k = f.size / r.units_per_em() as f32;
+            let sh = rustybuzz::shape(&r, if f.tabular { &tnum } else { &[] }, buf);
+            let mut last = u32::MAX;
+            for (g, p) in sh.glyph_infos().iter().zip(sh.glyph_positions()) {
+                if last != u32::MAX && g.cluster != last {
+                    x += f.gap * f.size;
+                }
+                last = g.cluster;
+                out.glyphs.push(Glyph { face, id: g.glyph_id as u16, x: x + p.x_offset as f32 * k });
+                x += p.x_advance as f32 * k;
+            }
+            x += f.gap * f.size;
         }
         out.w = (x - f.gap * f.size).max(0.0);
         out

@@ -14,6 +14,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 swash = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "gif", "bmp"] }
 adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+rustybuzz = "0.20"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
@@ -82,7 +83,6 @@ glow = "0.16"
 khronos-egl = { version = "6", features = ["dynamic"] }
 libloading = "0.8"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
-tungstenite = "0.26"
 
 [profile.release]
 opt-level = 3

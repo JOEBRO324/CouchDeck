@@ -262,6 +262,37 @@ pub fn more(url: &str, classes: &[String], ids: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// With the real lists, when they're there: COUCHDECK_LISTS=<folder>
+    #[test]
+    fn real_lists() {
+        let Some(d) = std::env::var_os("COUCHDECK_LISTS").map(PathBuf::from) else { return };
+        let r = |f: &str| std::fs::read_to_string(d.join(f.rsplit('/').next().unwrap())).unwrap();
+        let t = std::time::Instant::now();
+        let v: Value = serde_json::from_str(&r("resources.json")).unwrap();
+        let e = build(&LISTS.map(r), &v);
+        println!("built in {} ms", t.elapsed().as_millis());
+        let b = e.serialize();
+        std::fs::write(file(&d), &b).unwrap();
+        std::fs::write(scripts_file(&d), r("resources.json")).unwrap();
+        let t = std::time::Instant::now();
+        let e = saved(&d).unwrap();
+        println!("{} MB, loaded in {} ms", b.len() >> 20, t.elapsed().as_millis());
+        let ask = |u: &str, p: &str, k: &str| e.check_network_request(&Request::new(u, p, k, "GET").unwrap()).should_block();
+        let t = std::time::Instant::now();
+        for _ in 0..1000 {
+            ask("https://www.googletagservices.com/tag/js/gpt.js", "https://www.cnn.com/", "script");
+        }
+        println!("{} us for each request", t.elapsed().as_micros() / 1000);
+        assert!(ask("https://securepubads.g.doubleclick.net/tag/js/gpt.js", "https://www.cnn.com/", "script"));
+        assert!(!ask("https://www.youtube.com/s/player/base.js", "https://www.youtube.com/", "script"));
+        for u in ["https://www.reddit.com/", "https://www.twitch.tv/", "https://www.cnn.com/", "https://en.wikipedia.org/"] {
+            let c = e.url_cosmetic_resources(u);
+            println!("{u}: hides {}, harder {}, script {} letters, no names {}", c.hide_selectors.len(), c.procedural_actions.len(), c.injected_script.len(), c.generichide);
+            for p in c.procedural_actions.iter().take(3) {
+                println!("   {p}");
+            }
+        }
+    }
     #[test]
     fn blocking() {
         let scripts = serde_json::json!({

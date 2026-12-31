@@ -340,7 +340,7 @@ pub enum OskFor {
 impl App {
     pub fn new(dir: PathBuf, test: bool) -> App {
         let set = Settings::load(&dir);
-        App {
+        let mut a = App {
             now: 0.0,
             w: 120.0,
             h: 67.5,
@@ -420,7 +420,11 @@ impl App {
             quit: false,
             test,
             dir,
-        }
+        };
+        a.br.set_adblock(a.set.on("adBlock"));
+        a.br.set_perf(a.perf());
+        a.br.set_permissions(a.set.get("sitePermissions").clone());
+        a
     }
 
     // ---------- work elsewhere, and later ----------

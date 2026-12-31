@@ -13,6 +13,7 @@ function Show-Picture($f, $name) {
   "=====PICTURE $name"; for ($k = 0; $k -lt $t.Length; $k += 4000) { $t.Substring($k, [Math]::Min(4000, $t.Length - $k)) }; "=====END"
   $g.Dispose(); $b.Dispose(); $i.Dispose()
 }
+$web = Start-Process python -ArgumentList (Join-Path $PSScriptRoot 'serve.py'), 8801 -PassThru -WindowStyle Hidden
 $runs = Get-Content (Join-Path $PSScriptRoot 'look.txt') | Where-Object { $_ -and $_ -notmatch '^#' }
 foreach ($r in $runs) {
   $name, $set, $script = $r -split '\s*\|\s*', 3
@@ -31,3 +32,4 @@ foreach ($r in $runs) {
   $x = Join-Path $data 'crash.txt'; if (Test-Path $x) { "CRASH"; Get-Content $x }
   Get-ChildItem $env:COUCHDECK_SHOTS -Filter *.jpg | Sort-Object LastWriteTime | ForEach-Object { Show-Picture $_.FullName "$name-$($_.BaseName)" }
 }
+Stop-Process -Id $web.Id

@@ -341,6 +341,8 @@ impl Main {
             if self.a.quit {
                 return;
             }
+            let u = self.u();
+            crate::browser::arrange(&mut self.a, self.size, u);
             let wait = self.frame();
             if wait > 0 && self.queue.is_empty() && EVENTS.with(|v| v.borrow().is_empty()) {
                 MsgWaitForMultipleObjectsEx(Some(&[event]), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -521,6 +523,7 @@ impl Main {
         if a.now - self.idle_at > 5000.0 {
             self.idle_at = a.now;
             a.idle_tick();
+            crate::browser::tick(a);
         }
         let minute = crate::clock::now() / 60000;
         if minute != self.minute {
@@ -778,6 +781,48 @@ impl Main {
             "ready" => say(format!("{v} {:.0} ms, {} frames, {} games, {}", self.a.now, self.frames, self.a.games.len(), graphics())),
             "log" => say(crate::log::lines().join("\n")),
             "open" => self.a.open_web(Some(&v.replace("%20", " ")), true),
+            // ---- pages: the made-up controller's own presses go to the page itself ----
+            "loaded" => {
+                let n = v.parse::<f64>().unwrap_or(20000.0);
+                if n > 0.0 && (self.a.br.tabs.iter().any(|t| t.loading) || self.a.busy() > 0) {
+                    s.left.push_front(format!("loaded:{}", n - 100.0));
+                    s.at = self.a.now + 100.0;
+                }
+            }
+            "stick" => {
+                let l: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                self.a.br.pretend(&[], [l[0], l[1], l.get(3).copied().unwrap_or(0.0), l.get(4).copied().unwrap_or(0.0)]);
+                s.at = self.a.now + l[2];
+                s.left.push_front("rest".into());
+            }
+            "tap" => {
+                let l: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                self.a.br.pretend(&[l[0] as usize], [0.0; 4]);
+                s.at = self.a.now + l.get(1).copied().unwrap_or(130.0);
+                s.left.push_front("rest".into());
+            }
+            "rest" => self.a.br.pretend(&[], [0.0; 4]),
+            "at" => {
+                if let Some((x, y)) = v.split_once(',') {
+                    let (w, h) = self.a.br.page_size();
+                    self.a.br.cursor_at((x.parse::<f64>().unwrap_or(0.0) / w) as f32, (y.parse::<f64>().unwrap_or(0.0) / h) as f32)
+                }
+            }
+            "js" => {
+                let (to, q) = (s.to.join("script.txt"), v.to_string());
+                self.a.br.ask_page(&v.replace("%20", " "), move |_, r| {
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {
+                        let _ = writeln!(f, "js {q}\n   = {r}");
+                    }
+                });
+            }
+            "state" => say(format!("{v}: {}", self.a.br.describe())),
+            "type" => {
+                for c in v.replace("%20", " ").chars() {
+                    self.a.typed(&Key::Char(c));
+                }
+            }
             "launch" => {
                 if let Some(g) = self.a.games.iter().find(|g| g.name.replace(' ', "") == v).map(|g| g.id.clone()) {
                     self.a.launch(&g)

@@ -28,6 +28,7 @@ mod programs;
 mod registry;
 mod setup;
 mod sound;
+pub mod web;
 mod window;
 
 pub use lan::{arp, host_name, nets, ping};
@@ -442,8 +443,11 @@ pub fn screen_size() -> (u32, u32) {
 }
 /// The screen as it is now, whatever is on it.
 pub fn capture_screen() -> R<Bitmap> {
+    grab(monitor())
+}
+/// A part of the screen.
+fn grab(r: RECT) -> R<Bitmap> {
     use windows::Win32::Graphics::Gdi::*;
-    let r = monitor();
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || h <= 0 {
         return Err("there's no screen".into());
@@ -756,8 +760,4 @@ unsafe extern "system" fn note_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         WM_ERASEBKGND => LRESULT(1),
         _ => DefWindowProcW(h, m, w, l),
     }
-}
-#[allow(dead_code)]
-fn wide(p: PWSTR) -> String {
-    unsafe { p.to_string() }.unwrap_or_default()
 }

@@ -59,10 +59,23 @@ pub fn post(f: impl FnOnce(&mut App) + Send + 'static) {
     JOBS.lock().unwrap().push_back(Box::new(f));
     wake();
 }
+thread_local!(static SOON: std::cell::RefCell<VecDeque<Box<dyn FnOnce(&mut App)>>> = const { std::cell::RefCell::new(VecDeque::new()) });
+/// The same from the menus' own thread, for things that can't leave it.
+pub fn soon(f: impl FnOnce(&mut App) + 'static) {
+    SOON.with(|s| s.borrow_mut().push_back(Box::new(f)));
+    wake();
+}
 fn run_jobs(a: &mut App) -> bool {
     let mut any = false;
     loop {
-        let Some(j) = JOBS.lock().unwrap().pop_front() else { return any };
+        let here = SOON.with(|s| s.borrow_mut().pop_front());
+        let j: Box<dyn FnOnce(&mut App)> = match here {
+            Some(j) => j,
+            None => match JOBS.lock().unwrap().pop_front() {
+                Some(j) => j,
+                None => return any,
+            },
+        };
         j(a);
         a.dirty = true;
         any = true;

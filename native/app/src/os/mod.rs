@@ -3,6 +3,9 @@
 mod stub;
 #[cfg(not(windows))]
 pub use stub::*;
+#[cfg(not(windows))]
+#[path = "web_stub.rs"]
+pub mod web;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -37,6 +40,35 @@ pub struct AppWindow {
     pub window: isize,
     pub front: bool,
 }
+/// What happens in a web page.
+pub enum PageEv {
+    /// the engine couldn't start
+    Failed(String),
+    Url(String),
+    Title(String),
+    Loading(bool),
+    /// can go (back, forward)
+    History(bool, bool),
+    Full(bool),
+    Icon(String),
+    /// wants a new window with this address
+    Window(String),
+    Crashed(String),
+    /// the whole engine stopped
+    Gone,
+    Stuck,
+    Fail(String),
+    Focused,
+    /// (site, "microphone"/"camera", the answer)
+    Ask(String, Vec<String>, Box<dyn FnOnce(bool)>),
+    /// ("alert", "confirm", "prompt" or "leave", its words, the answer: None is Cancel)
+    Dialog(String, String, Box<dyn FnOnce(Option<String>)>),
+    Download(String),
+    Downloaded(String, bool),
+    /// from Couch Deck's part in the page
+    Msg(serde_json::Value),
+}
+pub type Then = Box<dyn FnOnce(&mut crate::app::App, serde_json::Value)>;
 pub enum IntroFrame {
     Frame(crate::gfx::Tex, f64),
     Same,

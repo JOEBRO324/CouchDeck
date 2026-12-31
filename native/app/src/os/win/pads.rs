@@ -126,7 +126,7 @@ const PLAIN: [Btn; 11] = [A, B, X, Y, Lb, Rb, Select, Start, Ls, Rs, Guide];
 pub struct Others(HashMap<isize, Option<Dev>>);
 impl Others {
     pub fn register(win: HWND) {
-        let one = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_DEVNOTIFY, hwndTarget: win };
+        let one = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_DEVNOTIFY | RIDEV_INPUTSINK, hwndTarget: win };
         let _ = unsafe { RegisterRawInputDevices(&[one(4), one(5)], std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
     }
     pub fn gone(&mut self, h: isize) {

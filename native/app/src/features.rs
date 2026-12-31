@@ -74,6 +74,7 @@ fn watch(a: &mut App, g: Game, pid: u32, shortcut: Option<String>) {
     let s = Session { targets: gameproc::targets(&g, shortcut), game: g.clone(), window: 0, pid, started: Instant::now(), first: None, since: None, n };
     *SESSION.lock().unwrap() = Some(s.clone());
     a.running = Some((g.id.clone(), g.name.clone()));
+    a.br.game_started();
     a.dirty = true;
     presence(a);
     watch_pad(a);

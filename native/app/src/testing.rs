@@ -75,6 +75,7 @@ impl Tester {
         self.a.now = self.now;
         crate::run_jobs(&mut self.a);
         self.a.run_timers();
+        crate::browser::arrange(&mut self.a, (self.w, self.h), crate::ui::unit(self.w as f32, self.h as f32));
         self.img.pump(&mut self.gl, self.now, 8);
         let t = std::time::Instant::now();
         let float = self.a.quick.float;
