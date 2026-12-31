@@ -1,0 +1,9 @@
+cbuffer U : register(b0) { float4 u_res; float4 u_st; };
+Texture2D u_tex : register(t0);
+SamplerState u_smp : register(s0);
+float4 main(float4 pos : SV_Position) : SV_Target {
+  float2 uv = pos.xy / u_res.xy; float2 d = u_st.xy; float4 c = u_tex.SampleLevel(u_smp, uv, 0) * 0.227;
+  c += (u_tex.SampleLevel(u_smp, uv + d * 1.385, 0) + u_tex.SampleLevel(u_smp, uv - d * 1.385, 0)) * 0.3162;
+  c += (u_tex.SampleLevel(u_smp, uv + d * 3.231, 0) + u_tex.SampleLevel(u_smp, uv - d * 3.231, 0)) * 0.0703;
+  return float4(c.rgb, 1.0);
+}

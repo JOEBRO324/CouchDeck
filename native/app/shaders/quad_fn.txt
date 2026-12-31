@@ -1,0 +1,65 @@
+// Shared by both backends. l: position from the shape's middle, b: half size, r: corners tl, tr, br, bl
+// (a negative corner is cut off straight instead of rounded).
+float sd_box(vec2 l, vec2 b, vec4 r) {
+  float rr = l.x > 0.0 ? (l.y > 0.0 ? r.z : r.y) : (l.y > 0.0 ? r.w : r.x);
+  if (rr < 0.0) {
+    vec2 q = abs(l) - b;
+    float box = length(max(q, V2(0.0))) + min(max(q.x, q.y), 0.0);
+    float cut = (abs(l.x) + abs(l.y) - (b.x + b.y + rr)) * 0.70710678;
+    return max(box, cut);
+  }
+  vec2 q = abs(l) - b + rr;
+  return min(max(q.x, q.y), 0.0) + length(max(q, V2(0.0))) - rr;
+}
+float ramp(float d, float w) { return w > 0.0 ? saturate(d / w) : (d >= 0.0 ? 1.0 : 0.0); }
+vec3 look(vec3 c, float how) {
+  if (how < 0.5) return c;
+  float y = dot(c, vec3(0.3, 0.59, 0.11));
+  if (how < 1.5) return V3(y);
+  if (how < 2.5) return mix(vec3(0.0, 0.03, 0.01), vec3(0.45, 1.0, 0.55), y) * (0.25 + 0.75 * y);
+  return mix(vec3(0.05, 0.02, 0.0), vec3(1.0, 0.74, 0.32), y) * (0.3 + 0.75 * y);
+}
+// col0/col1 plain (not premultiplied). p: border width, softness, kind, extra. q: look, spread, -, -
+vec4 shade(vec2 pos, vec2 l, vec2 b, vec4 col0, vec4 col1, vec4 grad, vec4 rad, vec4 bord, vec4 p, vec4 q, vec4 clip, vec4 fade, vec4 tex) {
+  float kind = p.z;
+  vec2 u = l / (2.0 * b) + 0.5;
+  vec4 c = col0;
+  if (kind < 0.5 || (kind > 1.5 && kind < 2.5)) {
+    vec2 dir = (grad.zw - grad.xy) * 2.0 * b;
+    float len = dot(dir, dir);
+    float t = len > 0.0 ? saturate(dot((u - grad.xy) * 2.0 * b, dir) / len) : 0.0;
+    vec4 a0 = vec4(col0.rgb * col0.a, col0.a);
+    vec4 a1 = vec4(col1.rgb * col1.a, col1.a);
+    c = mix(a0, a1, t);
+  } else if (kind < 1.5) {
+    if (q.x > 3.5) c = tex * col0.a; // already multiplied by its own see-through part
+    else c = vec4(look(tex.rgb, q.x) * col0.rgb, 1.0) * (tex.a * col0.a);
+  } else if (kind < 3.5) {
+    // a soft light: col0 in the middle, col1 at the edge
+    float t = saturate(length((u - grad.xy) * 2.0 / grad.zw));
+    c = mix(vec4(col0.rgb * col0.a, col0.a), vec4(col1.rgb * col1.a, col1.a), t);
+  } else if (kind < 4.5) {
+    // what's behind, blurred, with col0 over it (col1.a: how much it shows)
+    vec4 back = vec4(tex.rgb, 1.0) * col1.a;
+    c = vec4(col0.rgb * col0.a, col0.a) + back * (1.0 - col0.a);
+  }
+  float cover;
+  if (kind > 1.5 && kind < 2.5) {
+    cover = tex.r;
+  } else {
+    float d = sd_box(l, b, rad);
+    if (p.y > 0.0) {
+      cover = 1.0 - smoothstep(-p.y, p.y, d - q.y);
+      if (p.w > 0.5) cover *= saturate(d + 0.5);
+    } else {
+      cover = saturate(0.5 - d);
+      if (p.x > 0.0) {
+        float inside = saturate(0.5 - (d + p.x));
+        vec4 bc = vec4(bord.rgb * bord.a, bord.a) * (1.0 - inside);
+        c = bc + c * (1.0 - bc.a);
+      }
+    }
+  }
+  float m = ramp(pos.x - clip.x, fade.x) * ramp(pos.y - clip.y, fade.y) * ramp(clip.z - pos.x, fade.z) * ramp(clip.w - pos.y, fade.w);
+  return c * (cover * m);
+}

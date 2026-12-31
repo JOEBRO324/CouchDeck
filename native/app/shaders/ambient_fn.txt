@@ -1,0 +1,255 @@
+// The light and movement behind the menus. st: style, seconds, moving (0/1), -. Result: colour already multiplied by its alpha.
+float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float cloud(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.3 + noise(p * 4.3 + 3.1) * 0.15; }
+vec4 over(vec4 d, vec3 c, float a) { a = saturate(a); return vec4(c * a + d.rgb * (1.0 - a), a + d.a * (1.0 - a)); }
+// there and back again in this many seconds each way, gently
+float sway(float t, float dur) { float x = fract(t / (2.0 * dur)) * 2.0; x = x > 1.0 ? 2.0 - x : x; return x * x * (3.0 - 2.0 * x); }
+float spot(vec2 p, vec2 at, vec2 size) { return saturate(1.0 - length((p - at) / size)); }
+// little lights on an uneven grid; each twinkles by itself
+float stars(vec2 p, float cell, float share, float t) {
+  vec2 g = p / cell;
+  vec2 i = floor(g);
+  float h = hash2(i);
+  if (h > share) return 0.0;
+  vec2 c = vec2(hash2(i + 3.7), hash2(i + 9.2)) * 0.8 + 0.1;
+  float d = length((g - i - c) * cell);
+  float size = 0.09 + 0.12 * hash2(i + 5.5);
+  float tw = 0.45 + 0.55 * sin(t * (0.6 + 1.8 * hash2(i + 1.3)) + 6.28 * h / share);
+  return saturate(1.0 - d / size) * tw;
+}
+// sparks that rise: columns of cells, each spark swings a little
+float sparks(vec2 p, float cell, float speed, float share, float t, float seed) {
+  float col = floor(p.x / cell);
+  float v = speed * (0.7 + 0.6 * hash1(col + seed));
+  float y = p.y + t * v;
+  float row = floor(y / cell);
+  float h = hash2(vec2(col + seed, row));
+  if (h > share) return 0.0;
+  float sw = sin(t * (0.8 + h * 2.0) + h * 40.0) * 0.22;
+  vec2 c = vec2((col + 0.5 + sw) * cell, (row + 0.5) * cell);
+  float d = length(vec2(p.x, y) - c);
+  return saturate(1.0 - d / (0.14 + 0.16 * hash2(vec2(row, col + seed))));
+}
+vec4 ambient(vec2 px, vec2 res, vec4 st, vec4 a1, vec4 a2, vec4 a3) {
+  float style = st.x;
+  float t = st.y;
+  bool moving = st.z > 0.5;
+  float vh = res.y / 100.0;
+  // P: hundredths of the screen's height, from the top left. W, H: the screen in the same measure.
+  vec2 P = px / vh;
+  float W = res.x / vh;
+  float H = 100.0;
+  float M = max(W, H) / 100.0;
+  vec4 o = V4(0.0);
+  // three big soft lights that drift
+  float m1 = moving && style != 4.0 ? sway(t, 24.0) : 0.0;
+  float m2 = moving && style != 4.0 ? sway(t, 30.0) : 0.0;
+  float m3 = moving && style != 4.0 ? sway(t, 36.0) : 0.0;
+  o = over(o, a1.rgb, a1.a * spot(P, vec2(15.0 + 18.0 * m1, 5.0 + 12.0 * m1) * M, V2(31.0 * M * (1.0 + 0.15 * m1))));
+  o = over(o, a2.rgb, a2.a * spot(P, vec2(90.0 - 16.0 * m2, 45.0 + 10.0 * m2) * M, V2(31.0 * M * (1.0 - 0.1 * m2))));
+  o = over(o, a3.rgb, a3.a * spot(P, vec2((55.0 - 10.0 * m3) * M, H + (10.0 - 14.0 * m3) * M), V2(31.0 * M * (1.0 + 0.2 * m3))));
+
+  if (style < 0.5) { // Midnight: northern lights, stars, now and then a shooting star
+    if (moving) {
+      float s = stars(P, 9.0, 0.5, t) + stars(P + 31.0, 5.0, 0.25, t * 1.3) * 0.7;
+      o = over(o, vec3(0.88, 0.92, 1.0), s * 0.9);
+      float x = P.x / W;
+      float n = noise(vec2(x * 3.0 + t * 0.05, t * 0.07));
+      float base = 14.0 + 16.0 * n + 6.0 * sin(x * 5.0 + t * 0.21);
+      float d = P.y - base;
+      float ray = 0.6 + 0.4 * noise(vec2(x * 40.0 + t * 0.15, 2.0));
+      float band = (d < 0.0 ? smoothstep(-22.0, 0.0, d) * ray : smoothstep(9.0, 0.0, d));
+      float edge = smoothstep(0.0, 0.25, x) * smoothstep(1.0, 0.75, x);
+      vec3 c = mix(vec3(0.43, 0.55, 1.0), vec3(0.63, 0.42, 1.0), smoothstep(0.25, 0.55, x + 0.1 * sin(t * 0.1)));
+      c = mix(c, vec3(0.24, 0.85, 0.95), smoothstep(0.6, 0.85, x));
+      o = over(o, c, band * edge * 0.62);
+      float k = fract(t / 11.0) * 11.0;
+      if (k < 1.0) {
+        float n2 = floor(t / 11.0);
+        vec2 from = vec2(W * (0.45 + 0.4 * hash1(n2)), 6.0 + 14.0 * hash1(n2 + 4.0));
+        vec2 dir = vec2(-0.883, 0.469);
+        vec2 q = P - (from + dir * k * 60.0);
+        float along = -dot(q, dir);
+        float off = abs(dot(q, vec2(0.469, 0.883)));
+        float tail = along > 0.0 ? saturate(1.0 - along / 22.0) : 0.0;
+        o = over(o, vec3(0.88, 0.92, 1.0), tail * saturate(1.0 - off / 0.22) * saturate(k * 8.0) * saturate((1.0 - k) * 2.5));
+      }
+    }
+  } else if (style < 1.5) { // Glass: colours turn slowly
+    float a = 0.0;
+    if (moving) a = t * 0.157;
+    vec2 q = P - vec2(W * 0.5, 50.0);
+    float ang = atan2(q.y, q.x) + a + 0.8 * sin(length(q) * 0.03 + a);
+    float r = saturate(1.0 - length(q) / (0.62 * W));
+    vec3 c = 0.55 + 0.4 * cos(ang + vec3(2.6, 4.4, 0.3));
+    o = over(o, c, 0.5 * r);
+  } else if (style < 3.5 && style > 2.5) { // Paper: light from a window, a little dust
+    if (moving) {
+      float m = sway(t, 22.0);
+      vec2 q = P - vec2(W * (0.8 - 0.14 * m), 25.0 + 6.0 * m);
+      float an = -0.1 + 0.17 * m;
+      q = vec2(q.x * cos(an) + q.y * sin(an), -q.x * sin(an) + q.y * cos(an));
+      o = over(o, vec3(1.0, 0.86, 0.59), (0.35 + 0.1 * m) * spot(q, V2(0.0), vec2(0.3 * W, 34.0)));
+      o = over(o, vec3(0.43, 0.31, 0.2), 0.5 * (sparks(P, 14.0, 2.0, 0.55, t, 3.0) + sparks(P, 9.0, 1.3, 0.3, t, 17.0)));
+    }
+  } else if (style > 4.5 && style < 5.5) { // Sunset: a glowing horizon, clouds, birds
+    float b = moving ? sway(t, 6.0) : 0.5;
+    vec2 q = (P - vec2(W * 0.5, 97.0)) / vec2(W * 0.62, 36.0 + 4.0 * b);
+    float d = length(q);
+    o = over(o, mix(vec3(1.0, 0.65, 0.36), vec3(1.0, 0.24, 0.54), saturate(d * 1.3)), (0.7 + 0.3 * b) * 0.6 * saturate(1.0 - d) * (1.0 + 0.3 * saturate(1.0 - d * 2.0)));
+    if (moving) {
+      float x = P.x * 0.024 + t * 0.012;
+      float c = cloud(vec2(x, P.y * 0.12)) * smoothstep(48.0, 62.0, P.y) * smoothstep(92.0, 74.0, P.y);
+      o = over(o, mix(vec3(1.0, 0.45, 0.6), vec3(1.0, 0.78, 0.5), smoothstep(58.0, 84.0, P.y)), smoothstep(0.42, 0.75, c) * 0.6);
+      float k = fract(t / 42.0) * 1.35 - 0.2;
+      for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        vec2 at = vec2(W * k + 4.2 * fi + 1.5 * sin(fi * 2.4), 15.0 + 2.4 * sin(fi * 1.9) - 2.0 * sin(k * 6.0));
+        vec2 z = P - at;
+        float wing = 0.45 + 0.55 * sin(t * 4.2 + fi * 1.7);
+        float y = abs(abs(z.x) - 0.75);
+        float curve = -0.55 * wing * (1.0 - (y / 0.75) * (y / 0.75));
+        if (abs(z.x) < 1.5) o = over(o, vec3(1.0, 0.86, 0.76), 0.75 * saturate(1.0 - abs(z.y - curve) / 0.16));
+      }
+    }
+  } else if (style > 5.5 && style < 6.5) { // Forest: pines in the wind, mist
+    if (moving) {
+      for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float step_ = 13.0 - 2.4 * fl;
+        float hgt = 17.0 + 7.0 * fl;
+        float up = 100.0 - P.y;
+        float x = P.x + 0.045 * up * sin(t * 0.45 + fl + P.x * 0.03) * 0.8 + fl * 5.0;
+        float cell = floor(x / step_);
+        float hh = hgt * (0.65 + 0.5 * hash1(cell + fl * 13.0));
+        float cx = (cell + 0.5) * step_;
+        float tier = fract(up / 3.4);
+        float half_ = (hh - up) * 0.22 * (0.72 + 0.42 * (1.0 - tier));
+        float in_ = saturate((half_ - abs(x - cx)) * 3.0) * step(up, hh);
+        vec3 c = mix(vec3(0.02, 0.085, 0.05), vec3(0.1, 0.28, 0.18), fl / 2.0);
+        if (o.a < 2.0) o = fl < 0.5 ? over(o, c, in_ * 0.35) : over(o, c, in_ * 0.4);
+      }
+      for (int L2 = 0; L2 < 1; L2++) {
+        float up2 = 100.0 - P.y;
+        float x2 = P.x + 0.05 * up2 * sin(t * 0.5) * 0.5;
+        float cell2 = floor(x2 / 11.0);
+        float hh2 = 15.0 * (0.6 + 0.6 * hash1(cell2 + 40.0));
+        float half2 = (hh2 - up2) * 0.24 * (0.72 + 0.42 * (1.0 - fract(up2 / 3.0)));
+        o = over(o, vec3(0.015, 0.07, 0.04), saturate((half2 - abs(x2 - (cell2 + 0.5) * 11.0)) * 3.0) * step(up2, hh2) * 0.9);
+      }
+      float mist = cloud(vec2(P.x * 0.03 + t * 0.02, P.y * 0.07)) * smoothstep(58.0, 80.0, P.y);
+      o = over(o, vec3(0.78, 0.92, 0.82), smoothstep(0.35, 0.8, mist) * 0.28);
+      o = over(o, vec3(0.86, 1.0, 0.5), 0.8 * sparks(P + vec2(0.0, 0.0), 16.0, 0.9, 0.3, t, 5.0) * smoothstep(40.0, 70.0, P.y) * (0.5 + 0.5 * sin(t * 1.7 + P.x)));
+    }
+  } else if (style > 6.5 && style < 7.5) { // Ocean: swell, and waves on a beach
+    float dr = moving ? t * 0.2 : 0.0;
+    for (int w = 0; w < 3; w++) {
+      float f = float(w);
+      float yy = 70.0 + 8.0 * f + 2.6 * sin(P.x * (0.05 + 0.012 * f) + dr * (1.0 + 0.4 * f) + f * 2.0) + 1.2 * sin(P.x * 0.13 - dr * 1.7 + f);
+      float dd = P.y - yy;
+      o = over(o, mix(vec3(0.18, 0.77, 0.84), vec3(0.23, 0.48, 1.0), f / 2.0), step(0.0, dd) * (0.13 + 0.2 * exp(-dd * 0.5)));
+    }
+    if (moving) {
+      float sand = smoothstep(86.0, 92.0, P.y);
+      float grain = noise(P * 9.0);
+      o = over(o, mix(vec3(0.72, 0.61, 0.43), vec3(0.88, 0.8, 0.62), grain), sand * 0.42);
+      for (int s2 = 0; s2 < 2; s2++) {
+        float f2 = float(s2);
+        float dur = 8.0 + f2;
+        float k = fract(t / dur + 0.5 * f2);
+        float up = k < 0.46 ? smoothstep(0.0, 0.46, k) : 1.0 - smoothstep(0.5, 1.0, k);
+        float vis = smoothstep(0.0, 0.12, k) * smoothstep(1.0, 0.7, k);
+        float edge = 99.0 - 11.0 * up + 0.8 * sin(P.x * 0.16 + f2 * 3.0 + k * 2.0) + 0.5 * sin(P.x * 0.41 + f2);
+        float dd = P.y - edge;
+        if (dd > 0.0) {
+          float foam = exp(-dd * 1.6) * (0.55 + 0.45 * noise(P * 1.6 + t * 0.3));
+          o = over(o, mix(vec3(0.24, 0.66, 0.8), vec3(0.95, 0.99, 1.0), foam), vis * (0.3 + 0.55 * foam));
+        }
+      }
+    }
+  } else if (style > 7.5 && style < 8.5) { // Synthwave: striped sun, grid floor
+    vec2 sc = vec2(W * 0.79, 30.0);
+    vec2 q = P - sc;
+    float d = length(q);
+    float glow = moving ? 0.5 + 0.35 * sway(t, 5.0) : 0.6;
+    if (moving) o = over(o, vec3(1.0, 0.93, 1.0), stars(P, 7.0, 0.45, t) * smoothstep(55.0, 30.0, P.y));
+    o = over(o, vec3(1.0, 0.2, 0.75), glow * 0.45 * saturate(1.0 - (d - 13.0) / 16.0) * step(15.0, d));
+    float gap = fract((q.y + (moving ? -t * 1.0 : 0.0)) / 3.2);
+    float bars = q.y < -2.0 ? 1.0 : smoothstep(0.0, 0.08, gap - (0.18 + 0.022 * (q.y + 2.0)));
+    o = over(o, mix(vec3(1.0, 0.9, 0.42), vec3(1.0, 0.18, 0.84), saturate((q.y + 15.0) / 24.0)), saturate((15.0 - d) * 5.0) * bars * (0.55 + 0.4 * glow));
+    float hy = 58.0;
+    float g = P.y - hy;
+    if (g > 0.0) {
+      float z = 60.0 / (g + 0.6);
+      float gz = z * 1.6 + (moving ? t * 1.1 : 0.0);
+      float gx = (P.x - W * 0.5) * z * 0.021;
+      float wz = 0.03 + 0.004 * z * z * 0.06;
+      float lz = abs(fract(gz) - 0.5);
+      float lx = abs(fract(gx) - 0.5);
+      float a = saturate(1.0 - (0.5 - lz) / (0.02 + 0.012 * z)) ;
+      float bx = saturate(1.0 - (0.5 - lx) / (0.012 * z * 0.5 + 0.008));
+      float fog = smoothstep(0.0, 16.0, g);
+      o = over(o, vec3(0.05, 0.02, 0.1), 0.45 * fog);
+      o = over(o, vec3(0.13, 0.9, 1.0), bx * fog * 0.6);
+      o = over(o, vec3(1.0, 0.18, 0.84), a * fog * 0.75);
+    }
+    o = over(o, vec3(1.0, 0.45, 0.9), 0.8 * exp(-abs(g) * 1.4));
+  } else if (style > 8.5 && style < 9.5) { // Arcade: show lights
+    for (int i2 = 0; i2 < 3; i2++) {
+      float f3 = float(i2);
+      vec2 from = vec2(W * (0.2 + 0.3 * f3), 108.0);
+      float an = moving ? (sway(t + f3 * 2.3, 6.0) - 0.5) * 0.9 : (f3 - 1.0) * 0.3;
+      vec2 q = P - from;
+      float a = atan2(q.x, -q.y) - an;
+      float beam = saturate(1.0 - abs(a) / 0.13);
+      vec3 c = f3 < 0.5 ? vec3(0.02, 0.85, 0.91) : (f3 < 1.5 ? vec3(1.0, 0.16, 0.43) : vec3(1.0, 0.9, 0.0));
+      o = over(o, c, beam * beam * 0.5 * saturate(1.0 - length(q) / 125.0));
+    }
+    if (moving) o = over(o, vec3(0.6, 1.0, 1.0), stars(P, 8.0, 0.3, t * 2.0) * 0.6);
+  } else if (style > 9.5 && style < 10.5) { // Crimson: fire from below, embers
+    float fl = moving ? 0.8 + 0.2 * noise(vec2(t * 1.7, 1.0)) : 0.85;
+    float lick = moving ? cloud(vec2(P.x * 0.05, P.y * 0.045 + t * 0.35)) : cloud(vec2(P.x * 0.05, P.y * 0.045));
+    float fire = smoothstep(62.0, 108.0, P.y + 26.0 * (lick - 0.5));
+    o = over(o, mix(vec3(0.85, 0.08, 0.06), vec3(1.0, 0.45, 0.15), fire * lick * 1.5), fire * 0.55 * fl);
+    float tt = moving ? t : 3.0;
+    float e = sparks(P, 13.0, 9.0, 0.5, tt, 1.0) + sparks(P, 8.0, 15.0, 0.3, tt, 9.0) + (moving ? 0.8 * sparks(P, 5.5, 21.0, 0.18, tt, 21.0) : 0.0);
+    o = over(o, mix(vec3(1.0, 0.36, 0.16), vec3(1.0, 0.8, 0.4), hash2(floor(P / 6.0))), e * smoothstep(0.0, 45.0, P.y));
+  } else if (style > 10.5 && style < 11.5) { // Retro CRT: a soft bar rolls down, faint noise lines creep up
+    if (moving) {
+      float y = P.y - (fract(t / 13.0) * 140.0 - 35.0);
+      o = over(o, vec3(1.0, 0.78, 0.32), 0.085 * smoothstep(0.0, 16.0, y) * smoothstep(32.0, 16.0, y));
+      float u = P.y + t * 4.5;
+      float n3 = floor(u / 7.0);
+      float at = fract(u / 7.0) * 7.0;
+      if (hash1(n3) < 0.35) o = over(o, vec3(1.0, 0.7, 0.0), 0.08 * step(at, 0.4 + 1.5 * hash1(n3 + 5.0)));
+    }
+  } else if (style > 11.5) { // Terminal: code rain
+    float cw = 2.1;
+    float col = floor(P.x / cw);
+    float h = hash1(col + 3.0);
+    if (moving && h < 0.62) {
+      float sp = 9.0 + 16.0 * hash1(col + 11.0);
+      float len = 18.0 + 30.0 * hash1(col + 23.0);
+      float cyc = 100.0 + len + 60.0 * hash1(col + 31.0);
+      float head = fract((t * sp) / cyc + h * 7.0) * cyc;
+      float back = head - P.y;
+      if (back > -1.0 && back < len) {
+        vec2 cell = vec2(col, floor(P.y / 2.6));
+        float flip_ = floor(t * (1.0 + 3.0 * hash2(cell)) + 9.0 * hash2(cell + 2.0));
+        vec2 in_ = vec2(fract(P.x / cw), fract(P.y / 2.6)) * vec2(5.0, 6.0);
+        vec2 bit = floor(in_);
+        float on = bit.x < 4.0 && bit.y < 5.0 && hash2(cell * 1.7 + bit * 3.1 + flip_ * 0.37) > 0.5 ? 1.0 : 0.0;
+        float bright = back < 2.6 ? 1.0 : 0.5 * (1.0 - back / len);
+        o = over(o, back < 2.6 ? vec3(0.82, 1.0, 0.86) : vec3(0.2, 1.0, 0.4), on * bright * (0.35 + 0.5 * h));
+      }
+    }
+  }
+  return o;
+}

@@ -1,0 +1,15 @@
+cbuffer U : register(b0) { float4 u_res; };
+struct VI { float4 rect : A0; float4 uv : A1; float4 c0 : A2; float4 c1 : A3; float4 grad : A4; float4 rad : A5; float4 bord : A6; float4 p : A7; float4 q : A8; float4 clip : A9; float4 fade : A10; float4 turn : A11; uint id : SV_VertexID; };
+struct VO { float4 pos : SV_Position; float2 l : T0; float2 uv : T1; nointerpolation float2 b : T2; nointerpolation float4 c0 : T3; nointerpolation float4 c1 : T4; nointerpolation float4 grad : T5; nointerpolation float4 rad : T6; nointerpolation float4 bord : T7; nointerpolation float4 p : T8; nointerpolation float4 q : T9; nointerpolation float4 clip : T10; nointerpolation float4 fade : T11; };
+VO main(VI i) {
+  VO o;
+  float2 k = float2((float)(i.id & 1), (float)(i.id >> 1));
+  float2 half_ = i.rect.zw * 0.5;
+  float2 l = (k * 2.0 - 1.0) * (half_ + i.turn.z);
+  o.l = l;
+  o.uv = i.uv.xy + (i.uv.zw - i.uv.xy) * (l / max(i.rect.zw, V2(0.001)) + 0.5);
+  o.b = max(half_, V2(0.001)); o.c0 = i.c0; o.c1 = i.c1; o.grad = i.grad; o.rad = i.rad; o.bord = i.bord; o.p = i.p; o.q = i.q; o.clip = i.clip; o.fade = i.fade;
+  float2 pos = i.rect.xy + half_ + float2(l.x * i.turn.x - l.y * i.turn.y, l.x * i.turn.y + l.y * i.turn.x);
+  o.pos = float4(pos.x / u_res.x * 2.0 - 1.0, 1.0 - pos.y / u_res.y * 2.0, 0.0, 1.0);
+  return o;
+}

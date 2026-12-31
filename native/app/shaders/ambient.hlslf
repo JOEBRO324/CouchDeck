@@ -1,0 +1,2 @@
+cbuffer U : register(b0) { float4 u_res; float4 u_st; float4 u_a1; float4 u_a2; float4 u_a3; };
+float4 main(float4 pos : SV_Position) : SV_Target { return ambient(pos.xy, u_res.xy, u_st, u_a1, u_a2, u_a3); }

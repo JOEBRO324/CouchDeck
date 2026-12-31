@@ -1,0 +1,10 @@
+cbuffer U : register(b0) { float4 u_res; };
+Texture2D u_tex : register(t0);
+SamplerState u_smp : register(s0);
+struct VO { float4 pos : SV_Position; float2 l : T0; float2 uv : T1; nointerpolation float2 b : T2; nointerpolation float4 c0 : T3; nointerpolation float4 c1 : T4; nointerpolation float4 grad : T5; nointerpolation float4 rad : T6; nointerpolation float4 bord : T7; nointerpolation float4 p : T8; nointerpolation float4 q : T9; nointerpolation float4 clip : T10; nointerpolation float4 fade : T11; };
+float4 main(VO i) : SV_Target {
+  float2 pos = i.pos.xy;
+  float2 uv = i.p.z > 3.5 ? pos / u_res.xy : i.uv;
+  float4 tex = u_tex.SampleLevel(u_smp, uv, 0);
+  return shade(pos, i.l, i.b, i.c0, i.c1, i.grad, i.rad, i.bord, i.p, i.q, i.clip, i.fade, tex);
+}
