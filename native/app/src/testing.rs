@@ -15,7 +15,7 @@ pub fn run() {
     let (w, h) = args.get(1).and_then(|s| s.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((1920u32, 1080u32));
     let dir = std::env::var_os("COUCHDECK_DATA").map_or_else(|| out.join("data"), PathBuf::from);
     let _ = std::fs::create_dir_all(&dir);
-    let mut t = Tester { gl: Gl::new(), a: App::new(dir.clone(), true), s: Screen::new(), img: Images::new(&dir), now: 1000.0, w, h, frames: 0, spent: 0.0, worst: 0.0 };
+    let mut t = Tester { gl: Gl::new(), a: App::new(dir.clone(), true), s: Screen::new(), img: Images::new(&dir), now: 1000.0, w, h, frames: 0, busy: 0, spent: 0.0, worst: 0.0 };
     t.a.now = t.now;
     t.a.set.set("setupDone", std::env::var_os("COUCHDECK_SETUP").is_none());
     t.a.boot();
@@ -52,6 +52,13 @@ pub fn run() {
                 t.a.release(p[2], p[3]);
                 t.run(400.0)
             }
+            // is it at rest?
+            "rest" => {
+                t.busy = 0;
+                let n = t.frames;
+                t.run(1000.0);
+                println!("rest {v}: {} of {} frames asked for another", t.busy, t.frames - n);
+            }
             "idle" => {
                 t.a.show_idle(true);
                 t.run(700.0)
@@ -86,6 +93,8 @@ struct Tester {
     w: u32,
     h: u32,
     frames: u32,
+    /// frames that asked for another right away
+    busy: u32,
     spent: f64,
     worst: f64,
 }
@@ -98,7 +107,10 @@ impl Tester {
         self.img.pump(&mut self.gl, self.now, 8);
         let t = std::time::Instant::now();
         let float = self.a.quick.float;
+        self.a.dirty = false;
+        self.a.an.moving = false;
         self.s.frame(&mut self.a, &mut self.gl, &mut self.img, self.w, self.h, float);
+        self.busy += (self.a.dirty || self.a.an.moving) as u32;
         self.a.dirty = false;
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
         self.frames += 1;

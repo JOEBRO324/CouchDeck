@@ -79,7 +79,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_PAINT => {
             let _ = ValidateRect(Some(h), None);
             PAINTS.set(PAINTS.get() + 1);
-            push(E::Size);
+            // Windows keeps the last picture that was shown, so there's nothing to draw again. (With a web page's window on
+            // this one it asks for that after every picture: answering kept the processor busy for as long as a page was open)
             return LRESULT(0);
         }
         WM_SETCURSOR if l.0 as u16 == HTCLIENT as u16 => {
