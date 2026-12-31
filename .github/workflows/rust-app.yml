@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs: [idle, game, hold, cold|midnight|styles, form|frame, video|boxes, ads]
+        runs: [idle, game, hold, cold|midnight|styles, form|frame|beside, video|boxes, ads, tour|tour2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
