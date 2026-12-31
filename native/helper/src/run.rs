@@ -87,8 +87,13 @@ fn look_up(c: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-fn fail(e: String) {
-    say(json!({ "type": "error", "message": e }));
+/// `id`: the command's, so whoever asked needn't wait for an answer that won't come.
+fn fail(id: &Value, e: String) {
+    let mut msg = json!({ "type": "error", "message": e });
+    if !id.is_null() {
+        msg["id"] = id.clone();
+    }
+    say(msg);
 }
 
 struct Helper {
@@ -305,7 +310,9 @@ impl Helper {
             }
         }
         self.ticks = self.ticks.wrapping_add(1);
-        Duration::from_millis(if self.stream || self.steam.is_some() || driving || mapping { 33 } else { 90 })
+        // The same waits as the PowerShell helper: Windows rounds 30 ms up to two of its 15.6 ms timer ticks, and the
+        // pointer and scrolling speeds are made for that pace (33 would round up to three, and be a third slower).
+        Duration::from_millis(if self.stream || self.steam.is_some() || driving || mapping { 30 } else { 90 })
     }
 
     fn steam_box(&mut self, pad: Option<Pad>) {
@@ -344,14 +351,14 @@ impl Helper {
         }
         let c = match serde_json::from_str::<Value>(line) {
             Ok(c) => c,
-            Err(e) => return fail(e.to_string()),
+            Err(e) => return fail(&Value::Null, e.to_string()),
         };
         let slow = LOOKUPS.contains(&text(&c, "cmd").as_str());
         if slow && !once {
-            std::thread::spawn(move || look_up(&c).unwrap_or_else(fail));
+            std::thread::spawn(move || look_up(&c).unwrap_or_else(|e| fail(&c["id"], e)));
         } else if let Err(e) = if slow { look_up(&c) } else { self.command(&c) } {
             self.out.clear();
-            fail(e);
+            fail(&c["id"], e);
         }
     }
 }
