@@ -11,7 +11,9 @@
   };
 
   let handler = () => {};
-  let prev = [];
+  // The buttons at this read and the one before: two lists used in turn, so reading 60 times a second leaves nothing
+  // to clean up.
+  let prev = [], now = [];
   let active = false;
   const held = {};
   let stickDir = null;
@@ -31,7 +33,12 @@
     setTimeout(() => { if (window.Input.fallback && window.Input.fallback(t)) send({ name, repeat: !!repeat }); }, 250);
   }
 
+  let typeId = null, typeOf = null; // the last controller asked about: its name is the same at every read
   function detectType(id) {
+    if (id !== typeId) { typeId = id; typeOf = typeFromName(id); }
+    return typeOf;
+  }
+  function typeFromName(id) {
     const s = id.toLowerCase();
     // Xbox first: the Bluetooth Xbox pad is also called "Wireless Controller", like Sony's.
     if (/045e|xbox|xinput/.test(s)) return 'xbox';
@@ -44,9 +51,20 @@
     typeListeners.forEach((fn) => fn(t));
   }
 
+  let anyPad = false; // did the last read find any controller, connected or not?
   function readPad() {
-    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p && p.connected) : [];
-    return pads.find((p) => p.mapping === 'standard') || pads[0] || null;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let first = null;
+    anyPad = false;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (!p) continue;
+      anyPad = true;
+      if (!p.connected) continue;
+      if (p.mapping === 'standard') return p;
+      if (!first) first = p;
+    }
+    return first;
   }
 
   function repeatCheck(key, t, fire) {
@@ -61,27 +79,30 @@
     // the launcher stays quiet; the page forwards its own input instead.
     const pad = readPad();
     if (pad) setType(detectType(pad.id));
-    else if (padType && !(navigator.getGamepads && [...navigator.getGamepads()].some(Boolean))) setType(null);
+    else if (padType && !anyPad) setType(null);
     if (pad && (document.hasFocus() || (window.Input.fallback && window.Input.fallback()))) {
-      const now = pad.buttons.map((b) => b.pressed || b.value > 0.5);
+      const buttons = pad.buttons;
+      now.length = buttons.length;
+      for (let i = 0; i < buttons.length; i++) now[i] = buttons[i].pressed || buttons[i].value > 0.5;
       // Just got the controller back (e.g. a menu opened from a web page while A was still down):
       // buttons already held belong to the press that got us here, so wait for them to be released.
       // Held directions (D-pad or stick) also start over, instead of repeating at once from a press made before.
       let fresh = false;
       if (!active) {
-        active = true; prev = now; fresh = true;
+        active = true; fresh = true;
         for (const k of Object.keys(held)) delete held[k];
         now.forEach((on, i) => { if (on && DIRS.includes(NAMES[i])) held[NAMES[i]] = { since: t, last: t }; });
+        prev = now.slice();
       }
       for (let i = 0; i < NAMES.length && i < now.length; i++) {
         const n = NAMES[i];
         if (now[i] && !prev[i]) { held[n] = { since: t, last: t }; emit(n); }
         else if (now[i] && (DIRS.includes(n) || (window.Input.repeatButtons && window.Input.repeatButtons.includes(n)))) repeatCheck(n, t, () => emit(n, true));
-        else if (!now[i]) delete held[n];
+        else if (!now[i] && held[n]) delete held[n];
       }
-      prev = now;
+      const last = prev; prev = now; now = last;
       const lx = pad.axes[0] || 0, ly = pad.axes[1] || 0;
-      window.Input.stick = { x: lx, y: ly };
+      window.Input.stick.x = lx; window.Input.stick.y = ly;
       const dir = window.Input.stickFree ? null : Math.abs(lx) > 0.5 || Math.abs(ly) > 0.5 ? (Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? 'right' : 'left') : (ly > 0 ? 'down' : 'up')) : null;
       if (fresh) { stickDir = dir; if (dir) held['s' + dir] = { since: t, last: t }; }
       else if (dir !== stickDir) { stickDir = dir; if (dir) { held['s' + dir] = { since: t, last: t }; emit(dir); } }
@@ -132,29 +153,36 @@
 
   // ---------- spatial navigation ----------
   // Picks the nearest visible .focusable in a direction, preferring things in line with the current item.
-  // Is el inside something hidden (or hidden itself)? Same answer as el.closest('[hidden]'), but each ancestor is
-  // looked at once per move instead of once for every item under it (the Library has hundreds of cards).
-  function hiddenCheck() {
-    const memo = new Map();
-    return (el) => {
-      const chain = [];
-      let n = el, hidden = false;
-      while (n) {
-        if (memo.has(n)) { hidden = memo.get(n); break; }
-        chain.push(n);
-        if (n.hasAttribute('hidden')) { hidden = true; break; }
-        n = n.parentElement;
-      }
-      for (const c of chain) memo.set(c, hidden);
-      return hidden;
-    };
-  }
+  // Is el inside something hidden (or hidden itself)? Items come row by row, so the answer for the last one's row is
+  // kept: the Library has hundreds of cards in the same one.
   function candidates(scope) {
-    const inHidden = hiddenCheck();
-    return [...scope.querySelectorAll('.focusable')].filter((el) => !inHidden(el) && el.offsetParent !== null && !el.disabled);
+    let row = null, rowHidden = false;
+    const out = [];
+    for (const el of scope.querySelectorAll('.focusable')) {
+      if (el.parentElement !== row) { row = el.parentElement; rowHidden = !!row && !!row.closest('[hidden]'); }
+      if (!rowHidden && !el.hasAttribute('hidden') && el.offsetParent !== null && !el.disabled) out.push(el);
+    }
+    return out;
   }
-  function nearest(current, dir, scope) {
-    const items = candidates(scope);
+  // The Library: only cards within two rows of the current one can be the next, in any direction (cards are all the
+  // same size, and left and right wrap within their row), so the rest of a long list isn't looked at. The filters above it
+  // always count. Returns null when this isn't a long list of cards.
+  function nearby(current, scope) {
+    const grid = current && current.parentElement;
+    if (!grid || grid.dataset.row !== 'grid' || grid.children.length < 40 || !scope.contains(grid)) return null;
+    const cards = grid.children;
+    const top = cards[0].offsetTop;
+    let cols = 1;
+    while (cols < cards.length && cards[cols].offsetTop === top) cols++;
+    let at = 0;
+    for (let el = current.previousElementSibling; el; el = el.previousElementSibling) at++;
+    const from = Math.max(0, (Math.floor(at / cols) - 2) * cols), to = Math.min(cards.length, (Math.floor(at / cols) + 3) * cols);
+    const out = candidates(scope.querySelector('[data-row="filters"]') || scope);
+    if (out.length && grid.contains(out[out.length - 1])) return null; // no filters row: not the Library as we know it
+    for (let i = from; i < to; i++) out.push(cards[i]);
+    return out;
+  }
+  function nearest(current, dir, scope, items = nearby(current, scope) || candidates(scope)) {
     if (!current) return items[0] || null;
     const a = current.getBoundingClientRect();
     const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
@@ -191,7 +219,8 @@
   // keyboards and menus do: left from "q" lands on "p". Left/right only wrap within the same row; up/down wrap
   // only when asked (keyboard, menus, lists), so moving up from Home's first row still reaches nothing.
   function navigate(current, dir, scope, { wrapVertical = false } = {}) {
-    const next = nearest(current, dir, scope);
+    const all = (!wrapVertical && nearby(current, scope)) || candidates(scope); // wrapping up or down can go anywhere
+    const next = nearest(current, dir, scope, all);
     if (!current || !current.isConnected) return next;
     const horiz = dir === 'left' || dir === 'right';
     const a = current.getBoundingClientRect();
@@ -203,7 +232,7 @@
     if (next && inLine(next)) return next;
     if (!horiz && (next || !wrapVertical)) return next;
     // Wrap: the item furthest the other way that sits in line with this one.
-    const items = candidates(scope).filter((el) => el !== current && inLine(el));
+    const items = all.filter((el) => el !== current && inLine(el));
     let best = null, bestPos = null;
     for (const el of items) {
       const b = el.getBoundingClientRect();
