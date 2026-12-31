@@ -190,6 +190,46 @@ fn bring_settings(to: &Path) {
     }
 }
 
+/// For the test runs: how long each thread has worked since the last time this was asked, in ms.
+fn threads_worked() -> String {
+    use std::collections::HashMap;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    static LAST: Mutex<Option<HashMap<u32, f64>>> = Mutex::new(None);
+    let ms = |k: FILETIME, u: FILETIME| [k, u].iter().map(|t| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 10000.0).sum::<f64>();
+    let (mut out, mut new) = (vec![], HashMap::new());
+    let mut last = LAST.lock().unwrap();
+    let old = last.take().unwrap_or_default();
+    unsafe {
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, k, u] = &mut t;
+        let _ = GetProcessTimes(GetCurrentProcess(), a, b, k, u);
+        new.insert(0, ms(*k, *u));
+        out.push((new[&0] - old.get(&0).unwrap_or(&0.0), "all".to_string()));
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) {
+            let mut e = THREADENTRY32 { dwSize: std::mem::size_of::<THREADENTRY32>() as u32, ..Default::default() };
+            let mut more = Thread32First(snap, &mut e).is_ok();
+            while more {
+                if e.th32OwnerProcessID == std::process::id() {
+                    if let Ok(h) = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, e.th32ThreadID) {
+                        let [a, b, k, u] = &mut t;
+                        let _ = GetThreadTimes(h, a, b, k, u);
+                        let n = GetThreadDescription(h).ok().and_then(|n| n.to_string().ok()).unwrap_or_default();
+                        let id = e.th32ThreadID;
+                        new.insert(id, ms(*k, *u));
+                        out.push((new[&id] - old.get(&id).unwrap_or(&0.0), if n.is_empty() { format!("#{id}") } else { n }));
+                        let _ = CloseHandle(h);
+                    }
+                }
+                more = Thread32Next(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    *last = Some(new);
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.iter().filter(|o| o.0 > 0.0).map(|o| format!("{} {:.0}", o.1, o.0)).collect::<Vec<_>>().join(", ")
+}
+
 struct Float {
     win: HWND,
     s: Surface,
@@ -908,6 +948,7 @@ impl Main {
                 let paints = PAINTS.replace(0);
                 say(format!("{v}: {} rounds, {} painted by Windows; drawn for: changed {}, moving {}, pointer {}, intro {}, blinking {}, background {}, pictures {} and {}. {:?}", std::mem::take(&mut self.loops), paints, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], std::mem::take(&mut *crate::browser::HEARD.lock().unwrap())))
             }
+            "threads" => say(format!("{v}: {}", threads_worked())),
             // what a page crash, clearing sites' data and uninstalling do, without their questions
             "crash" => self.a.br.crash_page(),
             "clear" => self.a.br.clear_data(),
