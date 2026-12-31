@@ -14,6 +14,7 @@ const held = {}; // name -> { since, last }
 let stickDir = null;
 let lastField = null;
 let host = null, dot = null;
+let drawnAt = '', drawnShown = ''; // what the cursor's element was last given (see updateCursor)
 
 const YT_TEST = process.argv.includes('--couchdeck-yt-test'); // test hook: treat every page as YouTube
 // YouTube with the ad blocker on: Couch Deck's own ad fix (below) goes in here, before the page's first script. The
@@ -131,21 +132,23 @@ function ensureCursor() {
   dot.style.cssText = 'position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;' +
     'background:radial-gradient(circle,rgba(255,255,255,.95) 0 5px,rgba(91,140,255,.35) 6px 15px,rgba(91,140,255,0) 16px);' +
     'box-shadow:0 0 0 2px rgba(255,255,255,.85),0 4px 14px rgba(0,0,0,.45);transition:opacity .25s;will-change:transform;';
+  drawnAt = drawnShown = '';
   root.appendChild(dot);
   (document.documentElement || document).appendChild(host);
 }
 function updateCursor() {
   if (!document.documentElement) return;
   ensureCursor();
-  // Only written when it changed: the cursor is redrawn on every controller read, and a write, even of the same
-  // value, makes the page work out its styles again.
+  // Only written when it changed: this runs on every controller read, about 60 times a second. Compared with what was
+  // written last, not with dot.style.transform: the browser hands that back in its own spelling ("1px, 2px"), so it
+  // never matched.
   const transform = `translate(${cur.x}px,${cur.y}px)` + (pressedUntil > performance.now() ? ' scale(.8)' : '');
-  if (dot.style.transform !== transform) dot.style.transform = transform;
+  if (drawnAt !== transform) dot.style.transform = drawnAt = transform;
   // Fades out when the stick hasn't moved for a while; much sooner while a video is fullscreen.
   const idle = performance.now() - cur.shownAt > (document.fullscreenElement ? 2500 : 6000);
   const hidden = mode !== 'page' || ctlMode !== 'cursor' || idle;
   const opacity = hidden ? '0' : '1';
-  if (dot.style.opacity !== opacity) dot.style.opacity = opacity;
+  if (drawnShown !== opacity) dot.style.opacity = drawnShown = opacity;
   // The page's own Windows mouse pointer is hidden while the controller is in use (see pointerHidden).
   if (!hidden && !pointerHidden && padActive) setPointerHidden(true);
 }
@@ -403,10 +406,11 @@ function loop(t) {
   lastT = t;
   const focused = document.hasFocus() && document.visibilityState === 'visible';
   // Schedule first, so one error on an odd page can't stop the controller. Without focus (a menu or another app
-  // is in front) the page only checks 5 times a second instead of every frame. While the sticks rest and no
+  // is in front) the page only checks 5 times a second instead of every frame, on a timer while it's in view; a page out
+  // of sight waits for its next frame, which only comes when it is shown again. While the sticks rest and no
   // button is down the controller is read on a 16 ms timer instead of every frame: asking for frames makes the
   // page draw 60 times a second even when nothing on it moves. The cursor and scrolling still move frame by frame.
-  if (!focused) setTimeout(() => requestAnimationFrame(loop), 200);
+  if (!focused) setTimeout(() => (document.visibilityState === 'visible' ? loop(performance.now()) : requestAnimationFrame(loop)), 200);
   else if (t - padBusyAt < 300) requestAnimationFrame(loop);
   else setTimeout(() => loop(performance.now()), 16);
   try {

@@ -5,6 +5,7 @@
 // disk, so the browser is protected immediately at startup and also works offline.
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { net } = require('electron');
 // The blocking engine's code is only loaded when it's needed (about 20 ms and 5 MB less at every start), and a
 // fresh list saved on disk is only read when the first web page opens (see ensure()): about 16 MB less in memory
@@ -33,6 +34,26 @@ function writeTag(userData) {
   try { fs.writeFileSync(tagPath(userData), ENGINE); } catch { /* the list is loaded at start next time */ }
 }
 
+// The saved list: the engine's own data, then a check mark of ours at the end (SEAL and a CRC-32 of everything before
+// it), which the engine never reads. The engine can add and check the same CRC itself, but in JavaScript, and going
+// through 7 MB that way was most of the time the first web page waited for the list. A list saved before this has no
+// mark; the engine checks those itself, as before.
+const SEAL = Buffer.from('CDCRC32:');
+function seal(data) {
+  const mark = Buffer.alloc(SEAL.length + 4);
+  SEAL.copy(mark);
+  mark.writeUInt32BE(zlib.crc32(data), SEAL.length);
+  return Buffer.concat([data, mark]);
+}
+// The list's bytes without our mark. Throws when the file was damaged (it is then downloaded again).
+function unseal(file) {
+  const end = file.length - SEAL.length - 4;
+  if (end < 0 || !file.subarray(end, end + SEAL.length).equals(SEAL)) return file;
+  const data = file.subarray(0, end);
+  if (zlib.crc32(data) !== file.readUInt32BE(end + SEAL.length)) throw new Error('the saved list is damaged');
+  return data;
+}
+
 async function build(userData, testFilters) {
   // Test hook (running from source only): a local filter file instead of downloading the real lists.
   const { ElectronBlocker, adsAndTrackingLists } = ghostery();
@@ -43,8 +64,8 @@ async function build(userData, testFilters) {
     return engine;
   }
   const fetchImpl = (url) => net.fetch(url);
-  const engine = await ElectronBlocker.fromLists(fetchImpl, adsAndTrackingLists);
-  try { fs.writeFileSync(cachePath(userData), engine.serialize()); writeTag(userData); } catch (e) { console.error('adblock cache', e); }
+  const engine = await ElectronBlocker.fromLists(fetchImpl, adsAndTrackingLists, { integrityCheck: false }); // (see SEAL)
+  try { fs.writeFileSync(cachePath(userData), seal(engine.serialize())); writeTag(userData); } catch (e) { console.error('adblock cache', e); }
   return engine;
 }
 
@@ -53,7 +74,12 @@ function load(userData) {
     const p = cachePath(userData);
     const st = fs.statSync(p);
     const age = Math.max(0, Date.now() - st.mtimeMs);
-    const engine = ghostery().ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(p)));
+    const file = fs.readFileSync(p);
+    const data = unseal(file);
+    // The engine keeps working from these bytes, so they are handed over as they are, not copied.
+    const engine = ghostery().ElectronBlocker.deserialize(new Uint8Array(data.buffer, data.byteOffset, data.length));
+    // Neither our mark nor the engine's own check: a list whose saving was cut off. It is downloaded again.
+    if (data === file && engine.config && !engine.config.integrityCheck) throw new Error('the saved list is cut off');
     writeTag(userData); // this engine reads it
     return { engine, fresh: age < MAX_AGE, age };
   } catch { return null; } // no cache yet, or it's from an older engine version
@@ -86,14 +112,21 @@ async function refresh(userData) {
 function apply() {
   if (!blocker || !session) return;
   const on = blocker.isBlockingEnabled(session);
-  if (wanted && !on) blocker.enableBlockingInSession(session);
+  if (wanted && !on) { blocker.enableBlockingInSession(session); pageHeadersOnly(blocker, session); }
   if (!wanted && on) blocker.disableBlockingInSession(session);
+}
+
+// The library looks at the answer to every single request, but only ever changes a page's own (its $csp rules, see
+// onHeadersReceived there). Asked for pages alone, the pictures, scripts and video pieces skip that stop.
+function pageHeadersOnly(engine, ses) {
+  if (!ses.webRequest || typeof engine.onHeadersReceived !== 'function') return;
+  ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'], types: ['mainFrame'] }, (details, callback) => engine.onHeadersReceived(details, callback));
 }
 
 function swap(next) {
   if (blocker && session && blocker.isBlockingEnabled(session)) blocker.disableBlockingInSession(session);
   blocker = next;
-  if (blocker) noYoutubeScripts(blocker);
+  if (blocker) { noYoutubeScripts(blocker); watchOnlyWhereUseful(blocker); }
   apply();
 }
 
@@ -133,6 +166,34 @@ function noYoutubeScripts(engine) {
   };
   wrapped.couchdeck = true;
   engine.onInjectCosmeticFilters = wrapped;
+}
+
+// ---------- pages the list never hides anything on by name ----------
+// The library watches every change in a page (each new element's class, id and link, sent to this process) to add
+// hiding rules for the names it meets. The lists switch those rules off for whole sites ("@@||youtube.com^$generichide":
+// YouTube, Reddit, Twitch, X, Discord, Wikipedia, Amazon...): there every one of those questions gets an empty answer,
+// so on such a site the page isn't watched. The site's own rules and the address blocking are not part of this.
+function watchOnlyWhereUseful(engine) {
+  const ask = engine.onIsMutationObserverEnabled;
+  if (typeof ask !== 'function' || !engine.hideExceptions) return;
+  engine.onIsMutationObserverEnabled = async (event) => {
+    try {
+      if (event && event.senderFrame && genericHidesOff(engine, event.senderFrame.url)) return false;
+    } catch { /* not sure: watch, as before */ }
+    return ask(event);
+  };
+}
+// Is "generichide" on for every address of this site? A page can change its address without loading again, so a rule
+// for only some of a site's addresses doesn't count, and neither does a list holding rules that switch it back off.
+const switchedBack = new WeakMap(); // engine -> the list has such rules
+function genericHidesOff(engine, url) {
+  const u = new URL(url);
+  if (!/^https?:$/.test(u.protocol)) return false;
+  const { Request } = ghostery();
+  const found = engine.hideExceptions.matchAll(Request.fromRawDetails({ url: `${u.origin}/`, sourceUrl: '' }), (f) => engine.isFilterExcluded(f));
+  if (!found.some((f) => f.isException() && f.isGenericHide() && f.isHostnameAnchor() && f.getFilter() === '' && !f.domains)) return false;
+  if (!switchedBack.has(engine)) switchedBack.set(engine, engine.hideExceptions.getFilters().some((f) => f.isGenericHide() && !f.isException()));
+  return !switchedBack.get(engine);
 }
 
 // A fresh list on disk waits there until a web page needs it.
@@ -190,4 +251,4 @@ function isBlockedPopup(url, sourceUrl) {
   return false;
 }
 
-module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, youtubeSite };
+module.exports = { start, ensure, setEnabled, isEnabled, isBlockedPopup, youtubeSite, forTests: { seal, unseal, watchOnlyWhereUseful } };
