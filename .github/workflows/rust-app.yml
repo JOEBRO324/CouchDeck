@@ -10,7 +10,7 @@ concurrency:
   group: rust-app
   cancel-in-progress: true
 jobs:
-  look:
+  build:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -24,15 +24,27 @@ jobs:
           restore-keys: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-
       - run: cargo build --profile ci
         working-directory: native/app
+      - uses: actions/upload-artifact@v4
+        with: { name: program, path: native/app/target/ci/couchdeck.exe, retention-days: 1 }
+  look:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runs: [idle, game, hold, cold|midnight|styles, form|frame, video|boxes, ads]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: program, path: bin }
       - shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
           python -m pip install -q pillow
           python native/app/test/make_art.py "$env:RUNNER_TEMP\art"
-          "Program: $([math]::Round((Get-Item native/app/target/ci/couchdeck.exe).Length / 1MB, 1)) MB"
       - shell: pwsh
-        timeout-minutes: 9
-        run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/ci/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
+        run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe bin/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look" -Only "^(${{ matrix.runs }})$"
   tests:
     runs-on: windows-latest
     timeout-minutes: 30

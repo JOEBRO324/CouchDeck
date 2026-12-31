@@ -23,7 +23,6 @@ jobs:
           $d = 'out/CouchDeck Rust test'; New-Item -ItemType Directory -Force $d | Out-Null
           Copy-Item native/app/target/release/couchdeck.exe "$d/CouchDeck-Rust.exe"
           Copy-Item native/app/test/package.txt "$d/README.txt"
-          & "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" /dependents "$d/CouchDeck-Rust.exe" 2>$null | Select-String '\.dll'
           Compress-Archive $d out/CouchDeck-Rust-test.zip
           (Get-FileHash out/CouchDeck-Rust-test.zip).Hash
           $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path out/CouchDeck-Rust-test.zip)))

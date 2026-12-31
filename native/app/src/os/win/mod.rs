@@ -400,6 +400,9 @@ pub fn float_window(on: bool) {
 
 // ---------- power ----------
 pub fn power(kind: &str) {
+    if std::env::var_os("COUCHDECK_SCRIPT").is_some() {
+        return crate::log::note("app", &format!("a test run asked for {kind}: not done"));
+    }
     if kind == "sleep" {
         // a real sleep, not hibernation
         if !unsafe { SetSuspendState(false, false, false) } {
