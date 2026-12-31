@@ -737,12 +737,13 @@ impl App {
         g.unshift();
         g.unclip();
     }
-    fn heading(&mut self, g: &mut Gfx, t: &str, x: f32, mid: f32, size: f32) {
+    fn heading(&mut self, g: &mut Gfx, t: &str, x: f32, mid: f32, size: f32) -> f32 {
         let now = self.now;
-        g.heading(t, x, mid, size, now);
+        let right = g.heading(t, x, mid, size, now);
         if g.th.head == theme::Head::Prompt && !g.perf {
             self.blink = true;
         }
+        right
     }
     fn friends_strip(&mut self, g: &mut Gfx, mid: f32) {
         let Some(f) = self.friends.clone() else { return };
@@ -799,9 +800,7 @@ impl App {
         let l = Layer::View(View::Library);
         let th = g.th;
         let mid = TOP + 2.4;
-        self.heading(g, "Library", 4.0, mid, 2.2);
-        let f = g.font(2.2, 800);
-        let mut x = 4.0 + g.width("Library", f) * if matches!(th.head, theme::Head::Plain | theme::Head::Serif | theme::Head::Italic) { 1.0 } else { 1.28 } + 1.0;
+        let mut x = self.heading(g, "Library", 4.0, mid, 2.2) + 1.0;
         let f = g.font(1.2, 600);
         x += g.text(&self.lib_list.len().to_string(), x, mid + 0.3, f, th.muted) + 2.0;
         // filters, shelves, and the two that do something
@@ -1593,7 +1592,7 @@ impl App {
         let ft = g.font(1.15, 700);
         let fn_ = g.font(1.02, 400);
         let title_h = if head.title.is_empty() { 0.0 } else { g.para_height(&head.title, iw, ft, 1.3) + 0.5 };
-        let note_h = if head.note.is_empty() { 0.0 } else { g.para_height(&head.note, iw, fn_, 1.4) + 0.6 };
+        let note_h = if head.note.is_empty() { 0.0 } else { g.para_height(&head.note, iw, fn_, 1.4) + 1.4 };
         let pin_h = if head.pin.is_empty() { 0.0 } else { 3.8 };
         let top = if float { 6.4 } else { 6.9 };
         let (ih, gap) = (3.1, 0.45);

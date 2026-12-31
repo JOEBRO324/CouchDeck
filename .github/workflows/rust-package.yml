@@ -1,0 +1,34 @@
+# The test version of the Rust app as a zip. It isn't published anywhere: the zip is kept with this run, and printed in
+# its log as text, because this project's cloud sessions can read logs only.
+name: Rust package
+on:
+  push:
+    branches: [rust-app]
+    paths: [native/app/test/package.txt, .github/workflows/rust-package.yml]
+permissions:
+  contents: read
+concurrency:
+  group: rust-package
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+        working-directory: native/app
+      - shell: pwsh
+        run: |
+          $d = 'out/CouchDeck Rust test'; New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item native/app/target/release/couchdeck.exe "$d/CouchDeck-Rust.exe"
+          Copy-Item native/app/test/package.txt "$d/README.txt"
+          & "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" /dependents "$d/CouchDeck-Rust.exe" 2>$null | Select-String '\.dll'
+          Compress-Archive $d out/CouchDeck-Rust-test.zip
+          (Get-FileHash out/CouchDeck-Rust-test.zip).Hash
+          $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path out/CouchDeck-Rust-test.zip)))
+          "=====FILE CouchDeck-Rust-test.zip"
+          for ($k = 0; $k -lt $t.Length; $k += 8000) { $t.Substring($k, [Math]::Min(8000, $t.Length - $k)) }
+          "=====END"
+      - uses: actions/upload-artifact@v4
+        with: { name: CouchDeck-Rust-test, path: 'out/CouchDeck Rust test', retention-days: 14 }

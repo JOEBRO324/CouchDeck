@@ -160,7 +160,7 @@ impl Gfx<'_> {
         let big = self.big(f);
         self.t.wrap(s, big, max * self.rem).len() as f32 * f.size * lh
     }
-    /// A big heading in the style's own way.
+    /// A big heading in the style's own way. Its right end.
     pub fn heading(&mut self, s: &str, x: f32, mid: f32, size: f32, now: f64) -> f32 {
         use crate::theme::Head::*;
         let th = self.th;
@@ -228,7 +228,7 @@ impl Gfx<'_> {
         if th.head == Prompt && (self.perf || (now / 550.0) as i64 % 2 == 0) {
             self.text("_", x + w + size * 0.2, mid, f, th.text);
         }
-        w
+        x + w + if th.head == Prompt { size * 0.6 } else { 0.0 }
     }
     pub fn icon(&mut self, i: Icon, r: Rect, c: Color) {
         self.icon2(i, r, c, c, 0.0);

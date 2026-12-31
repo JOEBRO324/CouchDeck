@@ -1,3 +1,3 @@
-# No Visual C++ runtime needed on the PC: it's built in.
 [target.x86_64-pc-windows-msvc]
+# nothing to install first: the C runtime is inside the program
 rustflags = ["-C", "target-feature=+crt-static"]

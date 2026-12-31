@@ -1,0 +1,12 @@
+CouchDeck Rust test
+
+Run "CouchDeck-Rust.exe". Nothing gets installed.
+
+It runs beside your regular CouchDeck: it has its own settings folder (%APPDATA%\couchdeck-rust) and never touches the
+regular one. The first time, it copies your settings, custom games and cover art over from the regular CouchDeck.
+Websites ask you to sign in again, because the browser is a new one.
+Close the regular CouchDeck first: both would answer the Xbox button.
+
+Windows may warn that the program isn't signed: choose "More info", then "Run anyway".
+
+To remove it: Settings > Uninstall CouchDeck inside it, then delete this folder.

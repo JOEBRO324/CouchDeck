@@ -34,7 +34,9 @@ foreach ($r in $runs) {
   $p = Start-Process $Exe -PassThru
   if (-not $p.WaitForExit(120000)) { "still running after 120 s: ended"; & taskkill /F /T /PID $p.Id | Out-Null } else { "ended with $($p.ExitCode)" }
   foreach ($f in 'script.txt') { $x = Join-Path $env:COUCHDECK_SHOTS $f; if (Test-Path $x) { Get-Content $x } }
+  Get-Process testgame -ErrorAction SilentlyContinue | Stop-Process -Force
   $x = Join-Path $data 'crash.txt'; if (Test-Path $x) { "CRASH"; Get-Content $x }
   Get-ChildItem $env:COUCHDECK_SHOTS -Filter *.jpg | Sort-Object LastWriteTime | ForEach-Object { Show-Picture $_.FullName "$name-$($_.BaseName)" }
 }
 Stop-Process -Id $web.Id
+Get-Process testgame -ErrorAction SilentlyContinue | Stop-Process -Force
