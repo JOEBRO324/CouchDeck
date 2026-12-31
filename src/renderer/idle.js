@@ -5,7 +5,7 @@
 //
 // How often each look wakes up (level: 'off' | 'on' | 'extreme' performance mode):
 //   black, flip, word: once a minute. analog: once a second for the second hand (Extreme has none: once a minute).
-//   oled: 20 times a second (On: 10), only the few pixels that are lit. Extreme: once a minute, nothing moves.
+//   oled: 20 times a second (On: 10), a few small dots on an empty canvas. Extreme: once a minute, nothing moves.
 //   room: rain 10 times a second (On: 5), drawn on a canvas of 84 x 60 pixels. Extreme: a still picture.
 (function (root) {
   const LOOKS = {

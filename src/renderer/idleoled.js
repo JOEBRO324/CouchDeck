@@ -128,7 +128,8 @@
     const vw = Math.max(1, box.clientWidth), vh = Math.max(1, box.clientHeight);
     c.height = Math.round(Math.min(1080, vh * (window.devicePixelRatio || 1)));
     c.width = Math.round(c.height * vw / vh);
-    const g = c.getContext('2d'), k = c.height / 1080, still = o.level === 'extreme';
+    // No see-through pixels (it's black behind anyway): the graphics chip then skips blending a whole screen each frame.
+    const g = c.getContext('2d', { alpha: false }), k = c.height / 1080, still = o.level === 'extreme';
     const s = swarm(c.width / k, 1080, { below: o.date ? 90 : 0, still });
 
     // One firefly, drawn once: a small body in a faint glow.
@@ -157,22 +158,19 @@
       t.fillText(text, 2, label.height / 2);
     };
 
-    let old = [];
     const draw = () => {
-      for (const [x, y, w, h] of old) g.clearRect(x, y, w, h); // only what was lit, never the whole screen
-      old = [];
+      // All of it at once: Chromium then starts from an empty picture. Clearing only what was lit made it copy the
+      // last picture (8 MB at 1080p) before every frame.
+      g.clearRect(0, 0, c.width, c.height);
       for (const b of s.flies) {
         if (b.glow < 0.012) continue;
-        const x = b.x * k - R, y = b.y * k - R;
         g.globalAlpha = b.glow;
-        g.drawImage(fly, x, y);
-        old.push([Math.floor(x) - 1, Math.floor(y) - 1, R * 2 + 3, R * 2 + 3]);
+        g.drawImage(fly, b.x * k - R, b.y * k - R);
       }
       if (label && s.at && s.date > 0.02) {
         const w = c.width - 20 * k, x = Math.max(20 * k, Math.min(w - label.width, (s.at.x + s.at.w / 2) * k - label.width / 2)), y = (s.at.y + s.at.h + 44) * k;
         g.globalAlpha = s.date * 0.34;
         g.drawImage(label, x, y);
-        old.push([Math.floor(x) - 1, Math.floor(y) - 1, label.width + 3, label.height + 3]);
       }
     };
     let then = 0;
