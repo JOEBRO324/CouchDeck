@@ -908,6 +908,10 @@ impl Main {
                 let paints = PAINTS.replace(0);
                 say(format!("{v}: {} rounds, {} painted by Windows; drawn for: changed {}, moving {}, pointer {}, intro {}, blinking {}, background {}, pictures {} and {}. {:?}", std::mem::take(&mut self.loops), paints, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], std::mem::take(&mut *crate::browser::HEARD.lock().unwrap())))
             }
+            // what a page crash, clearing sites' data and uninstalling do, without their questions
+            "crash" => self.a.br.crash_page(),
+            "clear" => self.a.br.clear_data(),
+            "uninstall" => say(format!("uninstall: {:?}", crate::os::uninstall(&self.a.dir))),
             "xbox" => self.a.guide(),
             "xboxhold" => self.a.guide_held(),
             "info" => say(format!("{v}: focused {} view {:?} over {:?} running {:?} float {} front {:?}", self.a.focused, self.a.view, self.a.over, self.a.running, self.a.quick.float, programs::title_of(programs::foreground()))),

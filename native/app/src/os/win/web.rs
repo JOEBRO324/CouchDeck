@@ -222,6 +222,10 @@ impl Page {
     pub fn reload(&self) {
         self.when(|p| unsafe { drop(p.wv().map(|w| w.Reload())) });
     }
+    /// For the test runs.
+    pub fn crash(&self) {
+        self.when(|p| p.0.ask("Page.crash", json!({}), |_| {}));
+    }
     pub fn close(&self) {
         if self.0.closed.replace(true) {
             return;

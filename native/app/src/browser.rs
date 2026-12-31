@@ -388,6 +388,13 @@ impl Browser {
         let l: Vec<String> = self.tabs.iter().map(|t| format!("{}{}{} \"{}\" {}", if self.active == Some(t.id) { ">" } else { "" }, t.id, if t.asleep { " asleep" } else if t.loading { " loading" } else { "" }, t.title, t.url)).collect();
         format!("shown {} mini {:?} full {} zoom {} | {}", self.visible, self.mini, self.fullscreen, self.zoom, l.join(" | "))
     }
+    /// For the test runs.
+    #[cfg(windows)]
+    pub fn crash_page(&mut self) {
+        if let Some(p) = self.front() {
+            p.crash();
+        }
+    }
     pub fn clear_data(&mut self) {
         crate::os::web::clear(&self.dir.join("web"));
         self.icons = json!({});
