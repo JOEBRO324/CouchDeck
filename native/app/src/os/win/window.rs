@@ -695,6 +695,7 @@ impl Main {
                 self.g = g;
                 self.s = s;
                 self.u = ui::Screen::new();
+                ui::forget_letters();
                 self.img = Images::new(&self.a.dir);
                 self.a.dirty = true;
                 return;

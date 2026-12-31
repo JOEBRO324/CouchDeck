@@ -281,14 +281,20 @@ impl Gfx<'_> {
     }
 }
 
-/// One window's picture of the menus: what's drawn in it, and the letters it needs.
+thread_local!(static LETTERS: std::cell::RefCell<Option<Text>> = const { std::cell::RefCell::new(None) });
+#[cfg(windows)]
+/// The graphics card started over: every letter has to be drawn for it again.
+pub fn forget_letters() {
+    LETTERS.set(None);
+}
+
+/// One window's picture of the menus. The letters are shared: the graphics card has one sheet of them for all windows.
 pub struct Screen {
     pub scene: Scene,
-    text: Option<Text>,
 }
 impl Screen {
     pub fn new() -> Screen {
-        Screen { scene: Scene::default(), text: None }
+        Screen { scene: Scene::default() }
     }
     /// Draws the menus (or the quick menu in its own window) at this size in pixels.
     #[cfg(not(windows))]
@@ -299,8 +305,9 @@ impl Screen {
     /// The same without drawing it yet.
     pub fn build(&mut self, a: &mut crate::app::App, b: &mut dyn Backend, img: &mut Images, w: u32, h: u32, float: bool) {
         let rem = unit(w as f32, h as f32);
+        let mut letters = LETTERS.take().unwrap_or_else(|| Text::new(b));
         for _ in 0..2 {
-            let t = self.text.get_or_insert_with(|| Text::new(b));
+            let t = &mut letters;
             let mut g = Gfx { b: &mut *b, t, s: &mut self.scene, img: &mut *img, rem, w: w as f32 / rem, h: h as f32 / rem, th: a.theme(), perf: false, extreme: false };
             if float { a.draw_float(&mut g) } else { a.draw(&mut g) }
             // the letters' sheet was full and was made again: what was drawn before that has to be too
@@ -308,5 +315,6 @@ impl Screen {
                 break;
             }
         }
+        LETTERS.set(Some(letters));
     }
 }
