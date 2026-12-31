@@ -45,6 +45,8 @@ function usage(pid) {
   return { cpu: sum((p) => p.KernelModeTime) / 1e7 + sum((p) => p.UserModeTime) / 1e7, privateMB: sum((p) => p.PrivatePageCount) / 1048576, workingMB: sum((p) => p.WorkingSetSize) / 1048576, names: l.map((p) => p.Name).join('+') };
 }
 async function cpuOver(h, seconds) { const a = usage(h.p.pid); const t = performance.now(); await sleep(seconds * 1000); const b = usage(h.p.pid); return { ...b, pct: (b.cpu - a.cpu) / ((performance.now() - t) / 1000) * 100 }; }
+// Window ids are only told apart: none, or one.
+const same = (m) => { const r = plain(m); for (const k of ['window', 'previous']) if (r[k]) r[k] = r[k] === '0' ? 'none' : 'some'; return r; };
 const plain = (m) => { const { ms, id, ...rest } = m || {}; return rest; };
 
 module.exports = { usage };
@@ -54,10 +56,12 @@ if (require.main === module) (async () => {
   fs.writeFileSync(ps1, '\ufeff' + winhelper.PS, 'utf8');
   const kinds = [['PowerShell', () => start('PowerShell', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1])],
     ...process.argv.slice(2).map((exe) => [path.basename(exe, '.exe'), () => start(path.basename(exe, '.exe'), exe, [])])];
-  const box = await require('./typebox').open(dir);
   const answers = {}; const rows = [];
   let failed = 0;
   for (const [name, make] of kinds) {
+    // A text box of its own for each: bringing a window forward taps Alt, which can leave the last one waiting in its menu.
+    const boxDir = path.join(dir, name); fs.mkdirSync(boxDir);
+    const box = await require('./typebox').open(boxDir);
     const readies = [];
     let h;
     for (let i = 0; i < 3; i++) { if (h) h.p.kill(); h = make(); await h.wait((m) => m.type === 'ready' || m.type === 'error', 60000); readies.push(Math.round(h.readyMs)); }
@@ -71,13 +75,13 @@ if (require.main === module) (async () => {
     a.mute = plain(await h.ask({ cmd: 'mute', value: true }, 'audio'));
     await h.ask({ cmd: 'mute', value: false }, 'audio');
     await h.ask({ cmd: 'app', names: ['TypeBox.exe', 'typebox'], drive: true }, 'log');
-    const w = await h.ask({ cmd: 'appwin', id: 4 }); a.appwin = plain(w);
-    a.appfront = plain(await h.ask({ cmd: 'appfront', window: '0', max: true, force: true, id: 5 }));
+    const w = await h.ask({ cmd: 'appwin', id: 4 }); a.appwin = same(w);
+    a.appfront = same(await h.ask({ cmd: 'appfront', window: '0', max: true, force: true, id: 5 }));
     a.apptype = plain(await h.ask({ cmd: 'apptype', window: w && w.window, text: 'h\u00e9llo\nw\u00f6rld \ud83c\udfae', enter: false, id: 6 }));
     await sleep(500);
-    a.typed = box.text(); await box.clear();
-    a.appwinAfter = plain(await h.ask({ cmd: 'appwin', id: 7 }));
-    a.focus = plain(await h.ask({ cmd: 'focus', value: w && w.window, force: false }, 'focused'));
+    a.typed = box.text().replace(/[\ud800-\udfff]/g, ''); await box.clear(); // (this kind of box can't take emoji)
+    a.appwinAfter = same(await h.ask({ cmd: 'appwin', id: 7 }));
+    a.focus = same(await h.ask({ cmd: 'focus', value: w && w.window, force: false }, 'focused'));
     a.badfocus = plain(await h.ask({ cmd: 'focus', value: '12345', force: false }, 'focused')); a.badfocus.previous = '';
     a.map = plain(await h.ask({ cmd: 'map', on: true, dirs: [], paths: [], names: ['typebox.exe'], bits: [1], codes: [38] }, 'log'));
     a.mapoff = plain(await h.ask({ cmd: 'map', on: false }, 'log'));
@@ -95,12 +99,12 @@ if (require.main === module) (async () => {
     h.p.stdin.end();
     const t = performance.now(); await Promise.race([new Promise((r) => h.p.once('exit', r)), sleep(5000)]);
     console.log(`${name}: ended ${Math.round(performance.now() - t)} ms after Couch Deck let go of it`);
-    h.p.kill();
+    h.p.kill(); box.close(); await sleep(500);
   }
   console.table(rows);
   fs.writeFileSync('helper-compare.json', JSON.stringify({ rows, answers }, null, 1));
   // The same answers? Programs come and go between the two runs, so those lists are compared by path.
-  if (answers.PowerShell.typed !== 'h\u00e9llo\r\nw\u00f6rld \ud83c\udfae') { failed++; console.log('FAIL the typed text was not what was asked for:', JSON.stringify(answers.PowerShell.typed)); }
+  if (answers.PowerShell.typed !== 'h\u00e9llo\r\nw\u00f6rld ') { failed++; console.log('FAIL the typed text was not what was asked for:', JSON.stringify(answers.PowerShell.typed)); }
   const paths = (m) => [...new Set((m.list || []).map((p) => `${p.path.toLowerCase()} ${p.hint}`))].sort();
   const base = answers.PowerShell;
   for (const [name] of kinds.slice(1)) for (const k of Object.keys(base)) {
@@ -109,7 +113,6 @@ if (require.main === module) (async () => {
     try { assert.deepStrictEqual(norm(y), norm(x)); console.log(`ok   ${name} ${k}: ${JSON.stringify(y).slice(0, 140)}`); }
     catch { failed++; console.log(`DIFF ${name} ${k}:\n   PowerShell ${JSON.stringify(x).slice(0, 600)}\n   native     ${JSON.stringify(y).slice(0, 600)}`); }
   }
-  box.close();
   await others(process.argv[2]);
   process.exit(failed ? 1 : 0);
 
@@ -128,7 +131,9 @@ if (require.main === module) (async () => {
     const lines = (s) => (s == null ? s : s.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean));
     reads.forEach((r, i) => {
       const a = lines(theirs[i]), b = lines(ours.list[i]);
-      const same = JSON.stringify(a) === JSON.stringify(b);
+      // reg.exe can only print the letters of the console's old character set: it turns (R) into r and drops the rest.
+      const old = (l, m) => l === m || (l.length === m.length && [...m].every((c, j) => c === l[j] || c > '\u007f'));
+      const same = (a === null || b === null || a === undefined || b === undefined) ? a === b : a.length === b.length && a.every((l, j) => old(l, b[j]));
       console.log(`${same ? 'ok  ' : 'DIFF'} reg ${r.slice(1).join(' ')}: ${a ? a.length : 'missing'} lines`);
       if (!same) { const k = (a || []).findIndex((l, j) => l !== (b || [])[j]); console.log('   reg.exe', JSON.stringify((a || []).slice(k, k + 3)), '\n   native ', JSON.stringify((b || []).slice(k, k + 3)), a && a.length, b && b.length); if (!/default/i.test(JSON.stringify(a))) failed++; }
     });

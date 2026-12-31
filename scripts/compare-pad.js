@@ -194,6 +194,10 @@ public static class Probe {
   [DllImport("shcore.dll")] static extern int GetProcessDpiAwareness(IntPtr h, out int v);
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(int a, int b, int[] c, int d);
   [DllImport("xinput1_4.dll", EntryPoint = "#100")] static extern uint State(uint i, byte[] s);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  public static string Shift() { return (GetAsyncKeyState(0xA0) & 0x8000) != 0 ? "down" : "up"; }
+  public static string ShiftUp() { keybd_event(0xA0, 0, 2, UIntPtr.Zero); return "up"; }
   public static string At() { PT p; GetCursorPos(out p); return p.X + "," + p.Y; }
   public static int Dpi(int pid) { int v; return GetProcessDpiAwareness(System.Diagnostics.Process.GetProcessById(pid).Handle, out v) == 0 ? v : -1; }
   public static string Accel() { var m = new int[3]; SystemParametersInfo(3, 0, m, 0); return m[0] + "/" + m[1] + "/" + m[2]; }
@@ -202,7 +206,7 @@ public static class Probe {
 '@
 [Console]::Out.WriteLine('{"type":"ready"}')
 while (($l = [Console]::In.ReadLine()) -ne $null) { $c = $l | ConvertFrom-Json; $v = $null
-  try { switch ($c.cmd) { 'at' { $v = [Probe]::At() } 'put' { $v = [Probe]::SetCursorPos($c.x, $c.y) } 'dpi' { $v = [Probe]::Dpi($c.pid) } 'accel' { $v = [Probe]::Accel() } 'slots' { $v = [Probe]::Slots() } } } catch { $v = "$_" }
+  try { switch ($c.cmd) { 'shift' { $v = [Probe]::Shift() } 'shiftup' { $v = [Probe]::ShiftUp() } 'at' { $v = [Probe]::At() } 'put' { $v = [Probe]::SetCursorPos($c.x, $c.y) } 'dpi' { $v = [Probe]::Dpi($c.pid) } 'accel' { $v = [Probe]::Accel() } 'slots' { $v = [Probe]::Slots() } } } catch { $v = "$_" }
   [Console]::Out.WriteLine((@{ type = 'answer'; v = $v } | ConvertTo-Json -Compress)) }
 `);
   const h = talk(spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }));
@@ -211,7 +215,10 @@ while (($l = [Console]::In.ReadLine()) -ne $null) { $c = $l | ConvertFrom-Json; 
   return h;
 }
 
-async function live(name, start, dir, probe, box) {
+async function live(name, start, dir, probe) {
+  const boxDir = path.join(dir, name); fs.mkdirSync(boxDir);
+  const box = await require('./typebox').open(boxDir);
+  await probe.v({ cmd: 'shiftup' }); // the PowerShell helper leaves a held key down when it's ended
   const pad = new Pad(dir, name);
   const h = talk(start({ ...process.env, CD_FAKEPAD: pad.file, CD_FAKEPAD_LOG: pad.log }));
   const r = { messages: {} };
@@ -259,6 +266,7 @@ async function live(name, start, dir, probe, box) {
   pad.set({ raw: B.x }); await sleep(300);
   h.p.stdin.end();
   await Promise.race([new Promise((ok) => h.p.once('exit', ok)), sleep(4000)]); h.p.kill();
+  await sleep(200); r.heldAfter = await probe.v({ cmd: 'shift' }); box.close();
   return r;
 }
 
@@ -274,10 +282,9 @@ async function live(name, start, dir, probe, box) {
   fs.writeFileSync(ps1, `\ufeffAdd-Type -Namespace T -Name L -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);'\n[T.L]::LoadLibrary('${fake}') | Out-Null\n${winhelper.PS}`, 'utf8');
   const probe = startProbe(dir); await probe.ready;
   console.log('empty controller slots (Windows\' answer and time for one):', await probe.v({ cmd: 'slots' }), ' pointer acceleration:', await probe.v({ cmd: 'accel' }));
-  const box = await require('./typebox').open(dir);
-  const opts = (env) => ({ env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const ps = await live('ps', (env) => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], opts(env)), dir, probe, box);
-  const rs = await live('native', (env) => spawn(copy, [], opts(env)), dir, probe, box);
+    const opts = (env) => ({ env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const ps = await live('ps', (env) => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], opts(env)), dir, probe);
+  const rs = await live('native', (env) => spawn(copy, [], opts(env)), dir, probe);
   for (const k of Object.keys(ps.messages)) check(JSON.stringify(ps.messages[k]) === JSON.stringify(rs.messages[k]), `${k}: ${JSON.stringify(ps.messages[k])}${JSON.stringify(ps.messages[k]) === JSON.stringify(rs.messages[k]) ? '' : `\n     native ${JSON.stringify(rs.messages[k])}`}`);
   const near = (a, b, part) => Math.abs(a - b) <= Math.max(3, Math.abs(a) * part);
   const f = (s) => `${s.mean.toFixed(1)} ms (median ${s.median.toFixed(1)}, ${s.n})`;
@@ -285,8 +292,10 @@ async function live(name, start, dir, probe, box) {
   check(near(ps.streamStep.mean, rs.streamStep.mean, 0.1), `time between looks, quick menu open: PowerShell ${f(ps.streamStep)}, native ${f(rs.streamStep)}`);
   for (const k of ['appSlow', 'appFast', 'mapFast']) check(near(ps[k].x, rs[k].x, 0.12) && near(ps[k].y, rs[k].y, 0.12) && Math.abs(ps[k].x) > 20, `pointer speed ${k}, pixels a second: PowerShell ${ps[k].x},${ps[k].y} (step ${ps[k].step.toFixed(1)} ms), native ${rs[k].x},${rs[k].y} (step ${rs[k].step.toFixed(1)} ms)`);
   check(ps.typed === rs.typed && ps.typed === 'abAc\r\na', `keys in a text box: PowerShell ${JSON.stringify(ps.typed)}, native ${JSON.stringify(rs.typed)}`);
+  console.log(`     a key still held when Couch Deck ends: PowerShell leaves it ${ps.heldAfter}, native ${rs.heldAfter}`);
+  check(rs.heldAfter === 'up', 'the native helper lets go of held keys');
   check(ps.mapSaid === rs.mapSaid, `mapping log line: ${ps.mapSaid} / ${rs.mapSaid}`);
   check(ps.dpi === rs.dpi, `screen scaling awareness (0 none, 1 system, 2 per screen): PowerShell ${ps.dpi}, native ${rs.dpi}`);
-  box.close(); probe.p.kill();
+  probe.p.kill();
   process.exit(failed ? 1 : 0);
 })();
