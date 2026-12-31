@@ -124,7 +124,7 @@
     const cur = currentFocus();
     const wrapVertical = !!state.overlay || state.view === 'settings';
     const next = window.Input.navigate(cur && cur.isConnected ? cur : null, dir, scopeEl(), { wrapVertical });
-    if (next) setFocus(next);
+    if (next) { if (state.view === 'library' && !state.overlay) gridSure = true; setFocus(next); }
     else if (dir === 'up' && !state.overlay && state.view !== 'browser') { /* top of the view: nothing above */ }
   }
 
@@ -135,11 +135,7 @@
     }
     if (el.closest('#view-home')) followHome(el);
     if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
-    if (el.closest('#settings-list') && settingsAt !== el) {
-      const list = $('#settings-list');
-      settingsAt = keepSpot(el, list); // see followGrid
-      followList(el, list);
-    }
+    if (el.closest('#settings-list')) followList(el, $('#settings-list'));
     if (el.closest('#search-results')) followList(el, $('#search-results'));
     if ((state.view === 'home' || state.view === 'library') && !state.overlay) updateHints();
   }
@@ -175,14 +171,12 @@
     if (parent.classList.contains('track')) return { card, left: card.offsetLeft, width: parent.scrollWidth, box: parent.parentElement.clientWidth };
     return null;
   }
-  // Where the Library and Settings lists were last slid to, and for which item. Opening the section again with nothing
-  // changed needs no new sum, and that matters: reading a card's place while its section is still hidden makes the
-  // page work out the styles of every card, and then once more when the section shows. Forgotten when the list is
-  // redrawn, and when the window or the style changes (either can change the size of the cards).
-  // For a moment after a change of size nothing is remembered: the sizes read then can still be on their way.
-  let gridAt = null, settingsAt = null, spotsSettle = 0;
-  function forgetSpots() { gridAt = settingsAt = null; spotsSettle = performance.now() + 1500; }
-  const keepSpot = (el, list) => (list.style.transform && performance.now() > spotsSettle ? el : null);
+  // Where the Library was last slid to, and for which card. Opening it again with nothing changed needs no new sum, and
+  // that matters: reading a card's place while its section is still hidden makes the page work out the styles of every
+  // card, and then once more when the section shows. Kept only from a move made in the Library itself: right after the
+  // cards were redrawn, or the window or the style changed, places read while the section comes in can still be off.
+  let gridAt = null, gridSure = false;
+  function forgetSpots() { gridAt = null; gridSure = false; }
   window.addEventListener('resize', forgetSpots);
   function followGrid(card, pre) {
     const grid = $('#grid');
@@ -190,7 +184,7 @@
     // The first card is always at the top.
     if (card === grid.firstElementChild) { grid.style.transform = 'translate3d(0,0px,0)'; gridAt = card; return; }
     // Until the list has been slid once, positions can count from the section instead of the list: measure again then.
-    gridAt = keepSpot(card, grid);
+    gridAt = gridSure && grid.style.transform ? card : null;
     const spot = pre && pre.card === card && pre.top !== undefined ? pre : { top: card.offsetTop, height: grid.scrollHeight, box: grid.parentElement.clientHeight };
     const max = Math.max(0, spot.height - spot.box + 40);
     const ty = Math.min(max, Math.max(0, spot.top - spot.box * 0.22));
@@ -842,7 +836,7 @@
     const grid = $('#grid');
     grid.innerHTML = '';
     grid.style.transform = '';
-    gridAt = null;
+    forgetSpots();
     // The first screens of covers load right away, so they are ready the moment the Library opens: a hidden
     // section skips its drawing work, which also keeps its lazy pictures waiting until it shows.
     list.forEach((g, i) => grid.appendChild(card(g, { eager: i < EAGER_CARDS })));
@@ -1880,7 +1874,6 @@
     const fresh = settingsStale || look !== settingsLook;
     settingsStale = false;
     settingsLook = look;
-    settingsAt = null;
     const idx = state.focus.settings ? $$('.setting', list).indexOf(state.focus.settings) : 0;
     list.dataset.row = 'settings';
     const items = settingsItems();
@@ -2133,7 +2126,6 @@
     const r = $('.setting[data-key="update"]');
     if (!r) return;
     if (!upd.active) { renderSettings(); return; }
-    settingsAt = null; // the row can get taller
     r.querySelector('.s-label').textContent = `Updating to ${upd.label}…`;
     r.querySelector('.s-desc').textContent = upd.text;
     r.querySelector('.s-value').textContent = `${upd.pct}%`;
