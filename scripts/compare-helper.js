@@ -54,8 +54,7 @@ if (require.main === module) (async () => {
   fs.writeFileSync(ps1, '\ufeff' + winhelper.PS, 'utf8');
   const kinds = [['PowerShell', () => start('PowerShell', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1])],
     ...process.argv.slice(2).map((exe) => [path.basename(exe, '.exe'), () => start(path.basename(exe, '.exe'), exe, [])])];
-  const notepad = spawn('notepad.exe', [], { stdio: 'ignore' });
-  await sleep(4000);
+  const box = await require('./typebox').open(dir);
   const answers = {}; const rows = [];
   let failed = 0;
   for (const [name, make] of kinds) {
@@ -64,29 +63,29 @@ if (require.main === module) (async () => {
     for (let i = 0; i < 3; i++) { if (h) h.p.kill(); h = make(); await h.wait((m) => m.type === 'ready' || m.type === 'error', 60000); readies.push(Math.round(h.readyMs)); }
     const a = answers[name] = {};
     const sys = 'C:\\Windows\\System32';
-    a.names = plain(await h.ask({ cmd: 'procs', dirs: [], paths: [], names: ['svchost.exe', 'explorer.exe', 'notepad.exe'], hint: '0', id: 1 }));
+    a.names = plain(await h.ask({ cmd: 'procs', dirs: [], paths: [], names: ['svchost.exe', 'explorer.exe', 'typebox.exe'], hint: '0', id: 1 }));
     a.dirs = plain(await h.ask({ cmd: 'procs', dirs: ['c:/windows/system32/'], paths: [], names: [], hint: '0', id: 2 }));
     a.paths = plain(await h.ask({ cmd: 'procs', dirs: [], paths: [`${sys}\\svchost.exe`], names: [], hint: '0', id: 3 }));
     a.audio = plain(await h.ask({ cmd: 'audio' }));
     a.volume = plain(await h.ask({ cmd: 'volume', value: 0.4 }, 'audio'));
     a.mute = plain(await h.ask({ cmd: 'mute', value: true }, 'audio'));
     await h.ask({ cmd: 'mute', value: false }, 'audio');
-    await h.ask({ cmd: 'app', names: ['Notepad.exe', 'notepad'], drive: true }, 'log');
+    await h.ask({ cmd: 'app', names: ['TypeBox.exe', 'typebox'], drive: true }, 'log');
     const w = await h.ask({ cmd: 'appwin', id: 4 }); a.appwin = plain(w);
     a.appfront = plain(await h.ask({ cmd: 'appfront', window: '0', max: true, force: true, id: 5 }));
     a.apptype = plain(await h.ask({ cmd: 'apptype', window: w && w.window, text: 'h\u00e9llo\nw\u00f6rld \ud83c\udfae', enter: false, id: 6 }));
     await sleep(500);
-    a.typed = notepadText();
+    a.typed = box.text(); await box.clear();
     a.appwinAfter = plain(await h.ask({ cmd: 'appwin', id: 7 }));
     a.focus = plain(await h.ask({ cmd: 'focus', value: w && w.window, force: false }, 'focused'));
     a.badfocus = plain(await h.ask({ cmd: 'focus', value: '12345', force: false }, 'focused')); a.badfocus.previous = '';
-    a.map = plain(await h.ask({ cmd: 'map', on: true, dirs: [], paths: [], names: ['notepad.exe'], bits: [1], codes: [38] }, 'log'));
+    a.map = plain(await h.ask({ cmd: 'map', on: true, dirs: [], paths: [], names: ['typebox.exe'], bits: [1], codes: [38] }, 'log'));
     a.mapoff = plain(await h.ask({ cmd: 'map', on: false }, 'log'));
     a.box = plain(await h.ask({ cmd: 'steambox', value: true, name: 'Portal 2' }, 'log'));
     await h.ask({ cmd: 'steambox', value: false }, 'log');
     await h.ask({ cmd: 'app', names: [], drive: false }, 'log');
     a.closebad = plain(await h.ask({ cmd: 'closewin', pids: [999999], id: 8 }));
-    const lat = []; for (let i = 0; i < 15; i++) lat.push((await h.ask({ cmd: 'procs', dirs: [], paths: [], names: ['notepad.exe'], hint: '0', id: 9 })).ms);
+    const lat = []; for (let i = 0; i < 15; i++) lat.push((await h.ask({ cmd: 'procs', dirs: [], paths: [], names: ['typebox.exe'], hint: '0', id: 9 })).ms);
     await sleep(3000);
     const idle = await cpuOver(h, 25);
     h.p.stdin.write('{"cmd":"stream","value":true}\n');
@@ -101,6 +100,7 @@ if (require.main === module) (async () => {
   console.table(rows);
   fs.writeFileSync('helper-compare.json', JSON.stringify({ rows, answers }, null, 1));
   // The same answers? Programs come and go between the two runs, so those lists are compared by path.
+  if (answers.PowerShell.typed !== 'h\u00e9llo\r\nw\u00f6rld \ud83c\udfae') { failed++; console.log('FAIL the typed text was not what was asked for:', JSON.stringify(answers.PowerShell.typed)); }
   const paths = (m) => [...new Set((m.list || []).map((p) => `${p.path.toLowerCase()} ${p.hint}`))].sort();
   const base = answers.PowerShell;
   for (const [name] of kinds.slice(1)) for (const k of Object.keys(base)) {
@@ -109,8 +109,7 @@ if (require.main === module) (async () => {
     try { assert.deepStrictEqual(norm(y), norm(x)); console.log(`ok   ${name} ${k}: ${JSON.stringify(y).slice(0, 140)}`); }
     catch { failed++; console.log(`DIFF ${name} ${k}:\n   PowerShell ${JSON.stringify(x).slice(0, 600)}\n   native     ${JSON.stringify(y).slice(0, 600)}`); }
   }
-  notepad.kill();
-  try { execFileSync('taskkill', ['/F', '/IM', 'notepad.exe'], { stdio: 'ignore' }); } catch { /* gone */ }
+  box.close();
   await others(process.argv[2]);
   process.exit(failed ? 1 : 0);
 
@@ -141,8 +140,5 @@ if (require.main === module) (async () => {
     const sg = once({ cmd: 'storegames' });
     console.log(`Store apps: PowerShell went through ${all} in ${(performance.now() - t).toFixed(0)} ms, native ${sg.ms.toFixed(0)} ms -> ${JSON.stringify(sg).slice(0, 200)}`);
     console.log('Bluetooth radio:', JSON.stringify(once({ cmd: 'bluetooth' })));
-  }
-  function notepadText() {
-    try { return execFileSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $r=[Windows.Automation.AutomationElement]::RootElement; $w=$r.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty,'Notepad'))); $c=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Document))); $e=$w.FindFirst('Descendants',$c); $t=$e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value; $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue(''); $t`], { encoding: 'utf8' }).trim(); } catch (e) { return 'could not read: ' + String(e.message).slice(0, 200); }
   }
 })();

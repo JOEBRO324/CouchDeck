@@ -200,10 +200,9 @@ public static class Probe {
   public static string Slots() { string s = ""; var b = new byte[16]; for (uint i = 0; i < 4; i++) { var t = System.Diagnostics.Stopwatch.StartNew(); uint r = 0; for (int n = 0; n < 200; n++) r = State(i, b); s += r + ":" + (t.Elapsed.TotalMilliseconds * 1000 / 200).ToString("0.0") + "us "; } return s; }
 }
 '@
-function Box { $r=[Windows.Automation.AutomationElement]::RootElement; $w=$r.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty,'Notepad'))); $c=New-Object Windows.Automation.OrCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Document))); $w.FindFirst('Descendants',$c).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern) }
 [Console]::Out.WriteLine('{"type":"ready"}')
 while (($l = [Console]::In.ReadLine()) -ne $null) { $c = $l | ConvertFrom-Json; $v = $null
-  try { switch ($c.cmd) { 'at' { $v = [Probe]::At() } 'put' { $v = [Probe]::SetCursorPos($c.x, $c.y) } 'dpi' { $v = [Probe]::Dpi($c.pid) } 'accel' { $v = [Probe]::Accel() } 'slots' { $v = [Probe]::Slots() } 'text' { $v = (Box).Current.Value } 'clear' { (Box).SetValue(''); $v = 1 } } } catch { $v = "$_" }
+  try { switch ($c.cmd) { 'at' { $v = [Probe]::At() } 'put' { $v = [Probe]::SetCursorPos($c.x, $c.y) } 'dpi' { $v = [Probe]::Dpi($c.pid) } 'accel' { $v = [Probe]::Accel() } 'slots' { $v = [Probe]::Slots() } } } catch { $v = "$_" }
   [Console]::Out.WriteLine((@{ type = 'answer'; v = $v } | ConvertTo-Json -Compress)) }
 `);
   const h = talk(spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }));
@@ -212,7 +211,7 @@ while (($l = [Console]::In.ReadLine()) -ne $null) { $c = $l | ConvertFrom-Json; 
   return h;
 }
 
-async function live(name, start, dir, probe) {
+async function live(name, start, dir, probe, box) {
   const pad = new Pad(dir, name);
   const h = talk(start({ ...process.env, CD_FAKEPAD: pad.file, CD_FAKEPAD_LOG: pad.log }));
   const r = { messages: {} };
@@ -239,24 +238,24 @@ async function live(name, start, dir, probe) {
   // How often does it look at the controller?
   await sleep(500); let from = pad.mark(); await sleep(6000); r.idleStep = pad.steps(from);
   h.send({ cmd: 'stream', value: true }); await sleep(300); from = pad.mark(); await sleep(6000); r.streamStep = pad.steps(from); h.send({ cmd: 'stream', value: false });
-  // Working a real window: Notepad stands in for Discord, then for a game.
-  await h.ask({ cmd: 'app', names: ['notepad.exe'], drive: true }, 'log');
+  // Working a real window: a text box stands in for Discord, then for a game.
+  await h.ask({ cmd: 'app', names: [box.name], drive: true }, 'log');
   const w = await h.ask({ cmd: 'appwin', id: 1 });
   await h.ask({ cmd: 'appfront', window: '0', max: true, force: true, id: 2 });
-  await probe.v({ cmd: 'clear' });
+  await box.clear();
   const travel = async (s, seconds) => { pad.set({}); await sleep(300); await probe.v({ cmd: 'put', x: 200, y: 200 }); await sleep(150); const mark = pad.mark(); const a = (await probe.v({ cmd: 'at' })).split(',').map(Number); const t = performance.now(); pad.set(s); await sleep(seconds * 1000); pad.set({}); const secs = (performance.now() - t) / 1000; await sleep(200); const b = (await probe.v({ cmd: 'at' })).split(',').map(Number); return { x: Math.round((b[0] - a[0]) / secs), y: Math.round((b[1] - a[1]) / secs), step: pad.steps(mark).mean }; };
   r.appSlow = await travel({ lx: 14000 }, 4); r.appFast = await travel({ lx: 24000, ly: -20000 }, 1.5);
   pad.set({}); await sleep(200);
   await h.ask({ cmd: 'app', names: [], drive: false }, 'log');
   const binds = [[B.a, 0x41], [B.b, 0x42], [B.x, 0xA0], [B.lsUp, 0x43], [B.rt, 0x0D]];
-  r.mapSaid = (await h.ask({ cmd: 'map', on: true, dirs: [], paths: [], names: ['notepad.exe'], bits: binds.map((b) => b[0]), codes: binds.map((b) => b[1]), mouseLeft: false, mouseRight: true, diagLeft: false, diagRight: false, shot: true }, 'log') || {}).message;
+  r.mapSaid = (await h.ask({ cmd: 'map', on: true, dirs: [], paths: [], names: [box.name], bits: binds.map((b) => b[0]), codes: binds.map((b) => b[1]), mouseLeft: false, mouseRight: true, diagLeft: false, diagRight: false, shot: true }, 'log') || {}).message;
   await h.ask({ cmd: 'focus', value: w && w.window, force: true }, 'focused');
-  await probe.v({ cmd: 'clear' }); await sleep(300);
+  await box.clear(); await sleep(300);
   for (const s of [{ raw: B.a }, {}, { raw: B.b }, {}, { raw: B.x }, { raw: B.x | B.a }, { raw: B.x }, {}, { ly: 30000 }, {}, { rt: 255 }, {}, { raw: B.a }, {}]) { pad.set(s); await sleep(200); }
-  r.typed = await probe.v({ cmd: 'text' });
+  r.typed = box.text();
   r.mapFast = await travel({ rx: 24000 }, 1.5);
   // A key still held when Couch Deck goes away.
-  await probe.v({ cmd: 'clear' });
+  await box.clear();
   pad.set({ raw: B.x }); await sleep(300);
   h.p.stdin.end();
   await Promise.race([new Promise((ok) => h.p.once('exit', ok)), sleep(4000)]); h.p.kill();
@@ -275,19 +274,19 @@ async function live(name, start, dir, probe) {
   fs.writeFileSync(ps1, `\ufeffAdd-Type -Namespace T -Name L -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);'\n[T.L]::LoadLibrary('${fake}') | Out-Null\n${winhelper.PS}`, 'utf8');
   const probe = startProbe(dir); await probe.ready;
   console.log('empty controller slots (Windows\' answer and time for one):', await probe.v({ cmd: 'slots' }), ' pointer acceleration:', await probe.v({ cmd: 'accel' }));
-  const notepad = spawn('notepad.exe', [], { stdio: 'ignore' }); await sleep(3000);
+  const box = await require('./typebox').open(dir);
   const opts = (env) => ({ env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const ps = await live('ps', (env) => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], opts(env)), dir, probe);
-  const rs = await live('native', (env) => spawn(copy, [], opts(env)), dir, probe);
+  const ps = await live('ps', (env) => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1], opts(env)), dir, probe, box);
+  const rs = await live('native', (env) => spawn(copy, [], opts(env)), dir, probe, box);
   for (const k of Object.keys(ps.messages)) check(JSON.stringify(ps.messages[k]) === JSON.stringify(rs.messages[k]), `${k}: ${JSON.stringify(ps.messages[k])}${JSON.stringify(ps.messages[k]) === JSON.stringify(rs.messages[k]) ? '' : `\n     native ${JSON.stringify(rs.messages[k])}`}`);
   const near = (a, b, part) => Math.abs(a - b) <= Math.max(3, Math.abs(a) * part);
   const f = (s) => `${s.mean.toFixed(1)} ms (median ${s.median.toFixed(1)}, ${s.n})`;
   console.log(`time between looks at the pad, idle:  PowerShell ${f(ps.idleStep)}, native ${f(rs.idleStep)}`);
   check(near(ps.streamStep.mean, rs.streamStep.mean, 0.1), `time between looks, quick menu open: PowerShell ${f(ps.streamStep)}, native ${f(rs.streamStep)}`);
   for (const k of ['appSlow', 'appFast', 'mapFast']) check(near(ps[k].x, rs[k].x, 0.12) && near(ps[k].y, rs[k].y, 0.12) && Math.abs(ps[k].x) > 20, `pointer speed ${k}, pixels a second: PowerShell ${ps[k].x},${ps[k].y} (step ${ps[k].step.toFixed(1)} ms), native ${rs[k].x},${rs[k].y} (step ${rs[k].step.toFixed(1)} ms)`);
-  check(ps.typed === rs.typed && /aba?/i.test(String(ps.typed)), `keys in Notepad: PowerShell ${JSON.stringify(ps.typed)}, native ${JSON.stringify(rs.typed)}`);
+  check(ps.typed === rs.typed && ps.typed === 'abAc\r\na', `keys in a text box: PowerShell ${JSON.stringify(ps.typed)}, native ${JSON.stringify(rs.typed)}`);
   check(ps.mapSaid === rs.mapSaid, `mapping log line: ${ps.mapSaid} / ${rs.mapSaid}`);
   check(ps.dpi === rs.dpi, `screen scaling awareness (0 none, 1 system, 2 per screen): PowerShell ${ps.dpi}, native ${rs.dpi}`);
-  notepad.kill(); probe.p.kill();
+  box.close(); probe.p.kill();
   process.exit(failed ? 1 : 0);
 })();

@@ -84,14 +84,15 @@ fn children(k: &Key) -> Vec<String> {
         list.push(String::from_utf16_lossy(&name[..n as usize]));
     }
 }
-fn tree(k: &Key, full: &str, out: &mut String) {
+/// Every key below it, the empty ones too; the top one only when it has values.
+fn tree(k: &Key, full: &str, top: bool, out: &mut String) {
     let vals = values(k, None);
-    if !vals.is_empty() {
+    if !top || !vals.is_empty() {
         *out += &format!("\r\n{full}\r\n{vals}");
     }
     for c in children(k) {
         if let Some(sub) = open(k.0, &c) {
-            tree(&sub, &format!("{full}\\{c}"), out);
+            tree(&sub, &format!("{full}\\{c}"), false, out);
         }
     }
 }
@@ -107,7 +108,7 @@ pub fn query(args: &[String]) -> Option<String> {
     let full = format!("{top}\\{rest}");
     let mut out = String::new();
     match args.get(2).map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("/s") => tree(&k, &full, &mut out),
+        Some("/s") => tree(&k, &full, true, &mut out),
         Some(how @ ("/v" | "/ve")) => {
             let vals = values(&k, Some(if how == "/v" { args.get(3)? } else { "" }));
             if vals.is_empty() {
