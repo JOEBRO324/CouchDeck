@@ -60,7 +60,7 @@ pub fn post(f: impl FnOnce(&mut App) + Send + 'static) {
     wake();
 }
 thread_local!(static SOON: std::cell::RefCell<VecDeque<Box<dyn FnOnce(&mut App)>>> = const { std::cell::RefCell::new(VecDeque::new()) });
-/// The same from the menus' own thread, for things that can't leave it.
+/// The same from the menus' own thread, for things that can't leave it. These say themselves when the screen changes.
 pub fn soon(f: impl FnOnce(&mut App) + 'static) {
     SOON.with(|s| s.borrow_mut().push_back(Box::new(f)));
     wake();
@@ -68,14 +68,12 @@ pub fn soon(f: impl FnOnce(&mut App) + 'static) {
 fn run_jobs(a: &mut App) -> bool {
     let mut any = false;
     loop {
-        let here = SOON.with(|s| s.borrow_mut().pop_front());
-        let j: Box<dyn FnOnce(&mut App)> = match here {
-            Some(j) => j,
-            None => match JOBS.lock().unwrap().pop_front() {
-                Some(j) => j,
-                None => return any,
-            },
-        };
+        if let Some(j) = SOON.with(|s| s.borrow_mut().pop_front()) {
+            j(a);
+            any = true;
+            continue;
+        }
+        let Some(j) = JOBS.lock().unwrap().pop_front() else { return any };
         j(a);
         a.dirty = true;
         any = true;

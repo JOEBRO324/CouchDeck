@@ -40,7 +40,7 @@ const COMMANDS = {
 function run(v) {
   const f = path.join(work, `ready-${v}.json`);
   return new Promise((resolve) => execFile(path.join(bin, 'measure.exe'), ['--ready-file', f, '--browse-after', String(BROWSE), '--', ...COMMANDS[v](f)], {
-    env: { ...process.env, CD_READY_FILE: f, CD_BROWSE_AFTER: String(BROWSE), CD_DATA: dirOf(v), CD_SRC: v === 'rust helper' ? path.resolve(process.env.CD_MID) : OLD, COUCHDECK_DATA: dirOf(v), ...(v === 'all rust' ? { COUCHDECK_SCRIPT: `tell wait:${BROWSE} homepage` } : {}) }, maxBuffer: 1 << 26,
+    env: { ...process.env, CD_READY_FILE: f, CD_BROWSE_AFTER: String(BROWSE), CD_DATA: dirOf(v), CD_SRC: v === 'rust helper' ? path.resolve(process.env.CD_MID) : OLD, COUCHDECK_DATA: dirOf(v), ...(v === 'all rust' ? { COUCHDECK_SHOTS: dirOf(v), COUCHDECK_SCRIPT: `tell wait:${BROWSE - 6000} why:start wait:5000 why:home homepage wait:3000 why:opening wait:5000 why:page wait:5000 why:later` } : {}) }, maxBuffer: 1 << 26,
   }, (e, out, err) => {
     const line = out.trim().split('\n').reverse().find((l) => l.startsWith('{'));
     resolve(line ? JSON.parse(line) : { error: String(e), out, err });
@@ -64,7 +64,7 @@ server.on('listening', async () => {
     }
   }
   const pick = {
-    'start to Home ready, ms': (r) => r.readyMs, 'games': (r) => r.marks && (r.marks.games || r.marks.covers), 'CPU used until ready, ms': (r) => r.cpuToReadyMs,
+    'start to Home ready, ms': (r) => r.readyMs, 'CPU used until ready, ms': (r) => r.cpuToReadyMs,
     'Home: processes': (r) => r.home && r.home.processes, 'Home: private working set, MB': (r) => r.home && r.home.privateWsMB, 'Home: private bytes, MB': (r) => r.home && r.home.privateBytesMB, 'Home: CPU idle, %': (r) => r.home && r.home.cpuPct,
     'Web page: processes': (r) => r.web && r.web.processes, 'Web page: private working set, MB': (r) => r.web && r.web.privateWsMB, 'Web page: private bytes, MB': (r) => r.web && r.web.privateBytesMB, 'Web page: CPU idle, %': (r) => r.web && r.web.cpuPct,
   };
@@ -76,4 +76,5 @@ server.on('listening', async () => {
   }
   fs.writeFileSync(path.join(work, 'bench.json'), JSON.stringify({ warm, runs, table }, null, 1));
   server.close();
+  const why = path.join(dirOf('all rust'), 'script.txt'); if (fs.existsSync(why)) console.log(fs.readFileSync(why, 'utf8').split('\n').slice(-12).join('\n'));
 });

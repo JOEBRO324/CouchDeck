@@ -13,6 +13,9 @@ function Show-Picture($f, $name) {
   "=====PICTURE $name"; for ($k = 0; $k -lt $t.Length; $k += 4000) { $t.Substring($k, [Math]::Min(4000, $t.Length - $k)) }; "=====END"
   $g.Dispose(); $b.Dispose(); $i.Dispose()
 }
+# the test machine's own windows step aside: a key press meant for the front window would stop its console, and all of it
+Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); }'
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "window: $($_.ProcessName) '$($_.MainWindowTitle)'"; [void][W]::ShowWindow($_.MainWindowHandle, 0) }
 $web = Start-Process python -ArgumentList (Join-Path $PSScriptRoot 'serve.py'), 8801 -PassThru -WindowStyle Hidden
 # a second site with a name of its own, and a small program that stands in for a game
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 news.couchdeck.example"

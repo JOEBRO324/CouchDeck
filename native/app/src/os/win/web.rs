@@ -356,7 +356,10 @@ impl Page {
         let h = ExecuteScriptCompletedHandler::create(Box::new(move |_, s| {
             if let Some(t) = then {
                 let v = serde_json::from_str(&s).unwrap_or(Value::Null);
-                crate::soon(move |a| t(a, v));
+                crate::soon(move |a| {
+                    t(a, v);
+                    a.dirty = true
+                });
             }
             Ok(())
         }));
@@ -427,7 +430,10 @@ impl Inner {
         let h = ExecuteScriptCompletedHandler::create(Box::new(move |_, s| {
             if let Some(t) = then {
                 let v = serde_json::from_str(&s).unwrap_or(Value::Null);
-                crate::soon(move |a| t(a, v));
+                crate::soon(move |a| {
+                    t(a, v);
+                    a.dirty = true
+                });
             }
             Ok(())
         }));

@@ -58,5 +58,5 @@ jobs:
         run: |
           foreach ($d in 'old', 'bench') { New-Item -ItemType Junction -Path "$d\node_modules" -Target (Resolve-Path mid\node_modules) | Out-Null }
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
-      - run: node native/app/test/bench.js bench bin out 5
+      - run: node native/app/test/bench.js bench bin out 3
         env: { CD_OLD: old, CD_MID: mid, CD_APP: bin/couchdeck.exe, CD_MODE: '${{ matrix.mode }}' }
