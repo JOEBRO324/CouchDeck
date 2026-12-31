@@ -20,7 +20,8 @@ pub fn ask(kind: &str, app: &str, _dir: &Path) -> &'static str {
         return "busy";
     }
     os::guard_off();
-    os::box_drive(Some(kind == "install"));
+    let name = steam_status(app).map_or(String::new(), |s| s.0);
+    os::box_drive(Some(&name));
     let r = wait(kind, app);
     os::box_drive(None);
     UP.store(false, Ordering::Relaxed);

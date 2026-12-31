@@ -1738,6 +1738,11 @@ impl App {
         self.discord["mode"].as_bool() == Some(true)
     }
 
+    /// The controller works the page itself now: its pointer, scrolling and keys.
+    pub fn page_has_pad(&self) -> bool {
+        self.view == View::Browser && self.br_focus == BrFocus::Page && self.over.is_none() && self.osk.is_none() && !self.br.on_start() && !self.idle.on && !self.quick.float
+    }
+
     // ---------- the window ----------
     pub fn window_focus(&mut self, on: bool) {
         self.focused = on;

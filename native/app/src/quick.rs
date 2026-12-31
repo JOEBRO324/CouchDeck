@@ -131,7 +131,7 @@ impl App {
     pub fn quick_gone(&mut self) {
         if self.bt.open {
             self.bt.open = false;
-            crate::os::bluetooth(bt::Do::Back);
+            crate::btflow::act(self, bt::Do::Back);
         }
         self.quick.mode = Mode::Main;
     }
@@ -235,7 +235,7 @@ impl App {
                         a.bt.ask.clear();
                         a.quick.mode = Mode::Bt;
                         a.focus.remove(&a.ql());
-                        crate::os::bluetooth_open(true);
+                        crate::btflow::open(a);
                         a.dirty = true;
                     }).value(if self.bt.radio == "off" { "Bluetooth off" } else { "" }).icon(Icon::Bluetooth));
                 }
@@ -380,6 +380,7 @@ impl App {
             self.quick.mute = m;
         }
         if let Some(o) = outputs {
+            crate::btflow::outputs(self, &o.iter().map(|o| (o.id.clone(), o.name.clone(), o.on)).collect::<Vec<_>>());
             self.quick.outputs = o;
         }
         if self.quick.float || self.over == Some(Over::Quick) {
@@ -391,7 +392,7 @@ impl App {
         match &d {
             Back => {
                 self.bt.open = false;
-                crate::os::bluetooth(Back);
+                crate::btflow::act(self, Back);
                 return self.quick_mode(Mode::Main, "bt");
             }
             None => return,
@@ -400,11 +401,11 @@ impl App {
             Output(i, _) => {
                 let i = i.clone();
                 self.play_on(&i);
-                crate::os::bluetooth(Dismiss);
+                crate::btflow::act(self, Dismiss);
             }
             d => {
                 self.bt.ask.clear();
-                crate::os::bluetooth(d.clone());
+                crate::btflow::act(self, d.clone());
             }
         }
         self.focus.remove(&self.ql());

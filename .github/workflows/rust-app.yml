@@ -1,0 +1,37 @@
+# Couch Deck in Rust (native/app): builds it on Windows, looks at its screens and measures it. It never publishes anything.
+name: Rust app
+on:
+  push:
+    branches: [rust-app]
+    paths: [native/app/**, .github/workflows/rust-app.yml]
+permissions:
+  contents: read
+concurrency:
+  group: rust-app
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/app/target
+          key: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: rust-app-${{ hashFiles('native/app/Cargo.lock') }}-
+      - run: cargo build --release
+        working-directory: native/app
+      - run: cargo test --release
+        working-directory: native/app
+        continue-on-error: true
+      - shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
+          python -m pip install -q pillow
+          python native/app/test/make_art.py "$env:RUNNER_TEMP\art"
+          "Program: $([math]::Round((Get-Item native/app/target/release/couchdeck.exe).Length / 1MB, 1)) MB"
+      - shell: pwsh
+        run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/release/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"

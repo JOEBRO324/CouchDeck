@@ -8,6 +8,13 @@ mod win;
 #[cfg(windows)]
 pub use win::*;
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod keys;
+#[cfg(test)]
+mod keys_tests;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod xml;
+
 /// What the controller does outside Couch Deck.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Watch {

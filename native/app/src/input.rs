@@ -59,6 +59,10 @@ impl Presses {
     pub fn restart(&mut self) {
         self.active = false;
     }
+    /// Something's held that will repeat.
+    pub fn holding(&self) -> bool {
+        self.active && self.held.iter().any(|h| h.is_some())
+    }
     pub fn read(&mut self, p: &Pad, t: f64, out: &mut Vec<(Btn, bool)>) {
         let dir = if self.stick_free || (p.lx.abs() <= 0.5 && p.ly.abs() <= 0.5) {
             None

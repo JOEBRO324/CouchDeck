@@ -26,6 +26,7 @@ pub struct Gpu {
     pub ctx: ID3D11DeviceContext,
     /// No graphics card Windows can use: everything is drawn by the processor.
     pub software: bool,
+    pub name: String,
     quad: (ID3D11VertexShader, ID3D11PixelShader),
     full: ID3D11VertexShader,
     amb: ID3D11PixelShader,
@@ -68,13 +69,19 @@ macro_rules! code { ($n:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/
 macro_rules! text { ($n:literal) => { include_str!(concat!("../../shaders/", $n)) } }
 
 impl Gpu {
-    pub fn new() -> Result<Gpu> {
+    pub fn new(video: bool) -> Result<Gpu> {
         unsafe {
             let (mut dev, mut ctx) = (None, None);
             let mut software = false;
+            let mut name = String::new();
             let levels = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
-            let mut make = |kind, dev: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| {
-                D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&levels), D3D11_SDK_VERSION, Some(dev), None, Some(ctx))
+            let make = |kind, dev: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| {
+                let one = |f, dev: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| D3D11CreateDevice(None, kind, HMODULE::default(), f, Some(&levels), D3D11_SDK_VERSION, Some(dev), None, Some(ctx));
+                // video: for the intro
+                if video && one(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, dev, ctx).is_ok() {
+                    return Ok(());
+                }
+                one(D3D11_CREATE_DEVICE_BGRA_SUPPORT, dev, ctx)
             };
             if make(D3D_DRIVER_TYPE_HARDWARE, &mut dev, &mut ctx).is_err() {
                 software = true;
@@ -85,6 +92,7 @@ impl Gpu {
                 let _ = d.SetMaximumFrameLatency(1);
                 if let Ok(desc) = d.GetAdapter().and_then(|a| a.GetDesc()) {
                     software |= desc.VendorId == 0x1414 && desc.DeviceId == 0x8c;
+                    name = String::from_utf16_lossy(&desc.Description[..desc.Description.iter().position(|c| *c == 0).unwrap_or(128)]);
                 }
             }
             let pre = text!("prelude.hlsl");
@@ -151,6 +159,7 @@ impl Gpu {
                 ambient: None,
                 out: None,
                 software,
+                name,
                 dev,
                 ctx,
             };

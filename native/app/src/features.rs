@@ -277,7 +277,7 @@ pub fn start(a: &mut App) {
     });
     // is there Bluetooth at all? In Extreme that waits until the quick menu asks
     if !a.extreme() {
-        a.after(45000.0, |_| os::bluetooth_open(false));
+        a.after(45000.0, crate::btflow::check);
     }
     follow_steam();
 }

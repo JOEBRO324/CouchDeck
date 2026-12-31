@@ -291,7 +291,13 @@ impl Screen {
         Screen { scene: Scene::default(), text: None }
     }
     /// Draws the menus (or the quick menu in its own window) at this size in pixels.
+    #[cfg(not(windows))]
     pub fn frame(&mut self, a: &mut crate::app::App, b: &mut dyn Backend, img: &mut Images, w: u32, h: u32, float: bool) {
+        self.build(a, b, img, w, h, float);
+        b.draw(&self.scene);
+    }
+    /// The same without drawing it yet.
+    pub fn build(&mut self, a: &mut crate::app::App, b: &mut dyn Backend, img: &mut Images, w: u32, h: u32, float: bool) {
         let rem = unit(w as f32, h as f32);
         for _ in 0..2 {
             let t = self.text.get_or_insert_with(|| Text::new(b));
@@ -302,6 +308,5 @@ impl Screen {
                 break;
             }
         }
-        b.draw(&self.scene);
     }
 }

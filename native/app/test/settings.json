@@ -1,0 +1,89 @@
+{
+ "searchEngine": "google",
+ "performanceMode": false,
+ "extremePerformance": false,
+ "theme": "midnight",
+ "discordPresence": true,
+ "quickMenuMode": "overlay",
+ "animatedBackground": true,
+ "hiddenSources": [],
+ "sounds": true,
+ "showDemoGames": true,
+ "adBlock": true,
+ "startWithWindows": false,
+ "consoleStart": false,
+ "desktopShortcut": true,
+ "introAnimation": true,
+ "minimizeOnLaunch": true,
+ "homePage": "https://www.google.com",
+ "steamStream": true,
+ "webShortcuts": [
+  {
+   "name": "YouTube",
+   "url": "https://www.youtube.com/tv",
+   "color": "#ff3d3d"
+  },
+  {
+   "name": "Twitch",
+   "url": "https://www.twitch.tv",
+   "color": "#9147ff"
+  },
+  {
+   "name": "Reddit",
+   "url": "https://www.reddit.com",
+   "color": "#ff5700"
+  },
+  {
+   "name": "Discord",
+   "url": "https://discord.com/app",
+   "color": "#5865f2"
+  },
+  {
+   "name": "GitHub",
+   "url": "https://github.com",
+   "color": "#3fb950"
+  },
+  {
+   "name": "Wikipedia",
+   "url": "https://en.wikipedia.org",
+   "color": "#8899aa"
+  }
+ ],
+ "recent": {},
+ "playtime": {},
+ "playtimeExtra": {},
+ "favorites": [
+  "steam:1002",
+  "gog:1015",
+  "steam:1006"
+ ],
+ "padMaps": {},
+ "shelves": [
+  {
+   "id": "s1",
+   "name": "Couch co-op",
+   "games": [
+    "steam:1002",
+    "steam:1009",
+    "xbox:1016"
+   ]
+  }
+ ],
+ "libSort": "name",
+ "idleMinutes": 5,
+ "idle": {
+  "style": "clock",
+  "date": true
+ },
+ "friendsStrip": true,
+ "steamApiKey": "",
+ "screenshotCombo": true,
+ "discordSection": true,
+ "discordOpens": "app",
+ "discordController": true,
+ "discordPath": "",
+ "bugReportTo": "github",
+ "bugReportFolder": "",
+ "sitePermissions": {},
+ "setupDone": true
+}

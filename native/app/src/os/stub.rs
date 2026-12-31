@@ -46,7 +46,7 @@ pub fn steam_active() -> (bool, bool) {
 pub fn steam_box() -> BoxIs {
     BoxIs::NotYet
 }
-pub fn box_drive(_: Option<bool>) {}
+pub fn box_drive(_: Option<&str>) {}
 pub fn minimize() {}
 pub fn come_forward() {}
 pub fn focus_window(_: isize) {}
@@ -124,15 +124,6 @@ pub fn ask_battery() {}
 pub fn set_mute(_: bool) {}
 pub fn set_volume(_: f32) {}
 pub fn play_on(_: &str) {}
-pub fn bluetooth(_: crate::bt::Do) {}
-pub fn bluetooth_open(_: bool) {
-    crate::post(|a| a.bt_news(crate::bt::State {
-        radio: "on".into(),
-        found: vec![crate::bt::Dev { id: "1".into(), name: "Xbox Wireless Controller".into(), kind: "controller".into(), connected: false }],
-        paired: vec![crate::bt::Dev { id: "2".into(), name: "Living Room Speaker".into(), kind: "speaker".into(), connected: true }],
-        ..Default::default()
-    }));
-}
 pub fn play(_: crate::sound::Snd) {}
 pub fn intro_frame() -> IntroFrame {
     IntroFrame::Over

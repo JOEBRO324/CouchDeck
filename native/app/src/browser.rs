@@ -51,6 +51,8 @@ impl Browser {
         Browser { tabs: vec![], active: None, fullscreen: false, zoom: 1.0, dir: dir.into(), test, next: 1, ctl: Ctl::Cursor }
     }
     /// Nothing is open: the start screen, with no page behind it.
+    /// Couch Deck is closing.
+    pub fn close_all(&mut self) {}
     pub fn on_start(&self) -> bool {
         self.active.is_none()
     }

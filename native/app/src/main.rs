@@ -6,6 +6,7 @@ mod anim;
 mod app;
 mod browser;
 mod bt;
+mod btflow;
 mod bugreport;
 mod clock;
 mod discordapp;

@@ -1,0 +1,4 @@
+# name | settings | presses
+midnight | theme="midnight" | ready:first wait:1500 settle ready:all wait:900 shot:home right right shot:home2 rb wait:700 shot:library down down wait:600 a wait:600 shot:details b guide wait:600 shot:quick
+crimson | theme="crimson" performanceMode=true | settle wait:900 shot:home rb rb wait:800 shot:browser rb rb wait:600 shot:settings
+intro | introAnimation=true | wait:2500 shot:intro1 wait:4000 shot:intro2 wait:5500 shot:after
