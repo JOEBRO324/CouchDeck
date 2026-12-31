@@ -735,12 +735,24 @@ fn say_site(u: &str) -> String {
     let h = host(u);
     if h.is_empty() { "a blank page".into() } else { h }
 }
+/// What pages said since the last look, for the test runs.
+pub static HEARD: std::sync::Mutex<std::collections::BTreeMap<String, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 /// Something happened in a tab's page.
 pub fn event(a: &mut App, id: u64, e: PageEv) {
+    if std::env::var_os("COUCHDECK_SCRIPT").is_some() {
+        let n = match &e {
+            PageEv::Msg(m) => m["ch"].as_str().unwrap_or("?").to_string(),
+            PageEv::Focused => "focus".into(),
+            PageEv::Title(_) => "title".into(),
+            PageEv::Loading(on) => format!("loading {on}"),
+            _ => "other".into(),
+        };
+        *HEARD.lock().unwrap().entry(n).or_default() += 1;
+    }
     if a.br.tab(id).is_none() {
         return;
     }
-    a.dirty = true;
+    a.dirty |= !matches!(&e, PageEv::Msg(m) if matches!(m["ch"].as_str(), Some("pad:alive" | "page:input" | "ads:names" | "page:hide-pointer" | "page:mini-cursor")));
     let mine = a.br.active == Some(id);
     match e {
         PageEv::Failed(why) => {

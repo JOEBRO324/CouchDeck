@@ -31,6 +31,7 @@ jobs:
           python native/app/test/make_art.py "$env:RUNNER_TEMP\art"
           "Program: $([math]::Round((Get-Item native/app/target/ci/couchdeck.exe).Length / 1MB, 1)) MB"
       - shell: pwsh
+        timeout-minutes: 9
         run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/ci/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
   tests:
     runs-on: windows-latest

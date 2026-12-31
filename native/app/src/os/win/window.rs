@@ -13,6 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Not the whole screen: F11, or asked for at the start.
 static IN_WINDOW: AtomicBool = AtomicBool::new(false);
+thread_local!(static PAINTS: Cell<u32> = const { Cell::new(0) });
 
 enum E {
     Focus(bool),
@@ -77,6 +78,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let _ = ValidateRect(Some(h), None);
+            PAINTS.set(PAINTS.get() + 1);
             push(E::Size);
             return LRESULT(0);
         }
@@ -217,6 +219,9 @@ struct Main {
     unseen: Option<f64>,
     script: Option<Script>,
     frames: u64,
+    /// what the screen was drawn for, for the test runs
+    why: [u32; 8],
+    loops: u32,
 }
 fn now() -> f64 {
     crate::uptime().as_secs_f64() * 1000.0
@@ -306,7 +311,7 @@ pub fn run() {
         let img = Images::new(&dir);
         let mut m = Main {
             a, win, g, s, u: ui::Screen::new(), img, float: None, size, presses: Presses::default(), queue: VecDeque::new(), page_presses: Presses::default(), unheard: vec![], drawn: 0.0, blink_at: 0.0, minute: 0, idle_at: 0.0, unseen: None,
-            script: Script::from_env(), frames: 0,
+            script: Script::from_env(), frames: 0, why: [0; 8], loops: 0,
         };
         m.draw();
         let _ = ShowWindow(win, SW_SHOW);
@@ -352,6 +357,7 @@ impl Main {
                 self.a.button(b, again);
             }
             self.every_so_often();
+            self.loops += 1;
             if self.a.quit {
                 return;
             }
@@ -620,6 +626,9 @@ impl Main {
         let background = a.background_moves();
         let due = a.dirty || a.an.moving || cursor || a.intro.on || a.blink && a.now >= self.blink_at || background && since >= 32.0;
         if due && !hidden && !(slow && since < 500.0) {
+            for (i, on) in [a.dirty, a.an.moving, cursor, a.intro.on, a.blink && a.now >= self.blink_at, background, new, self.img.fading()].into_iter().enumerate() {
+                self.why[i] += on as u32;
+            }
             a.an.moving = false;
             self.draw();
         }
@@ -891,6 +900,11 @@ impl Main {
                         let _ = writeln!(f, "js {q}\n   = {r}");
                     }
                 });
+            }
+            "why" => {
+                let w = std::mem::take(&mut self.why);
+                let paints = PAINTS.replace(0);
+                say(format!("{v}: {} rounds, {} painted by Windows; drawn for: changed {}, moving {}, pointer {}, intro {}, blinking {}, background {}, pictures {} and {}. {:?}", std::mem::take(&mut self.loops), paints, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], std::mem::take(&mut *crate::browser::HEARD.lock().unwrap())))
             }
             "xbox" => self.a.guide(),
             "xboxhold" => self.a.guide_held(),
