@@ -20,7 +20,7 @@ pub fn defaults() -> Map<String, Value> {
         ],
         "recent": {}, "playtime": {}, "playtimeExtra": {}, "favorites": [], "padMaps": {}, "shelves": [], "libSort": "name",
         "idleMinutes": 5, "idle": { "style": "clock", "date": true }, "friendsStrip": true, "steamApiKey": "", "screenshotCombo": true,
-        "discordSection": true, "discordOpens": "app", "discordController": true, "discordPath": "", "bugReportTo": "github",
+        "discordSection": true, "discordOpens": "app", "discordController": true, "discordAppPath": "", "bugReportTo": "github",
         "bugReportFolder": "", "sitePermissions": {}, "setupDone": false
     })
     .as_object()
@@ -53,6 +53,25 @@ impl Settings {
         let mut v = clean(saved);
         if had && !v["setupDone"].as_bool().unwrap_or(false) && read_json(&file).map_or(true, |j| j.get("setupDone").is_none()) {
             v["setupDone"] = json!(true); // first-time setup is for new installs only
+        }
+        // from older versions: a Discord tile on Home (once), and no Wikipedia tile nobody asked for
+        if had && v.get("discordTile") != Some(&json!(true)) {
+            if let Some(l) = v.get_mut("webShortcuts").and_then(|l| l.as_array_mut()) {
+                if !l.iter().any(|w| w["url"].as_str().is_some_and(|u| u.to_lowercase().contains("discord.com"))) {
+                    l.push(json!({ "name": "Discord", "url": "https://discord.com/app", "color": "#5865f2" }));
+                }
+            }
+            v.insert("discordTile".into(), json!(true));
+        }
+        if had && v.get("tilesV2") != Some(&json!(true)) {
+            if let Some(l) = v.get_mut("webShortcuts").and_then(|l| l.as_array_mut()) {
+                l.retain(|w| w["url"] != "https://www.wikipedia.org");
+            }
+            v.insert("tilesV2".into(), json!(true));
+        }
+        if !had {
+            v.insert("discordTile".into(), json!(true));
+            v.insert("tilesV2".into(), json!(true));
         }
         Settings { v, file }
     }

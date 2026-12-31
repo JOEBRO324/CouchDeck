@@ -539,16 +539,20 @@ impl Browser {
     }
 
     // ---------- settings ----------
-    pub fn set_adblock(&mut self, on: bool) {
+    /// How many YouTube pages it loaded again.
+    pub fn set_adblock(&mut self, on: bool) -> usize {
         block::turn(on);
+        let mut n = 0;
         for t in &self.tabs {
             if let Some(p) = self.page(t.id) {
                 p.ads_changed();
                 if block::youtube(&t.url) {
                     p.reload();
+                    n += 1;
                 }
             }
         }
+        n
     }
     pub fn set_perf(&mut self, p: Perf) {
         self.lite = p != Perf::Off;
@@ -558,6 +562,10 @@ impl Browser {
                 self.pop_in(id);
             }
             self.close_discord();
+            let ids: Vec<u64> = self.tabs.iter().filter(|t| Some(t.id) != self.active && self.page(t.id).is_some_and(|p| !p.audible())).map(|t| t.id).collect();
+            for id in ids {
+                self.sleep(id);
+            }
         }
     }
     pub fn set_permissions(&mut self, v: Value) {

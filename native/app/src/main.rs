@@ -97,6 +97,7 @@ pub fn uptime() -> Duration {
 }
 
 fn main() {
+    block::only_fetching();
     began();
     #[cfg(not(windows))]
     testing::run();

@@ -58,7 +58,7 @@ vec4 ambient(vec2 px, vec2 res, vec4 st, vec4 a1, vec4 a2, vec4 a3) {
 
   if (style < 0.5) { // Midnight: northern lights, stars, now and then a shooting star
     if (moving) {
-      float s = stars(P, 9.0, 0.5, t) + stars(P + 31.0, 5.0, 0.25, t * 1.3) * 0.7;
+      float s = stars(P, 9.0, 0.5, t) * 1.15 + stars(P + 31.0, 5.0, 0.25, t * 1.3) * 0.85;
       o = over(o, vec3(0.88, 0.92, 1.0), s * 0.9);
       float x = P.x / W;
       float n = noise(vec2(x * 3.0 + t * 0.05, t * 0.07));
@@ -89,6 +89,8 @@ vec4 ambient(vec2 px, vec2 res, vec4 st, vec4 a1, vec4 a2, vec4 a3) {
     float ang = atan2(q.y, q.x) + a + 0.8 * sin(length(q) * 0.03 + a);
     float r = saturate(1.0 - length(q) / (0.62 * W));
     vec3 c = 0.55 + 0.4 * cos(ang + vec3(2.6, 4.4, 0.3));
+    // the colours meet in the middle: there they blend into one
+    c = mix(vec3(0.5, 0.52, 0.72), c, smoothstep(2.0, 46.0, length(q)));
     o = over(o, c, 0.5 * r);
   } else if (style < 3.5 && style > 2.5) { // Paper: light from a window, a little dust
     if (moving) {
@@ -247,7 +249,7 @@ vec4 ambient(vec2 px, vec2 res, vec4 st, vec4 a1, vec4 a2, vec4 a3) {
         vec2 bit = floor(in_);
         float on = bit.x < 4.0 && bit.y < 5.0 && hash2(cell * 1.7 + bit * 3.1 + flip_ * 0.37) > 0.5 ? 1.0 : 0.0;
         float bright = back < 2.6 ? 1.0 : 0.5 * (1.0 - back / len);
-        o = over(o, back < 2.6 ? vec3(0.82, 1.0, 0.86) : vec3(0.2, 1.0, 0.4), on * bright * (0.35 + 0.5 * h));
+        o = over(o, back < 2.6 ? vec3(0.82, 1.0, 0.86) : vec3(0.2, 1.0, 0.4), on * bright * (0.2 + 0.28 * h));
       }
     }
   }

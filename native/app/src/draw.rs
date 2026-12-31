@@ -459,7 +459,7 @@ impl App {
         g.shift(0.0, -0.5 * lit, 1.0);
         g.zoom(r, 1.0 + 0.07 * lit);
         if !g.perf {
-            g.add(shape(r.off(0.0, 0.5 + 0.4 * lit)).corners(th.card).glow(BLACK.a(if th.light { 0.22 } else { 0.42 } + 0.1 * lit), 1.5 + 0.7 * lit, -0.2));
+            g.add(shape(r.off(0.0, 0.5 + 0.4 * lit)).corners(th.card).drop(BLACK.a(if th.light { 0.22 } else { 0.42 } + 0.1 * lit), 1.5 + 0.7 * lit, -0.2));
             if lit > 0.01 {
                 g.add(shape(r).corners(th.card).glow(th.accent.a(0.5 * lit.min(1.0)), 1.8, 0.1));
             }
@@ -624,15 +624,15 @@ impl App {
         let mut web_y = 0.0;
         if !tiles.is_empty() {
             web_y = y - 1.6 - 4.6;
-            y = web_y - 2.25;
+            y = web_y - 2.8;
         }
         let mut fav_y = 0.0;
         if !favs.is_empty() {
             fav_y = y - 17.6 + 1.4;
-            y = fav_y - 1.4 - 2.25;
+            y = fav_y - 1.4 - 2.5;
         }
         let rec_y = y - 22.4 + 1.4;
-        let rec_label = rec_y - 1.4 - 1.02;
+        let rec_label = rec_y - 1.4 - 1.3;
         let cur = self.foc(l);
         let row = self.focus.get(&l).map_or(0, |f| f.row);
         let slide = if favs.is_empty() || cur == id("home-search") {
@@ -708,11 +708,11 @@ impl App {
         let before = self.spots.len();
         self.carousel(g, "recent", &recents, rec_y, 11.2, 1, l, true);
         if !favs.is_empty() {
-            self.label(g, "Favorites", 4.0, fav_y - 1.4 - 1.02);
+            self.label(g, "Favorites", 4.0, fav_y - 1.4 - 1.3);
             self.carousel(g, "fav", &favs, fav_y, 8.6, 2, l, false);
         }
         if !tiles.is_empty() {
-            self.label(g, "Web", 4.0, web_y - 1.02);
+            self.label(g, "Web", 4.0, web_y - 1.6);
             let n = tiles.len() as f32;
             let total = 8.0 + n * 13.7 - 1.2;
             let i = (0..tiles.len()).find(|i| id(("tile", *i)) == cur);
@@ -1437,7 +1437,13 @@ impl App {
         let th = g.th;
         let m = self.menu.clone();
         let wide = !m.intro.is_empty() || !m.list.is_empty() || m.title.chars().count() > 34;
-        let w = if wide { 50.0 } else { 36.0 };
+        let mut w: f32 = if wide { 50.0 } else { 36.0 };
+        // room for the longest row (the monospace styles need more)
+        let f = g.font(1.1, 600);
+        for i in &m.items {
+            let v = if i.value.is_empty() { 0.0 } else { g.width(&i.value, f) + 1.2 };
+            w = w.max((g.width(&i.label, f) + v + 5.2 + if i.icon.is_some() { 2.2 } else { 0.0 } + if i.check.is_some() { 2.0 } else { 0.0 }).min(58.0));
+        }
         let (inner, pad) = (w - 2.8, 1.4);
         let ft = g.font(1.4, 800);
         let th_ = g.para_height(&m.title, inner - 0.8, ft, 1.25);
@@ -1469,7 +1475,7 @@ impl App {
         g.zoom(r, z);
         let co = if th.i == 10 { th.tile } else { round(th.panel_r) };
         if !g.extreme {
-            g.add(shape(r.off(0.0, 1.4)).corners(co).glow(BLACK.a(if th.light { 0.25 } else { 0.55 }), 4.0, 0.0));
+            g.add(shape(r.off(0.0, 1.4)).corners(co).drop(BLACK.a(if th.light { 0.25 } else { 0.55 }), 4.0, 0.0));
         }
         let solid = if th.glass && !g.perf { th.panel.a(0.82) } else { th.panel };
         g.panel(r, solid, co);
@@ -1970,7 +1976,7 @@ impl App {
         g.shift(0.0, -(1.0 - a), 1.0);
         let co = round(th.pill.min(1.55));
         if !g.extreme {
-            g.add(shape(r.off(0.0, 0.6)).corners(co).glow(BLACK.a(if th.light { 0.25 } else { 0.5 }), 2.0, 0.0));
+            g.add(shape(r.off(0.0, 0.6)).corners(co).drop(BLACK.a(if th.light { 0.25 } else { 0.5 }), 2.0, 0.0));
         }
         g.panel(r, th.panel, co);
         if self.toast.pulse {

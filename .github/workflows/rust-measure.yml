@@ -1,0 +1,62 @@
+# Couch Deck 0.4.30, the version with the Rust helper and the app that's all Rust, measured on the same Windows machine,
+# taking turns. Runs when its own files change; it never publishes anything.
+name: Rust measure
+on:
+  push:
+    branches: [rust-app]
+    paths: [native/app/test/bench.js, .github/workflows/rust-measure.yml]
+permissions:
+  contents: read
+concurrency:
+  group: rust-measure
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+        working-directory: native/app
+      - uses: actions/checkout@v4
+        with: { ref: native-shell, path: bench }
+      - run: cargo build --release --bin measure --manifest-path bench/native/shell/Cargo.toml
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory bin | Out-Null
+          Copy-Item native/app/target/release/couchdeck.exe, bench/native/shell/target/release/measure.exe bin
+          Get-ChildItem bin | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with: { name: programs, path: bin, retention-days: 3 }
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ['on', 'off', extreme]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: native-shell, path: bench }
+      - uses: actions/checkout@v4
+        with: { ref: 8ea0d68c73a02dbc41e518b10fa476d86f36a5e3, path: old }
+      - uses: actions/checkout@v4
+        with: { ref: native-rewrite, path: mid }
+      - uses: actions/download-artifact@v4
+        with: { name: programs, path: bin }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: mid
+      - run: node node_modules/electron/install.js
+        working-directory: mid
+      - run: npm run helper
+        working-directory: mid
+      - shell: pwsh
+        run: |
+          foreach ($d in 'old', 'bench') { New-Item -ItemType Junction -Path "$d\node_modules" -Target (Resolve-Path mid\node_modules) | Out-Null }
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+      - run: node native/app/test/bench.js bench bin out 5
+        env: { CD_OLD: old, CD_MID: mid, CD_APP: bin/couchdeck.exe, CD_MODE: '${{ matrix.mode }}' }

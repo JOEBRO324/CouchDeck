@@ -32,5 +32,17 @@ jobs:
           "Program: $([math]::Round((Get-Item native/app/target/ci/couchdeck.exe).Length / 1MB, 1)) MB"
       - shell: pwsh
         run: pwsh -NoProfile -File native/app/test/look.ps1 -Exe native/app/target/ci/couchdeck.exe -Art "$env:RUNNER_TEMP\art" -Out "$env:RUNNER_TEMP\look"
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/app/target
+          key: rust-tests-${{ hashFiles('native/app/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: rust-tests-${{ hashFiles('native/app/Cargo.lock') }}-
       - run: cargo test --profile ci
         working-directory: native/app

@@ -767,6 +767,23 @@ impl Main {
                     s.at = self.a.now + 100.0;
                 }
             }
+            // for measuring: Home is up with its games and covers
+            "tell" => {
+                if !self.a.booted || self.a.games.is_empty() || self.img.waiting() {
+                    s.left.push_front("tell".into());
+                    s.at = self.a.now + 8.0;
+                } else {
+                    s.at = self.a.now;
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                    if let Some(f) = std::env::var_os("CD_READY_FILE") {
+                        let _ = std::fs::write(f, serde_json::json!({ "ready": now, "main": now - self.a.now, "size": format!("{}x{}", self.size.0, self.size.1), "games": self.a.games.len() }).to_string());
+                    }
+                }
+            }
+            "homepage" => {
+                let u = self.a.set.str("homePage").to_string();
+                self.a.open_web(Some(&u), true)
+            }
             "shot" => {
                 let f = s.to.join(format!("{v}.jpg"));
                 match capture_screen().ok().and_then(|b| crate::images::jpeg(&b, 85)) {

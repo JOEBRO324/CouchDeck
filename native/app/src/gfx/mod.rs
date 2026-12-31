@@ -270,6 +270,13 @@ impl Shape {
         self.fill2 = Some(WHITE);
         self
     }
+    /// A soft shadow for something that's drawn over it a little higher.
+    pub fn drop(mut self, c: Color, soft: f32, spread: f32) -> Self {
+        self.fill = c;
+        self.soft = soft.max(0.5);
+        self.spread = spread;
+        self
+    }
     /// Only a soft shadow or glow of this shape, outside it.
     pub fn glow(mut self, c: Color, soft: f32, spread: f32) -> Self {
         self.fill = c;

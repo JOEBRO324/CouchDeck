@@ -39,6 +39,10 @@ pub fn run() {
                 }
                 t.run(50.0)
             }
+            "idle" => {
+                t.a.show_idle(true);
+                t.run(700.0)
+            }
             "unfocus" => t.a.window_focus(false),
             "running" => t.a.running = t.a.games.iter().find(|g| g.name == v).map(|g| (g.id.clone(), g.name.clone())),
             "click" => {

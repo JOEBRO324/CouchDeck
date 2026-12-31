@@ -533,6 +533,12 @@ impl App {
     fn setting_changed(&mut self, k: &str, v: &Value) {
         match k {
             "startWithWindows" | "consoleStart" => {
+                // "Turn on and play" needs Couch Deck to start with Windows; turning that off turns it off too
+                if k == "consoleStart" && v == true {
+                    self.set.set("startWithWindows", true);
+                } else if k == "startWithWindows" && v == false {
+                    self.set.set("consoleStart", false);
+                }
                 let (on, console) = (self.set.on("startWithWindows"), self.set.on("consoleStart"));
                 if !self.test {
                     crate::os::start_with_windows(on, console);
@@ -542,7 +548,14 @@ impl App {
                 let on = v.as_bool().unwrap_or(false);
                 self.work(move || crate::os::desktop_shortcut(on), |_, _| {});
             }
-            "adBlock" => self.br.set_adblock(v.as_bool().unwrap_or(false)),
+            "adBlock" => {
+                // YouTube's own fix goes in when its page starts, so an open one loads again
+                match self.br.set_adblock(v == true) {
+                    0 => {}
+                    1 => self.say("Reloaded YouTube so the change takes effect"),
+                    _ => self.say("Reloaded your YouTube tabs so the change takes effect"),
+                }
+            }
             "extremePerformance" => {
                 if v.as_bool() == Some(true) {
                     self.backdrop = Default::default();
@@ -551,7 +564,12 @@ impl App {
                 crate::features::perf_changed(self);
             }
             "performanceMode" => self.br.set_perf(self.perf()),
-            "discordOpens" | "discordController" => self.look_for_discord(),
+            "discordSection" => {
+                if v == false {
+                    self.br.close_discord()
+                }
+            }
+            "discordOpens" | "discordController" | "discordAppPath" => self.look_for_discord(),
             "discordPresence" => crate::features::presence(self),
             "sitePermissions" => self.br.set_permissions(v.clone()),
             "screenshotCombo" | "padMaps" => crate::features::watch_pad(self),
@@ -1769,6 +1787,14 @@ impl App {
         self.refresh_bug_where();
         self.after(50.0, |a| crate::features::start(a));
         self.after(400.0, |a| a.friends_loop());
+        self.after(6000.0, |a| a.lists_loop());
+    }
+    /// The ad lists are there and new before the first page needs them.
+    fn lists_loop(&mut self) {
+        if !self.test && crate::features::session().is_none() {
+            crate::block::fresh(&self.dir);
+        }
+        self.after(6.0 * 3600e3, |a| a.lists_loop());
     }
     fn setup_when_clear(&mut self) {
         if self.intro.active() {

@@ -1606,7 +1606,7 @@ impl App {
 
     // ---------- Discord ----------
     pub fn look_for_discord(&mut self) {
-        let (opens, path, ctl) = (self.set.str("discordOpens").to_string(), self.set.str("discordPath").to_string(), self.set.on("discordController"));
+        let (opens, path, ctl) = (self.set.str("discordOpens").to_string(), self.set.str("discordAppPath").to_string(), self.set.on("discordController"));
         self.work(
             move || crate::discordapp::look(&path),
             move |a, found| {
@@ -1659,7 +1659,7 @@ impl App {
                 item("Choose the Discord program…", |a| {
                     a.work(|| crate::os::pick_program(), |a, f| {
                         if let Some(f) = f {
-                            a.save("discordPath", f);
+                            a.save("discordAppPath", f);
                             a.look_for_discord();
                             after(a)
                         }

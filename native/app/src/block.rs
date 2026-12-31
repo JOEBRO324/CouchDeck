@@ -44,40 +44,42 @@ fn file(dir: &Path) -> PathBuf {
 fn scripts_file(dir: &Path) -> PathBuf {
     dir.join("adblock-scripts.json")
 }
-/// The first web page opens: the saved lists go into effect, and new ones are fetched when it's time.
+/// The first web page opens: the saved lists go into effect (10 ms), and new ones are fetched when it's time.
 pub fn start(dir: &Path) {
-    *DIR.lock().unwrap() = Some(dir.into());
-    if !on() || BUSY.swap(true, Relaxed) {
+    let had = DIR.lock().unwrap().replace(dir.into()).is_some();
+    if !on() {
+        return;
+    }
+    if ENGINE.read().unwrap().is_none() {
+        let t = std::time::Instant::now();
+        *ENGINE.write().unwrap() = saved(dir);
+        if ENGINE.read().unwrap().is_some() {
+            crate::log::note("ads", &format!("ad lists ready after {} ms", t.elapsed().as_millis()));
+        }
+    }
+    if !had || ENGINE.read().unwrap().is_none() {
+        fresh(dir);
+    }
+}
+/// Fetches the lists when there are none or they're old. That takes far more memory than using them, so another, short
+/// lived Couch Deck does it.
+pub fn fresh(dir: &Path) {
+    let age = std::fs::metadata(file(dir)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::MAX);
+    if !on() || age < MAX_AGE || BUSY.swap(true, Relaxed) {
         return;
     }
     let dir = dir.to_path_buf();
-    let _ = std::thread::Builder::new().name("ad blocker".into()).spawn(move || {
-        let mut age = Duration::MAX;
-        if ENGINE.read().unwrap().is_none() {
-            let t = std::time::Instant::now();
-            if let Some(e) = saved(&dir) {
-                *ENGINE.write().unwrap() = Some(e);
-                crate::log::note("ads", &format!("saved lists ready after {} ms", t.elapsed().as_millis()));
-            }
-        }
-        if ENGINE.read().unwrap().is_some() {
-            age = std::fs::metadata(file(&dir)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::MAX);
-        }
-        if age > MAX_AGE {
-            crate::os::low_priority();
-            match fetch(&dir) {
-                Ok(e) => {
-                    *ENGINE.write().unwrap() = Some(e);
-                    crate::log::note("ads", "new lists in use");
+    let _ = std::thread::Builder::new().name("ad lists".into()).spawn(move || {
+        for wait in [5, 60, 300, 1800, 0] {
+            if fetch_apart(&dir) {
+                crate::log::note("ads", "new ad lists in use");
+                if DIR.lock().unwrap().is_some() && on() {
+                    *ENGINE.write().unwrap() = saved(&dir);
                 }
-                Err(e) => {
-                    crate::log::note("ads", &format!("lists not fetched: {e}"));
-                    // unprotected: again soon. With old lists there's no hurry
-                    std::thread::sleep(Duration::from_secs(if ENGINE.read().unwrap().is_none() { 120 } else { 3600 }));
-                    BUSY.store(false, Relaxed);
-                    return start(&dir);
-                }
+                break;
             }
+            crate::log::note("ads", "the ad lists couldn't be fetched");
+            std::thread::sleep(Duration::from_secs(wait));
         }
         BUSY.store(false, Relaxed);
     });
@@ -86,6 +88,23 @@ pub fn start(dir: &Path) {
 pub fn stop() {
     *DIR.lock().unwrap() = None;
     *ENGINE.write().unwrap() = None;
+}
+fn fetch_apart(dir: &Path) -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mut c = std::process::Command::new(me);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_4000); // no window, below normal
+    c.arg(FETCH).arg(dir).status().is_ok_and(|s| s.success())
+}
+const FETCH: &str = "--ad-lists";
+/// Was this program started only to fetch the lists?
+pub fn only_fetching() -> bool {
+    let a: Vec<_> = std::env::args_os().skip(1).take(2).collect();
+    if a.first().is_none_or(|f| f != FETCH) {
+        return false;
+    }
+    let ok = a.get(1).is_some_and(|d| fetch(Path::new(d)).is_ok());
+    std::process::exit(!ok as i32)
 }
 fn saved(dir: &Path) -> Option<Engine> {
     let mut e = Engine::default();
