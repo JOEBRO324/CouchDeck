@@ -161,7 +161,7 @@ if (require.main === module) (async () => {
     const key = (l) => JSON.stringify([].concat(l).map((g) => [g.name, g.pkg, g.pfn, g.app, g.dir, g.exe]).sort());
     // PowerShell reads a UTF-8 file without a mark in the old character set, so 0.4.30 showed é as Ã©: the name put right.
     const right = [].concat(theirsNow).map((g) => ({ ...g, name: g.name.replace(/[\u00c2-\u00df][\u0080-\u00bf]/g, (m) => Buffer.from(m, 'latin1').toString('utf8')) }));
-    const sameGames = right.length > 0 && (key(theirsNow) === key(sg.list) || key(right) === key(sg.list));
+    const sameGames = right.length > 0 && key(right) === key(sg.list);
     console.log(`${sameGames ? 'ok  ' : 'DIFF'} Store games: PowerShell ${listMs.toFixed(0)} ms, native ${sg.ms.toFixed(0)} ms: ${key(sg.list)}${sameGames ? '' : `\n   PowerShell ${key(theirsNow)}`}`); if (!sameGames) failed++;
     // Every app's package family on this PC, and one that isn't there: is it installed? (Not the shared parts that apps
     // bring along, which Windows doesn't list per family.)

@@ -176,16 +176,9 @@
   // card, and then once more when the section shows. Kept only from a move made in the Library itself: right after the
   // cards were redrawn, or the window or the style changed, places read while the section comes in can still be off.
   let gridAt = null, gridSure = false;
-  function forgetSpots() { gridAt = null; gridSure = false; settingsMoved = true; }
-  // The same goes for Settings: with Windows' animations off, its rows only take their new sizes 10 ms after it opens
-  // (prefers-reduced-motion in styles.css), so after such a change the sum is done once more a moment later.
-  let settingsMoved = false;
-  function settleSettings() {
-    if (!settingsMoved) return;
-    settingsMoved = false;
-    const again = () => { if (state.view === 'settings' && state.focus.settings) followList(state.focus.settings, $('#settings-list')); };
-    setTimeout(again, 60);
-  }
+  // Settings then draws its rows anew when it opens: with Windows' animations off, rows that were there before take
+  // their new sizes only a moment after it shows, too late for the sum. New rows have them at once.
+  function forgetSpots() { gridAt = null; gridSure = false; settingsStale = true; }
   window.addEventListener('resize', forgetSpots);
   function followGrid(card, pre) {
     const grid = $('#grid');
@@ -276,7 +269,6 @@
     if (name === 'home' && !state.focus.home) setFocus($('#recent-track .card') || $('#home-search'), { silent: true });
     const f = state.focus[name];
     if (f) onFocusChanged(f);
-    if (name === 'settings') settleSettings();
     updateHints();
   }
   function cycleView(d) {

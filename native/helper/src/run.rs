@@ -374,7 +374,7 @@ pub fn lines<T: Send + 'static>(wrap: fn(Option<String>) -> T, tx: mpsc::Sender<
         }
         let _ = tx.send(wrap(None));
         // The program ends itself on that. If it's stuck in a call to Windows, it must not outlive Couch Deck.
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(3));
         std::process::exit(0);
     });
 }

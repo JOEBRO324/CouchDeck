@@ -56,6 +56,10 @@ pub fn attr(xml: &str, tag: &str, attr: &str) -> String {
             rest = rest.find("-->").map_or("", |e| &rest[e..]);
             continue;
         }
+        if rest.starts_with("![CDATA[") {
+            rest = rest.find("]]>").map_or("", |e| &rest[e..]);
+            continue;
+        }
         // Closing tags, <?xml ...?> and <!DOCTYPE ...> have no values to look at.
         if rest.starts_with(['/', '?', '!']) {
             continue;
@@ -95,5 +99,7 @@ fn values_as_an_xml_reader_gives_them() {
     let man = "<Package xmlns:uap=\"x\">\r\n<Applications>\r\n<Application\r\n  Id = 'App' Executable=\"a.exe\">";
     assert_eq!(attr(man, "Application", "Id"), "App");
     assert_eq!(attr("<Application Id=\"x", "Application", "Id"), "");
+    assert_eq!(attr("<a><![CDATA[<Application Id=\"no\"/>]]><Application Id=\"yes\"/></a>", "Application", "Id"), "yes");
+    assert_eq!(attr("<a><![CDATA[<Application Id=\"no\"/>", "Application", "Id"), "");
     assert_eq!(attr("", "Application", "Id"), "");
 }
