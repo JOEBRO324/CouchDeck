@@ -9,4 +9,6 @@ Close the regular CouchDeck first: both would answer the Xbox button.
 
 Windows may warn that the program isn't signed: choose "More info", then "Run anyway".
 
-To remove it: Settings > Uninstall CouchDeck inside it, then delete this folder.
+It adds no desktop shortcut and doesn't start with Windows unless you switch those on in its Settings.
+
+To remove it: Settings > Uninstall CouchDeck inside it. The regular CouchDeck stays as it is.

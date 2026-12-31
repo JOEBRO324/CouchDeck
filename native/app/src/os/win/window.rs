@@ -179,8 +179,8 @@ fn bring_settings(to: &Path) {
     }
     let from = known(&FOLDERID_RoamingAppData).join("couchdeck");
     let Some(mut v) = crate::settings::read_json(&from.join("settings.json")) else { return };
-    for k in ["startWithWindows", "consoleStart"] {
-        v[k] = false.into(); // only one of the two starts with Windows
+    for k in ["startWithWindows", "consoleStart", "desktopShortcut"] {
+        v[k] = false.into(); // only one of the two starts with Windows, and a trial leaves the desktop alone unless asked
     }
     if crate::settings::write_json(&to.join("settings.json"), &v).is_ok() {
         for f in ["games.json", "art-cache.json"] {

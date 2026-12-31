@@ -10,7 +10,7 @@ pub fn defaults() -> Map<String, Value> {
     json!({
         "searchEngine": "google", "performanceMode": false, "extremePerformance": false, "theme": "midnight",
         "discordPresence": true, "quickMenuMode": "overlay", "animatedBackground": true, "hiddenSources": [], "sounds": true,
-        "showDemoGames": true, "adBlock": true, "startWithWindows": false, "consoleStart": false, "desktopShortcut": true,
+        "showDemoGames": true, "adBlock": true, "startWithWindows": false, "consoleStart": false, "desktopShortcut": !crate::TEST_BUILD,
         "introAnimation": true, "minimizeOnLaunch": true, "homePage": "https://www.google.com", "steamStream": true,
         "webShortcuts": [
             { "name": "YouTube", "url": "https://www.youtube.com/tv", "color": "#ff3d3d" },
