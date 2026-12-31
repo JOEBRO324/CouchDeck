@@ -1,4 +1,5 @@
 //! Store apps (Xbox app, Game Pass), through Windows' newer APIs.
+use crate::xml::attr;
 use serde_json::{json, Value};
 use std::path::Path;
 use windows::core::HSTRING;
@@ -16,40 +17,6 @@ pub fn installed(family: &str) -> Result<u32, String> {
     }
 }
 
-fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
-}
-/// The first `attr="..."` of the first `<tag ...>` in the XML ("" when missing). A namespace in front of the tag's
-/// name is fine. Enough for the two short, machine-written files read here.
-pub fn attr(xml: &str, tag: &str, attr: &str) -> String {
-    let mut rest = xml;
-    while let Some(i) = rest.find('<') {
-        rest = &rest[i + 1..];
-        if rest.starts_with("!--") {
-            rest = rest.find("-->").map_or("", |e| &rest[e..]);
-            continue;
-        }
-        let end = rest.find('>').unwrap_or(rest.len());
-        let head = &rest[..end];
-        let name = head.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
-        if name.rsplit(':').next() != Some(tag) {
-            continue;
-        }
-        let mut at = &head[name.len()..];
-        while let Some(eq) = at.find('=') {
-            let key = at[..eq].trim();
-            let val = at[eq + 1..].trim_start();
-            let Some(q) = val.chars().next().filter(|c| *c == '"' || *c == '\'') else { return String::new() };
-            let Some(close) = val[1..].find(q) else { return String::new() };
-            if key == attr {
-                return unescape(&val[1..1 + close]);
-            }
-            at = &val[close + 2..];
-        }
-        return String::new();
-    }
-    String::new()
-}
 fn read(p: &Path) -> String {
     let bytes = std::fs::read(p).unwrap_or_default();
     match bytes.as_slice() {

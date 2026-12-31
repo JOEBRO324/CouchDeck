@@ -137,7 +137,7 @@
     if (el.closest('#grid')) { followGrid(el, pre); setHero(gameById(el.dataset.game)); }
     if (el.closest('#settings-list') && settingsAt !== el) {
       const list = $('#settings-list');
-      settingsAt = list.style.transform ? el : null; // see followGrid
+      settingsAt = keepSpot(el, list); // see followGrid
       followList(el, list);
     }
     if (el.closest('#search-results')) followList(el, $('#search-results'));
@@ -179,8 +179,10 @@
   // changed needs no new sum, and that matters: reading a card's place while its section is still hidden makes the
   // page work out the styles of every card, and then once more when the section shows. Forgotten when the list is
   // redrawn, and when the window or the style changes (either can change the size of the cards).
-  let gridAt = null, settingsAt = null;
-  function forgetSpots() { gridAt = settingsAt = null; }
+  // For a moment after a change of size nothing is remembered: the sizes read then can still be on their way.
+  let gridAt = null, settingsAt = null, spotsSettle = 0;
+  function forgetSpots() { gridAt = settingsAt = null; spotsSettle = performance.now() + 1500; }
+  const keepSpot = (el, list) => (list.style.transform && performance.now() > spotsSettle ? el : null);
   window.addEventListener('resize', forgetSpots);
   function followGrid(card, pre) {
     const grid = $('#grid');
@@ -188,7 +190,7 @@
     // The first card is always at the top.
     if (card === grid.firstElementChild) { grid.style.transform = 'translate3d(0,0px,0)'; gridAt = card; return; }
     // Until the list has been slid once, positions can count from the section instead of the list: measure again then.
-    gridAt = grid.style.transform ? card : null;
+    gridAt = keepSpot(card, grid);
     const spot = pre && pre.card === card && pre.top !== undefined ? pre : { top: card.offsetTop, height: grid.scrollHeight, box: grid.parentElement.clientHeight };
     const max = Math.max(0, spot.height - spot.box + 40);
     const ty = Math.min(max, Math.max(0, spot.top - spot.box * 0.22));

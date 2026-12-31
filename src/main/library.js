@@ -782,4 +782,4 @@ async function launch(game) {
   });
 }
 
-module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, editManual, manualEntry, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive };
+module.exports = { scanAll, scanEpic, scanLog, launch, parseVdf, manualGamesPath, addManual, removeManual, editManual, manualEntry, splitArgs, steamRoots, steamInstallState, steamActive, parseSteamActive, XBOX_PS };

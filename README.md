@@ -103,8 +103,11 @@ Windows SmartScreen may warn about either one because the app isn't signed yet: 
 npm install
 npm start            # fullscreen
 npm run windowed     # in a window, handy while tweaking
-npm run dist         # builds the setup .exe and the zip into dist/
+npm run helper       # Windows only, needs Rust: builds the small Windows helper (native/helper)
+npm run dist         # builds the setup .exe and the zip into dist/ (run helper first)
 ```
+
+Without the helper CouchDeck still works: it uses its PowerShell version, which starts slower and needs more memory.
 
 To start it with Windows, turn on Settings > "Start CouchDeck when the PC turns on".
 The first time it runs, CouchDeck also puts a shortcut on the desktop (Settings > "Desktop shortcut"), and each
@@ -194,6 +197,11 @@ src/main/main.js          window, embedded browser tabs, settings, power options
 src/main/library.js       Steam / Epic / custom game scanning and launching
 src/main/discord.js       Discord Rich Presence ("Playing X") over Discord's local connection
 src/main/discordapp.js    finding and starting the Discord desktop app (the controller part is in winhelper.js)
+src/main/winhelper.js     runs the Windows helper (Xbox button, sound, controller keys, finding games' programs)
+src/main/winask.js        questions for Windows (registry, running programs, sleep): the helper, or Windows' own programs
+src/main/winhelper-ps.js  the PowerShell version of the helper, used when the native one can't run
+src/main/bluetooth.js     Bluetooth pairing (its PowerShell part is bluetooth-ps.js)
+native/helper/            the Windows helper itself, in Rust
 src/main/padmap.js        controller keys for keyboard-only games: layouts and what goes to the helper (CDMap)
 src/main/collections.js   your shelves, and moving a renamed custom game's playtime, shelves and keys
 src/main/shots.js         screenshot names, the gallery list
@@ -1059,7 +1067,7 @@ Lighter on small PCs, with nothing taken away:
 - Playtime: CouchDeck counts time played for games it can watch, and shows Steam's own totals for Steam games.
 - Guide button quick menu (Xbox button): clock, controller battery, system volume (left / right), mute, sound
   output (switch between TV and headset), Home and Power options. Works while a game is running too: CouchDeck
-  comes forward, and "Resume game" hands the screen back. Uses a small PowerShell helper that starts with CouchDeck.
+  comes forward, and "Resume game" hands the screen back. Uses a small Windows helper program that starts with CouchDeck.
 - Updates: put a new CouchDeck-x.y.z-win.zip in Downloads and CouchDeck offers to install it, then restarts into the new version. Settings >
   "Check for updates" checks right away. Your settings, favorites and playtime are kept.
 

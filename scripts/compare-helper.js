@@ -141,9 +141,31 @@ if (require.main === module) (async () => {
     const n = Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', '@(Get-AppxPackage -Name Microsoft.XboxGamingOverlay).Count'], { encoding: 'utf8' }).trim());
     const psMs = performance.now() - t; const pk = once({ cmd: 'package', family: 'Microsoft.XboxGamingOverlay_8wekyb3d8bbwe' });
     console.log(`${pk.count === n ? 'ok  ' : 'DIFF'} Game Bar installed: PowerShell ${n} (${psMs.toFixed(0)} ms), native ${pk.count} (${pk.ms.toFixed(0)} ms)`); if (pk.count !== n) failed++;
-    t = performance.now(); const all = execFileSync('powershell.exe', ['-NoProfile', '-Command', '@(Get-AppxPackage).Count'], { encoding: 'utf8' }).trim();
+    // A made-up Store game, registered from a folder the way developers try theirs, with the odd things names can hold.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-game-'));
+    fs.writeFileSync(path.join(dir, 'logo.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+    fs.copyFileSync('C:\\Windows\\System32\\whoami.exe', path.join(dir, 'Game.exe'));
+    fs.writeFileSync(path.join(dir, 'MicrosoftGame.config'), '<?xml version="1.0" encoding="utf-8"?>\r\n<!-- <ShellVisuals DefaultDisplayName="no"/> -->\r\n<Game configVersion="1"><ExecutableList><Executable Name="Game.exe" Id="Game"/></ExecutableList><ShellVisuals Description="a > b" DefaultDisplayName="Pok\u00e9 Racer&#174; &amp; Friends&#x2122; > 2"/></Game>');
+    fs.writeFileSync(path.join(dir, 'AppxManifest.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+<Identity Name="CouchDeck.TestGame" Publisher="CN=CouchDeckTest" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+<Properties><DisplayName>Test game</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>logo.png</Logo></Properties>
+<Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
+<Resources><Resource Language="en-us"/></Resources>
+<Applications><Application Id="Game" Executable="Game.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Test game" Description="Test" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications>
+<Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities></Package>`);
+    const ps = (c) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${c}`], { encoding: 'utf8', maxBuffer: 64e6 }).trim();
+    ps(`New-Item 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock' -Force | New-ItemProperty -Name AllowDevelopmentWithoutDevLicense -Value 1 -PropertyType DWORD -Force | Out-Null; Add-AppxPackage -Register '${path.join(dir, 'AppxManifest.xml')}'`);
+    t = performance.now(); const theirsNow = JSON.parse(ps(require(path.join(src, 'library')).XBOX_PS) || '[]'); const listMs = performance.now() - t;
     const sg = once({ cmd: 'storegames' });
-    console.log(`Store apps: PowerShell went through ${all} in ${(performance.now() - t).toFixed(0)} ms, native ${sg.ms.toFixed(0)} ms -> ${JSON.stringify(sg).slice(0, 200)}`);
+    const key = (l) => JSON.stringify([].concat(l).map((g) => [g.name, g.pkg, g.pfn, g.app, g.dir, g.exe]).sort());
+    const sameGames = [].concat(theirsNow).length > 0 && key(theirsNow) === key(sg.list);
+    console.log(`${sameGames ? 'ok  ' : 'DIFF'} Store games: PowerShell ${listMs.toFixed(0)} ms, native ${sg.ms.toFixed(0)} ms: ${key(sg.list)}${sameGames ? '' : `\n   PowerShell ${key(theirsNow)}`}`); if (!sameGames) failed++;
+    // Every package family on this PC, and one that isn't there: is it installed?
+    const families = JSON.parse(ps('ConvertTo-Json -Compress @(Get-AppxPackage | Group-Object PackageFamilyName | ForEach-Object { @{ f = $_.Name; n = $_.Count } })'));
+    let wrong = 0; for (const f of [...families, { f: 'Nobody.Nothing_8wekyb3d8bbwe', n: 0 }]) { const r = once({ cmd: 'package', family: f.f }); if (r.count === undefined || (r.count > 0) !== (f.n > 0)) { wrong++; console.log('   ', f.f, f.n, JSON.stringify(r)); } }
+    console.log(`${wrong ? 'DIFF' : 'ok  '} package installed or not: ${families.length + 1} families, ${wrong} wrong`); if (wrong || !families.length) failed++;
+    ps('Get-AppxPackage CouchDeck.TestGame | Remove-AppxPackage');
     console.log('Bluetooth radio:', JSON.stringify(once({ cmd: 'bluetooth' })));
   }
 })();

@@ -10,6 +10,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")] // no console window, and no console process next to it
 
 mod keys;
+mod xml;
 #[cfg(test)]
 mod tests;
 
