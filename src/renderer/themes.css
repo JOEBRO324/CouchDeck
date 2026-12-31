@@ -206,6 +206,8 @@ body.perf .focusable.focused::after { animation: none !important; }
   animation: crt-flicker 4s steps(2) infinite; }
 @keyframes crt-flicker { 0%, 96% { opacity: 1; } 97% { opacity: .85; } 98% { opacity: 1; } }
 body.perf::after { animation: none !important; }
+/* the quick menu's own window (quick.html): its scan lines stand still while the menu is away, instead of being drawn for nobody */
+:root.quick body:not(.open)::after { animation-play-state: paused !important; }
 :root[data-theme="crt"] .hero-info h1, :root[data-theme="crt"] .lib-head h2, :root[data-theme="crt"] #view-settings h2, :root[data-theme="crt"] .brand {
   text-transform: uppercase; text-shadow: -.08rem 0 rgba(255, 60, 0, .6), .08rem 0 rgba(0, 200, 255, .35), 0 0 .8rem rgba(255, 176, 0, .6); }
 :root[data-theme="crt"] .card .cover, :root[data-theme="crt"] .bg-layer { filter: sepia(1) saturate(2.2) hue-rotate(-12deg) brightness(.9) contrast(1.1); }
