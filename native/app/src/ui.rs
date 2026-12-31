@@ -280,3 +280,28 @@ impl Gfx<'_> {
         }
     }
 }
+
+/// One window's picture of the menus: what's drawn in it, and the letters it needs.
+pub struct Screen {
+    pub scene: Scene,
+    text: Option<Text>,
+}
+impl Screen {
+    pub fn new() -> Screen {
+        Screen { scene: Scene::default(), text: None }
+    }
+    /// Draws the menus (or the quick menu in its own window) at this size in pixels.
+    pub fn frame(&mut self, a: &mut crate::app::App, b: &mut dyn Backend, img: &mut Images, w: u32, h: u32, float: bool) {
+        let rem = unit(w as f32, h as f32);
+        for _ in 0..2 {
+            let t = self.text.get_or_insert_with(|| Text::new(b));
+            let mut g = Gfx { b: &mut *b, t, s: &mut self.scene, img: &mut *img, rem, w: w as f32 / rem, h: h as f32 / rem, th: a.theme(), perf: false, extreme: false };
+            if float { a.draw_float(&mut g) } else { a.draw(&mut g) }
+            // the letters' sheet was full and was made again: what was drawn before that has to be too
+            if !t.frame_done() {
+                break;
+            }
+        }
+        b.draw(&self.scene);
+    }
+}

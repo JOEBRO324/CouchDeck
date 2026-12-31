@@ -89,7 +89,7 @@ fn clean_word(w: &str, hide_next: &mut bool) -> String {
     if let Some(i) = slash.find(":\\users\\") {
         let start = i + 8;
         let end = slash[start..].find('\\').map_or(w.len(), |e| start + e);
-        return format!("{}\\<you>{}", &w[..start], clean_tail(&w[end..]));
+        return format!("{}<you>{}", &w[..start], clean_tail(&w[end..]));
     }
     // long strings with no meaning to a person
     let mut run = 0;

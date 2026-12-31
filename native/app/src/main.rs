@@ -1,32 +1,90 @@
-#![allow(dead_code)]
+//! Couch Deck in Rust: one program for the menus and everything on the PC around them. Web pages are Windows' own Chromium,
+//! started only when one is opened.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
+mod anim;
+mod app;
+mod browser;
+mod bt;
+mod bugreport;
+mod clock;
+mod discordapp;
+mod draw;
+mod features;
+mod gallery;
+mod game;
+mod gameproc;
 mod gfx;
-use gfx::*;
-fn main() {
-    let mut g = gl::Gl::new();
-    let mut t = text::Text::new(&mut g);
-    let mut s = Scene::default();
-    std::fs::create_dir_all("/tmp/out").unwrap();
-    for style in 0..13 {
-        s.start(1280.0, 720.0, Color::hex(0x0b0d12));
-        s.ambient = Some(Ambient { style: style as f32, time: 37.0, alpha: 1.0, moving: 1.0, amb: [[0.43, 0.55, 1.0, 0.32], [0.63, 0.42, 1.0, 0.26], [0.24, 0.7, 1.0, 0.14]] });
-        s.add(shape(rect(0.0, 0.0, 1280.0, 720.0)).image(AMBIENT, [0.0, 0.0, 1.0, 1.0]).look(4.0));
-        s.blur();
-        s.add(shape(rect(100.0, 100.0, 300.0, 200.0)).round(20.0).glow(Color::hex(0x6d8dff), 30.0, 4.0));
-        s.add(shape(rect(100.0, 100.0, 300.0, 200.0)).round(20.0).frost(WHITE.a(0.1)).border(2.0, WHITE.a(0.3)));
-        s.add(shape(rect(450.0, 100.0, 200.0, 200.0)).corners([0.0, -20.0, 0.0, -20.0]).grad(135.0, Color::hex(0xff3b3b), Color::hex(0xff9a3b)));
-        let l = t.line("Couch Deck Ελληνικά 日本 Pokémon ⏻", text::font(40.0, 800));
-        t.draw(&mut g, &mut s, &l, 100.0, 400.0, WHITE);
-        let l = t.line("The quick brown fox, 1234567890", text::font(18.0, 400).family(text::Family::Mono));
-        t.draw(&mut g, &mut s, &l, 100.0, 440.0, WHITE.a(0.7));
-        use icons::Icon::*;
-        for (i, ic) in [Couch, Search, Back, Reload, Star, StarFull, Menu, Plus, Down, Lock, Power, Moon, Restart, Exit, Pad, Headphones, Speaker, Bluetooth, Globe, Camera, Timer, Keyboard, Folder, File, Shift, Backspace, Enter, Bug, Play, Mic].into_iter().enumerate() {
-            t.icon(&mut g, &mut s, ic, rect(100.0 + (i % 15) as f32 * 50.0, 480.0 + (i / 15) as f32 * 50.0, 36.0, 36.0), WHITE, Color::hex(0xa06bff), 0.0);
-        }
-        let t0 = std::time::Instant::now();
-        g.draw(&s);
-        t.frame_done();
-        println!("{style} {:?}", t0.elapsed());
-        let b = g.read();
-        image::save_buffer(format!("/tmp/out/{style}.png"), &b.data, b.w, b.h, image::ColorType::Rgba8).unwrap();
+mod idle;
+mod images;
+mod input;
+mod intro;
+mod library;
+mod log;
+mod menus;
+mod net;
+mod os;
+mod osk;
+mod padmap;
+mod quick;
+mod room;
+mod settings;
+mod setup;
+mod shots;
+mod sound;
+mod steam;
+mod steambox;
+#[cfg(not(windows))]
+mod testing;
+mod theme;
+mod ui;
+mod updater;
+mod wol;
+
+use app::App;
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// A test build stays beside the regular Couch Deck: its own settings, no shortcut, no start with Windows unless asked.
+pub const TEST_BUILD: bool = true;
+
+type Job = Box<dyn FnOnce(&mut App) + Send>;
+static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+/// Runs `f` with the menus, soon, from any thread.
+pub fn post(f: impl FnOnce(&mut App) + Send + 'static) {
+    JOBS.lock().unwrap().push_back(Box::new(f));
+    wake();
+}
+fn run_jobs(a: &mut App) -> bool {
+    let mut any = false;
+    loop {
+        let Some(j) = JOBS.lock().unwrap().pop_front() else { return any };
+        j(a);
+        a.dirty = true;
+        any = true;
     }
+}
+static WAKER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+/// The menus have something to do.
+pub fn wake() {
+    if let Some(w) = WAKER.get() {
+        w()
+    }
+}
+fn began() -> Instant {
+    static T: OnceLock<Instant> = OnceLock::new();
+    *T.get_or_init(Instant::now)
+}
+pub fn uptime() -> Duration {
+    began().elapsed()
+}
+
+fn main() {
+    began();
+    #[cfg(not(windows))]
+    testing::run();
+    #[cfg(windows)]
+    os::run();
 }

@@ -469,8 +469,8 @@ impl App {
     }
     fn remove_custom(&mut self, id: &str) {
         let n = self.game(id).map_or(String::new(), |g| g.name.clone());
-        if let Err(e) = crate::library::remove_manual(&self.dir, id) {
-            return self.say_for(e, 4000.0);
+        if !crate::library::remove_manual(&self.dir, id) {
+            return self.say_for("Couldn't remove it: games.json has a mistake in it, or it's not there any more", 4000.0);
         }
         crate::settings::forget_game(&mut self.set.v, id);
         self.set.save();
@@ -486,7 +486,7 @@ impl App {
         let app = g.id.split(':').nth(1).unwrap_or("").to_string();
         let dir = self.dir.clone();
         self.work(
-            move || crate::os::steam_box(kind, &app, &dir),
+            move || crate::steambox::ask(kind, &app, &dir),
             move |a, r| {
                 a.steam_box = false;
                 match r {
@@ -545,7 +545,7 @@ impl App {
 
     // ---------- closing a game ----------
     fn close_game_flow(&mut self) {
-        self.work(crate::os::close_check, |a, r| {
+        self.work(crate::gameproc::close_check, |a, r| {
             let g = if r.name.is_empty() { "the game".to_string() } else { r.name.clone() };
             if r.reason == "nogame" {
                 a.close_over(true);
@@ -577,7 +577,7 @@ impl App {
         );
         let seq = self.menu.seq;
         self.work(
-            move || crate::os::close_game(how),
+            move || crate::gameproc::close_game(how),
             move |a, r| {
                 let here = a.over == Some(Over::Menu) && a.menu.seq == seq;
                 match r {

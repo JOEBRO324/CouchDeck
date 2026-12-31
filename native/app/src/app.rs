@@ -309,6 +309,8 @@ pub struct App {
     pub focused: bool,
     pub steps: VecDeque<String>,
     pub moves: u64,
+    /// something has been pressed since Couch Deck opened
+    touched: bool,
     pub rescanned_for: HashSet<String>,
     pub scan_at: f64,
 
@@ -405,6 +407,7 @@ impl App {
             focused: true,
             steps: VecDeque::new(),
             moves: 0,
+            touched: false,
             rescanned_for: HashSet::new(),
             scan_at: -1e9,
             seq: 0,
@@ -604,6 +607,17 @@ impl App {
             }
         }
         let f = self.focus.get(&l).copied().unwrap_or_default();
+        // where each section starts: the first game, or the plus in the browser. Games can turn up a moment after the menus
+        let first = match l {
+            Layer::View(View::Home | View::Library) => spots.iter().find(|s| matches!(s.kind, Kind::Game(_))),
+            Layer::View(View::Browser) if self.br.on_start() => spots.iter().find(|s| s.p.id == id("start-new")),
+            _ => None,
+        }
+        .map(|s| s.p.id);
+        if let Some(i) = first.filter(|i| *i != f.id && (f.id == 0 || !self.touched)) {
+            self.set_focus(l, i);
+            return true;
+        }
         if spots.iter().any(|s| s.p.id == f.id) {
             return false;
         }
@@ -1114,6 +1128,7 @@ impl App {
         self.dirty = true;
         self.pad_mode = true;
         self.idle.last = self.now;
+        self.touched = !matches!(b, Btn::Lb | Btn::Rb) || self.touched;
         if self.intro.active() {
             return self.intro.skip(self.now);
         }

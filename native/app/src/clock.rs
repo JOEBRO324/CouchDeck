@@ -69,8 +69,8 @@ pub fn date_line(d: Date) -> String {
 mod tests {
     #[test]
     fn calendar() {
-        let d = super::split(1_798_704_000_000 + 3_723_004);
-        assert_eq!((d.year, d.month, d.day, d.hour, d.min, d.sec, d.ms), (2026, 12, 31, 9, 2, 3, 4).into_date());
+        let d = super::split(1_798_707_600_000 + 123_004);
+        assert_eq!((d.year, d.month, d.day, d.hour, d.min, d.sec, d.ms), (2026, 12, 31, 9, 2, 3, 4));
         assert_eq!(d.week, 4);
         assert_eq!(super::split(951_782_400_000).day, 29);
     }

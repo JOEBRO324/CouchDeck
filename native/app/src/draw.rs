@@ -936,6 +936,9 @@ impl App {
         let th = g.th;
         let start = self.br.on_start();
         let page = page_rect(self);
+        if start {
+            return self.browser_start(g, l, rect(page.x, TOP, page.w, page.b() - TOP));
+        }
         let mut y = TOP + 0.2;
         if !self.discord_mode {
             let f = g.font(0.95, 500);
@@ -974,15 +977,12 @@ impl App {
         }
         let mid = y + 1.45;
         let mut x = 1.4;
-        if !start {
-            self.round_button(g, l, "back", Icon::Back, x, mid, act(|a| a.br.back()));
-            self.round_button(g, l, "forward", Icon::Forward, x + 3.5, mid, act(|a| a.br.forward()));
-            self.round_button(g, l, "reload", Icon::Reload, x + 7.0, mid, act(|a| a.br.reload()));
-            x += 10.5;
-        }
+        self.round_button(g, l, "back", Icon::Back, x, mid, act(|a| a.br.back()));
+        self.round_button(g, l, "forward", Icon::Forward, x + 3.5, mid, act(|a| a.br.forward()));
+        self.round_button(g, l, "reload", Icon::Reload, x + 7.0, mid, act(|a| a.br.reload()));
+        x += 10.5;
         if !self.discord_mode {
-            let n = if start { 1.0 } else { 4.0 };
-            let r = rect(x, mid - 1.45, g.w - 1.4 - x - n * 3.5, 2.9);
+            let r = rect(x, mid - 1.45, g.w - 1.4 - x - 4.0 * 3.5, 2.9);
             let k = id(("bar", "address"));
             self.put(l, k, r, 1, Kind::Plain, Some(act(|a| a.edit_address())));
             let t = self.lit(l, k);
@@ -991,35 +991,26 @@ impl App {
             let url = self.br.active_tab().map_or(String::new(), |t| t.url.clone());
             let safe = url.starts_with("https://");
             let f = g.font(1.05, 500);
-            if start {
-                g.icon(Icon::Search, rect(r.x + 1.1, mid - 0.7, 1.4, 1.4), th.muted);
-                g.text("Search or enter a web address", r.x + 3.1, mid, f, th.muted);
-            } else {
-                g.icon(Icon::Lock, rect(r.x + 1.1, mid - 0.65, 1.3, 1.3), if safe { th.ok } else { th.muted.a(0.5) });
-                g.text_at(&crate::browser::pretty(&url), r.x + 3.0, mid, f, th.text2, At::Left, r.w - 6.2);
-            }
+            g.icon(Icon::Lock, rect(r.x + 1.1, mid - 0.65, 1.3, 1.3), if safe { th.ok } else { th.muted.a(0.5) });
+            g.text_at(&crate::browser::pretty(&url), r.x + 3.0, mid, f, th.text2, At::Left, r.w - 6.2);
             let gw = self.glyph_width(g, Btn::Y, 0.86);
             self.glyph(g, Btn::Y, r.r() - 1.0 - gw, mid, 0.86);
             g.ring(r, co, t, self.now);
             x = r.r() + 0.6;
-            if !start {
-                self.round_button(g, l, "save", Icon::Star, x, mid, act(|a| a.save_site()));
-                x += 3.5;
-            }
+            self.round_button(g, l, "save", Icon::Star, x, mid, act(|a| a.save_site()));
+            x += 3.5;
         } else {
             x = 1.4 + 10.5;
         }
         self.round_button(g, l, "menu", Icon::Menu, x, mid, act(|a| a.browser_menu()));
         x += 3.5;
-        if !start && !self.discord_mode {
+        if !self.discord_mode {
             self.round_button(g, l, "new", Icon::Plus, x, mid, act(|a| a.new_tab()));
             x += 3.5;
         }
-        if !start {
-            self.round_button(g, l, "page", Icon::Down, x, mid, act(|a| a.back_to_page()));
-        }
+        self.round_button(g, l, "page", Icon::Down, x, mid, act(|a| a.back_to_page()));
         // loading
-        if self.br.active_tab().is_some_and(|t| t.loading) && !start {
+        if self.br.active_tab().is_some_and(|t| t.loading) {
             let w = page.w * 0.3;
             let t = if g.extreme { 0.4 } else { ((self.now % 1100.0) / 1100.0) as f32 };
             if !g.extreme {
@@ -1031,14 +1022,10 @@ impl App {
             g.add(shape(rect(lx + w / 2.0, page.y - 0.4, w / 2.0, 0.2)).grad(90.0, th.accent2, th.accent2.a(0.0)));
             g.unclip();
         }
-        if start {
-            self.browser_start(g, l, page);
-        } else {
-            g.fill(page, th.s(0.05), round(0.6f32.min(th.pill)));
-            // the page is away while something is over it: its last picture stands in
-            if let Some(p) = self.br.still(g.b) {
-                g.add(shape(page).image(p, [0.0, 0.0, 1.0, 1.0]).round(0.6f32.min(th.pill)));
-            }
+        g.fill(page, th.s(0.05), round(0.6f32.min(th.pill)));
+        // the page is away while something is over it: its last picture stands in
+        if let Some(p) = self.br.still(g.b) {
+            g.add(shape(page).image(p, [0.0, 0.0, 1.0, 1.0]).round(0.6f32.min(th.pill)));
         }
     }
     /// Nothing open yet: a plus to open a tab, and under it the web tiles saved on Home. No page loads until one is picked.

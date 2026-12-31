@@ -393,7 +393,7 @@ pub fn paint() -> Bitmap {
     for y in 48..70 {
         let w = 8.0 + (y - 48) as f32 * 0.36;
         for x in (268.0 - w).ceil() as i32..(268.0 + w).ceil() as i32 {
-            let q = (x as f32 - 267.5).abs() / w * 2.6 + (y - 61).abs() as f32 / 9.0 + (bayer(x, y) - 0.5) * 0.7;
+            let q = (x as f32 - 267.5).abs() / w * 2.6 + (y as f32 - 61.0).abs() / 9.0 + (bayer(x, y) - 0.5) * 0.7;
             p.flat(x, y, hex(if y == 48 || y == 69 { 0xc98444 } else { SHADE[(q + 0.5).floor().clamp(0.0, 4.0) as usize] }));
         }
     }

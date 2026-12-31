@@ -104,7 +104,7 @@ impl App {
         let r = self.running.clone();
         self.quick.in_game = r.is_some();
         self.quick.game = r.as_ref().map_or(String::new(), |r| r.1.clone());
-        self.quick.played = crate::features::playing_minutes();
+        self.quick.played = crate::features::playing_minutes() as f64;
         if !self.test {
             crate::os::ask_sound();
             crate::os::ask_battery();
@@ -235,7 +235,7 @@ impl App {
                         a.bt.ask.clear();
                         a.quick.mode = Mode::Bt;
                         a.focus.remove(&a.ql());
-                        crate::os::bluetooth_open();
+                        crate::os::bluetooth_open(true);
                         a.dirty = true;
                     }).value(if self.bt.radio == "off" { "Bluetooth off" } else { "" }).icon(Icon::Bluetooth));
                 }
@@ -290,7 +290,7 @@ impl App {
     fn quick_ask_close(&mut self) {
         self.quick.close_seq += 1;
         let n = self.quick.close_seq;
-        self.work(crate::os::close_check, move |a, r| {
+        self.work(crate::gameproc::close_check, move |a, r| {
             if n != a.quick.close_seq || a.quick.mode != Mode::Main {
                 return;
             }
@@ -309,7 +309,7 @@ impl App {
         self.quick_mode(Mode::Closing, "closing");
         self.quick.close_seq += 1;
         let n = self.quick.close_seq;
-        self.work(move || crate::os::close_game(how), move |a, r| {
+        self.work(move || crate::gameproc::close_game(how), move |a, r| {
             if n != a.quick.close_seq || a.quick.mode != Mode::Closing {
                 return;
             }
