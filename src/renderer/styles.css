@@ -40,6 +40,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* ---------- backdrop ---------- */
 #backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: radial-gradient(120% 90% at 80% 0%, var(--glow) 0%, var(--bg) 60%); }
+/* themes.css starts the art's drift with a delayed switch on #backdrop. "none" calls off one that's still waiting: without
+   it, Performance mode On and Off again would keep the old wait running. */
+#backdrop { transition: none; }
 .bg-layer {
   position: absolute; inset: 0; background-size: cover; background-position: center top;
   opacity: 0; transform: scale(1.06); transition: opacity .8s var(--ease), transform 6s ease-out; will-change: opacity, transform;
